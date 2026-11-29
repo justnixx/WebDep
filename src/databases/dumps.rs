@@ -181,7 +181,7 @@ async fn mariadb_wipe(conn: &DbConn) -> Result<(), String> {
 
 async fn mariadb_load(conn: &DbConn, file: &Path) -> Result<(), String> {
     let bins = detect_mariadb()?;
-    let input = std::fs::File::open(file).map_err(|e| format!("Couldn't read the backup file: {e}"))?;
+    let input = tokio::fs::File::open(file).await.map_err(|e| format!("Couldn't read the backup file: {e}"))?.into_std().await;
     let mut cmd = maria_base(&bins.client, conn);
     cmd.args(["--max-allowed-packet=256M", "--default-character-set=utf8mb4"])
         .arg(&conn.database)

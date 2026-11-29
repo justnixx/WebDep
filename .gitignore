@@ -9,3 +9,7 @@ tmp-*
 .env
 .DS_Store
 *task*
+.claude
+
+# Local Claude Code files (knowledge graph, launch config)
+.claude/

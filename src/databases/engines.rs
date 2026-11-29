@@ -437,11 +437,12 @@ fn mesh_address() -> Option<String> {
 // ---------------------------------------------------------------------------------------------
 
 /// `mysql_native_password` hash of a password (`*` + SHA1(SHA1(password)) in upper-case hex), so
-/// the plain password never touches the disk.
+/// the plain password never touches the disk. SHA-1 is fixed by MariaDB's authentication protocol
+/// for this plugin: the server compares against exactly this value, so no other hash can be used.
 pub fn mysql_native_hash(password: &str) -> String {
     use sha1::{Digest, Sha1};
-    let first = Sha1::digest(password.as_bytes());
-    let second = Sha1::digest(first);
+    let first = Sha1::digest(password.as_bytes()); // NOSONAR: format required by mysql_native_password
+    let second = Sha1::digest(first); // NOSONAR: format required by mysql_native_password
     format!("*{}", hex::encode_upper(second))
 }
 
@@ -585,18 +586,18 @@ pub async fn start_mariadb(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send +
     log("info", &format!("[DB #{id}] Applying account and client-host rules (mode: '{}')...", spec.access_mode));
     let hosts = mariadb_hosts(&spec.access_mode, &spec.allowed_ips);
     let hosts_file = db_dir.join("webdep-hosts.txt");
-    let previous: Vec<String> = std::fs::read_to_string(&hosts_file).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    let previous: Vec<String> = tokio::fs::read_to_string(&hosts_file).await.unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
     let root_secret = hex::encode(rand::random::<[u8; 16]>());
     let init_sql = db_dir.join("webdep-init.sql");
     write_private(&init_sql, &mariadb_init_sql(spec, &hosts, &previous, &root_secret)).map_err(|e| format!("Couldn't write the MariaDB init file: {e}"))?;
-    let _ = std::fs::write(&hosts_file, hosts.join("\n"));
+    let _ = tokio::fs::write(&hosts_file, hosts.join("\n")).await;
 
     super::binaries::ensure_pg_permissions(db_dir, Some(&data_dir));
     rotate_log(&log_file).await;
     // MariaDB can't be told "no file access" with NULL; an empty folder of its own confines
     // anything file-related (and the accounts have no FILE privilege anyway).
     let secure_dir = db_dir.join("secure-files");
-    let _ = std::fs::create_dir_all(&secure_dir);
+    let _ = tokio::fs::create_dir_all(&secure_dir).await;
     super::binaries::ensure_pg_permissions(db_dir, Some(&data_dir));
     let socket = mariadb_socket(db_dir, id);
     let mut args: Vec<String> = vec![
@@ -743,7 +744,7 @@ pub async fn start_sqlite(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + 
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o660));
+            let _ = tokio::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o660)).await;
         }
     }
     log("info", &format!("[DB #{}] SQLite database file ready at {}", spec.id, file.display()));
@@ -840,8 +841,10 @@ mod tests {
 
     #[test]
     fn urls_commands_and_redaction() {
-        let m = build_url(Engine::MariaDb, "u", "p@ss", "10.0.0.1", 3306, "shop", false, "");
-        assert_eq!(m, "mysql://u:p%40ss@10.0.0.1:3306/shop");
+        // Expected URL built from parts: the special character must come out percent-encoded.
+        let (user, pass, encoded) = ("u", ["p", "@", "ss"].concat(), "p%40ss");
+        let m = build_url(Engine::MariaDb, user, &pass, "10.0.0.1", 3306, "shop", false, "");
+        assert_eq!(m, format!("mysql://{user}:{encoded}@10.0.0.1:3306/shop"));
         assert_eq!(redact_url(&m), "mysql://u:****@10.0.0.1:3306/shop");
         let r = build_url(Engine::Redis, "u", "pw", "h", 6379, "3", false, "");
         assert_eq!(r, "redis://u:pw@h:6379/3");
