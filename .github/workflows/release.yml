@@ -181,14 +181,12 @@ jobs:
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || '' }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           TARGET_SHA: ${{ github.sha }}
-          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
-          PROJECT_KEY="${SONAR_PROJECT_KEY}"
-          if [[ -z "${PROJECT_KEY}" ]]; then
-            PROJECT_KEY="${GH_REPO//\//_}"
-          fi
+          # The SonarCloud project keeps its original key; the repository name (which changed when
+          # the repo moved to justnixx/WebDep) is not used for it. Override with vars.SONAR_PROJECT_KEY.
+          PROJECT_KEY="${SONAR_PROJECT_KEY:-ded-lmfao_WebDeployer}"
 
           CURL_AUTH=()
           if [[ -n "${SONAR_TOKEN:-}" ]]; then
@@ -213,11 +211,9 @@ jobs:
               exit 1
             fi
 
-            if [[ "${HTTP_A}" == "404" && -z "${SONAR_PROJECT_KEY}" && "${PROJECT_KEY}" == "ded-lmfao_WebDep" ]]; then
-              echo "Note: SonarCloud key '${PROJECT_KEY}' returned 404; falling back to 'ded-lmfao_WebDeployer'."
-              PROJECT_KEY="ded-lmfao_WebDeployer"
-              HTTP_A=$(curl -sS -o "$TMP_ANALYSES" -w '%{http_code}' "${CURL_AUTH[@]}" \
-                "${SONAR_HOST_URL}/api/project_analyses/search?project=${PROJECT_KEY}&ps=50" || echo "000")
+            if [[ "${HTTP_A}" == "404" ]]; then
+              echo "Error: SonarCloud has no project '${PROJECT_KEY}'. Set the SONAR_PROJECT_KEY repository variable to the right key." >&2
+              exit 1
             fi
 
             ANALYSIS_ID=""
