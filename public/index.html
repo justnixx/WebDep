@@ -23,7 +23,7 @@
   </style>
   <meta name="color-scheme" content="dark light">
   <script src="/js/boot.js"></script>
-  <link rel="stylesheet" href="/style.css?v=3.28.0">
+  <link rel="stylesheet" href="/style.css?v=3.29.0">
   <link rel="modulepreload" href="/vendor/framer-motion/dom.js">
   <link rel="modulepreload" href="/js/login_motion.js">
   <link rel="modulepreload" href="/js/motion_ui.js">
@@ -299,6 +299,13 @@
           </svg>
           <span>Databases</span>
           <span class="nav-badge" id="badge-databases-count">0</span>
+        </a>
+        <a class="nav-item" data-view="uptime">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+          <span>Uptime</span>
+          <span class="nav-badge" id="badge-uptime-down" hidden>0</span>
         </a>
 
       </div>
@@ -797,7 +804,7 @@
           <div class="view-header">
             <div class="view-title-group">
               <h1>Managed Databases</h1>
-              <p>Deploy isolated PostgreSQL instances, manage remote IP allowlists, and inject credentials into hosted
+              <p>Deploy isolated PostgreSQL, MySQL / MariaDB and Redis / Valkey databases, manage remote IP allowlists, and inject credentials into hosted
                 websites</p>
             </div>
             <div class="view-actions">
@@ -824,6 +831,25 @@
           <div class="projects-grid" id="databases-cards-container">
             <!-- Dynamic database cards injected via JS -->
           </div>
+        </section>
+
+        <!-- ==================== UPTIME VIEW ==================== -->
+        <section id="view-uptime" class="view-section">
+          <div class="view-header">
+            <div class="view-title-group">
+              <h1>Uptime</h1>
+              <p>Every website, service and database you can see is checked once a minute. New ones are added automatically.</p>
+            </div>
+            <div class="view-actions">
+              <div class="filter-pills" id="uptime-state-filters">
+                <button class="pill active" data-filter="all">All (<span id="uptime-count-all">0</span>)</button>
+                <button class="pill" data-filter="up">Up (<span id="uptime-count-up">0</span>)</button>
+                <button class="pill" data-filter="down">Down (<span id="uptime-count-down">0</span>)</button>
+              </div>
+              <input type="text" id="uptime-search-input" class="form-control" placeholder="Search">
+            </div>
+          </div>
+          <div id="uptime-groups"></div>
         </section>
 
         <!-- ==================== 3. GITHUB VIEW ==================== -->
@@ -1041,7 +1067,7 @@
           <!-- Database Connection & Cluster Overview (visible inside Database workspace Overview) -->
           <div class="card" id="db-overview-details-card" style="display: none;">
             <div class="card-header">
-              <span class="card-title">PostgreSQL Cluster &amp; Endpoint</span>
+              <span class="card-title" id="db-overview-details-title">Database &amp; Endpoint</span>
               <span class="badge badge-neutral" id="db-overview-access-badge">Localhost only</span>
             </div>
             <div class="card-body" id="db-overview-details-body"></div>
@@ -2714,7 +2740,7 @@
         <!-- Service Template Preset Selector -->
         <div style="margin-bottom: 12px;">
           <span class="form-label" style="display: block; margin-bottom: 6px;">Service Template Preset</span>
-          <div class="preset-selector" id="service-preset-buttons">
+          <div class="preset-selector preset-selector--single-row" id="service-preset-buttons">
             <button type="button" class="preset-chip active" data-service-preset="lavalink">Lavalink (Java)</button>
             <button type="button" class="preset-chip" data-service-preset="node-service">Node.js Service</button>
             <button type="button" class="preset-chip" data-service-preset="python-service">Python Service</button>
@@ -3370,11 +3396,22 @@
   <div class="modal-overlay" id="modal-create-database">
     <div class="modal-container" style="max-width: 540px;">
       <div class="modal-header">
-        <h3 class="modal-title">Create PostgreSQL Database</h3>
+        <h3 class="modal-title" id="db-create-title">Create Database</h3>
         <button class="modal-close" data-close-modal>&times;</button>
       </div>
       <div class="modal-body">
         <form id="create-database-form" autocomplete="off" onsubmit="handleCreateDatabaseSubmit(event)">
+          <div class="form-group">
+            <span class="form-label" style="display: block; margin-bottom: 6px;">Database Engine</span>
+            <input type="hidden" id="db-create-engine" value="postgres">
+            <div class="preset-selector preset-selector--single-row" id="db-engine-buttons" role="group" aria-label="Database Engine">
+              <button type="button" class="preset-chip active" data-db-engine="postgres">PostgreSQL</button>
+              <button type="button" class="preset-chip" data-db-engine="mysql">MySQL</button>
+              <button type="button" class="preset-chip" data-db-engine="mariadb">MariaDB</button>
+              <button type="button" class="preset-chip" data-db-engine="redis">Redis / Valkey</button>
+            </div>
+            <span class="form-hint" id="db-create-engine-hint"></span>
+          </div>
           <div class="form-group">
             <label class="form-label" for="db-create-name">Display Name</label>
             <input type="text" id="db-create-name" class="form-control" placeholder="Display name"
@@ -3382,7 +3419,7 @@
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
             <div class="form-group">
-              <label class="form-label" for="db-create-dbname">Database Name</label>
+              <label class="form-label" for="db-create-dbname" id="db-create-dbname-label">Database Name</label>
               <input type="text" id="db-create-dbname" class="form-control" placeholder="Database name" required autocomplete="off">
             </div>
             <div class="form-group">
@@ -3411,7 +3448,7 @@
               style="display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 8px;">
               <label class="form-checkbox" style="font-size: 13px;">
                 <input type="checkbox" id="db-create-superuser">
-                <span>Superuser Privileges</span>
+                <span id="db-create-superuser-label">Superuser Privileges</span>
               </label>
             </div>
           </div>
@@ -3419,7 +3456,7 @@
             <label class="form-label" for="db-create-domain">Custom Domain / Hostname <span
                 style="color:var(--text-dim); font-weight:400;">(optional)</span></label>
             <input type="text" id="db-create-domain" class="form-control" placeholder="Domain name">
-            <span class="form-hint">If set, external connection URLs and psql commands will use this hostname instead of
+            <span class="form-hint">If set, external connection URLs and client commands will use this hostname instead of
               the VPS IP address.</span>
           </div>
           <div class="form-group">
@@ -3446,7 +3483,7 @@
           <div id="db-create-progress-container"
             style="display: none; margin-top: 12px; padding: 12px; background: rgba(238, 241, 247, 0.03); border: 1px solid var(--border); border-radius: var(--radius-md);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-              <span style="font-size: 13px; font-weight: 500;" id="db-create-progress-title">Provisioning PostgreSQL
+              <span style="font-size: 13px; font-weight: 500;" id="db-create-progress-title">Provisioning database
                 instance</span>
               <span class="badge badge-warning" id="db-create-progress-step">Stage 1/5</span>
             </div>
@@ -3474,7 +3511,7 @@
     <div class="modal-container" style="max-width: 600px;">
       <div class="modal-header">
         <div style="display: flex; align-items: center; gap: 10px;">
-          <h3 class="modal-title" id="db-details-title">PostgreSQL Connection Details</h3>
+          <h3 class="modal-title" id="db-details-title">Database Connection Details</h3>
           <span class="badge badge-neutral" title="Locked after creation">Locked at creation</span>
         </div>
         <button class="modal-close" data-close-modal>&times;</button>
@@ -3537,7 +3574,7 @@
           </div>
         </div>
         <div class="form-group">
-          <label class="form-label" for="db-detail-psql">CLI Command (psql)</label>
+          <label class="form-label" for="db-detail-psql" id="db-detail-cli-label">CLI Command</label>
           <div style="display: flex; gap: 8px;">
             <input type="text" id="db-detail-psql" class="form-control" readonly
               style="font-family: var(--font-mono); font-size: 12px;">
@@ -3772,7 +3809,7 @@
         <div class="form-group" style="margin-bottom: 0;">
           <label class="form-label" for="move-db-node">Destination node</label>
           <select id="move-db-node" class="form-control"></select>
-          <span class="form-hint">The data is copied while the database keeps running. The app linked to it is stopped during the copy, then started again with the new connection settings. If anything fails, the database stays where it is. The node needs the PostgreSQL module (VPS Modules).</span>
+          <span class="form-hint">The data is copied while the database keeps running. The app linked to it is stopped during the copy, then started again with the new connection settings. If anything fails, the database stays where it is. The node needs the module for this database's engine (VPS Modules). SQLite databases are files on their node and can't be moved.</span>
         </div>
       </div>
       <div class="modal-footer">
@@ -3835,7 +3872,7 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Client Script -->
-  <script type="module" src="/app.js?v=3.19.0"></script>
+  <script type="module" src="/app.js?v=3.20.0"></script>
 </body>
 
 </html>

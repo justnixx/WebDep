@@ -1,4 +1,4 @@
-# Data model (one migration: migrations/0001_schema.sql = version 1 "schema", Postgres; registered in src/pg_control.rs build_migrator)
+# Data model (migrations/0001_schema.sql = version 1 "schema", 0002_uptime.sql = version 2 "uptime", Postgres; registered in src/pg_control.rs build_migrator)
 Fresh-install schema since v3.0.13: databases from v3.0.12 or older (versions 1-18/20) cannot upgrade in place (checksum/table clash) - reinstall. Never edit 0001 once released: add 0002+ for changes. First admin = code (is_main_admin), audit trimming on insert (api/common.rs), session ids hashed on write (auth::manager::session_key). No _meta table; users has no permissions/allowed_projects columns (access lives in access_grants).
 settings projects project_env deployments releases logs users sessions backups audit project_keys user_passkeys databases access_grants(powers_json) nodes node_enroll_tokens migrations node_ports node_ips account_requests password_resets database_backups limit_events
 0006 user_management: users.email/display_name/role/must_change_password, account_requests
@@ -9,8 +9,10 @@ settings projects project_env deployments releases logs users sessions backups a
 audit cap: per-app audit kept to newest 100 each (websites/services by project_id, databases by target 'DB #<id>'); enforced on insert: api/common.rs trim_app_audit / trim_database_audit
 limits: projects + databases cpu_limit, memory_limit_mb, disk_limit_mb, backup_limit (0 = no limit)
 backups: backups.status (running|complete|failed), error, checksum_sha256, file_count, locked, created_by, completed_at, archive_path ('' = older folder backup, 'pending' = being built on a node)
-database_backups table: id, database_id (FK cascade), created_at, completed_at, status running|complete|failed, error, size_bytes, checksum_sha256, note, locked, created_by, archive_path (pg_dump -F c file)
+databases.engine TEXT default 'postgres' (postgres|mariadb|redis|sqlite; aliases mysql, valkey, sqlite3, postgresql parsed by engines.rs Engine::parse). Redis db_name = index 0-15.
+database_backups table: id, database_id (FK cascade), created_at, completed_at, status running|complete|failed, error, size_bytes, checksum_sha256, note, locked, created_by, archive_path (pg_dump -F c file for postgres; mariadb-dump SQL, WDREDIS1 key dump or SQLite file copy for the others)
 sessions (data step, not in 0019): sessions.id now stores sha256(cookie value) (auth::manager::session_key); the cookie keeps the raw id
+uptime_checks table (0002): id, kind website|service|database|node|panel (panel target_id 0), target_id, checked_at (ms), state up|down|stopped|maintenance, latency_ms, detail; one row per target per minute, pruned after 30 days; stopped/maintenance excluded from %.
 limit_events table: id, created_at, kind project|database, app_id, app_name, limit_kind cpu|ram|disk|ram_start, message, stopped (newest 200 kept); shown as pop-ups
 Project row is read by column position: SELECT_PROJECT_FIELDS + pg_row_to_project (src/projects/models.rs) — new columns go at the end, indices must match. Project literals in tests: caddy.rs, cluster/node_exec.rs, cluster/shift.rs, runtime/tree.rs.
 Settings keys added: allow_registration, registration_email_domains, require_2fa, audit_retention_days, db_backup_keep, notify_webhook_url, custom_modules.

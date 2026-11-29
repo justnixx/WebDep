@@ -189,6 +189,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         tracing::info!("Local control-plane PostgreSQL active on 127.0.0.1:{}", h.port);
     }
     let vault = Arc::new(Vault::new(&config.data_dir)?);
+    vault.install_global();
     let mut auth_mgr = Auth::with_timeouts(
         db.clone(),
         config.session_ttl_s,
@@ -438,6 +439,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // Apps are checked against their CPU, memory and disk limits shortly after they start and
         // then every 2 minutes; going over disk stops the app (see api/limit_watch.rs).
         tokio::spawn(crate::api::limit_watch::run(state.clone()));
+
+        // Every website, service, database, node and the panel itself is checked once a minute for
+        // the Uptime page (see api/uptime.rs).
+        tokio::spawn(crate::api::uptime::run(state.clone()));
 
         // Expired restore undo copies are cleaned up every 5 minutes.
         let state = state.clone();

@@ -79,14 +79,7 @@ fn database_root(db: &crate::databases::ManagedDatabase) -> std::path::PathBuf {
 }
 
 fn redact_pg_url(url: &str) -> String {
-    if let Some(rest) = url.strip_prefix("postgresql://") {
-        if let Some((userinfo, hostpart)) = rest.split_once('@') {
-            if let Some((user, _pass)) = userinfo.split_once(':') {
-                return format!("postgresql://{}:****@{}", user, hostpart);
-            }
-        }
-    }
-    String::new()
+    crate::databases::engines::redact_url(url)
 }
 
 pub(crate) fn redact_db_if_unprivileged(
@@ -221,12 +214,12 @@ pub(crate) async fn create_database_handler(
     if !user.is_admin {
         crate::auth::grants::grant_owner(&state.db, user.id, crate::auth::grants::SCOPE_DATABASE, db.id, "database")
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::api::common::internal_err(&e))?;
         super::access::after_change(&state, user.id, "Created a database").await;
     }
     state.cache.invalidate_prefix("databases:");
     state.cache.invalidate_prefix("overview:");
-    log_audit(&state, &user.username, "database.create", Some(&database_tag(db.id)), Some(&format!("Created PostgreSQL database '{}' on port {}", db.db_name, db.port))).await;
+    log_audit(&state, &user.username, "database.create", Some(&database_tag(db.id)), Some(&format!("Created {} database '{}' on port {}", crate::databases::engines::Engine::from_db(&db.engine).label(), db.db_name, db.port))).await;
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     Ok(Json(to_database_response(db, true, &cwd)))
 }
@@ -328,14 +321,68 @@ pub(crate) struct LinkDbPayload {
     project_id: i64,
 }
 
-const LINKED_DB_ENV_KEYS: [&str; 6] = [
+/// Every variable any engine's link can write, so unlinking cleans up whichever was used.
+const LINKED_DB_ENV_KEYS: [&str; 18] = [
     "DATABASE_URL",
     "PGHOST",
     "PGPORT",
     "PGUSER",
     "PGPASSWORD",
     "PGDATABASE",
+    "MYSQL_HOST",
+    "MYSQL_PORT",
+    "MYSQL_USER",
+    "MYSQL_PASSWORD",
+    "MYSQL_DATABASE",
+    "REDIS_URL",
+    "REDIS_HOST",
+    "REDIS_PORT",
+    "REDIS_USER",
+    "REDIS_PASSWORD",
+    "REDIS_DB",
+    "SQLITE_PATH",
 ];
+
+/// The variables a database of this engine hands to its linked app: (name, value, is_secret).
+fn link_env_entries(db: &crate::databases::ManagedDatabase, host: &str, raw_pass: &str) -> Vec<(&'static str, String, bool)> {
+    use crate::databases::engines::{build_url, redis_index, Engine};
+    let engine = Engine::from_db(&db.engine);
+    let port = db.port.to_string();
+    let url = match engine {
+        Engine::Sqlite => db.internal_url.clone(),
+        _ => build_url(engine, &db.db_user, raw_pass, host, db.port, &db.db_name, false, ""),
+    };
+    let mut v: Vec<(&'static str, String, bool)> = vec![("DATABASE_URL", url.clone(), true)];
+    match engine {
+        Engine::Postgres => v.extend([
+            ("PGHOST", host.to_string(), false),
+            ("PGPORT", port, false),
+            ("PGUSER", db.db_user.clone(), false),
+            ("PGPASSWORD", raw_pass.to_string(), true),
+            ("PGDATABASE", db.db_name.clone(), false),
+        ]),
+        Engine::MariaDb => v.extend([
+            ("MYSQL_HOST", host.to_string(), false),
+            ("MYSQL_PORT", port, false),
+            ("MYSQL_USER", db.db_user.clone(), false),
+            ("MYSQL_PASSWORD", raw_pass.to_string(), true),
+            ("MYSQL_DATABASE", db.db_name.clone(), false),
+        ]),
+        Engine::Redis => v.extend([
+            ("REDIS_URL", url, true),
+            ("REDIS_HOST", host.to_string(), false),
+            ("REDIS_PORT", port, false),
+            ("REDIS_USER", db.db_user.clone(), false),
+            ("REDIS_PASSWORD", raw_pass.to_string(), true),
+            ("REDIS_DB", redis_index(&db.db_name).to_string(), false),
+        ]),
+        Engine::Sqlite => {
+            let path = db.internal_url.strip_prefix("sqlite:///").unwrap_or(&db.internal_url).to_string();
+            v.push(("SQLITE_PATH", path, false));
+        }
+    }
+    v
+}
 
 fn service_dotenv_path(p: &crate::projects::Project) -> std::path::PathBuf {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -383,30 +430,27 @@ pub(crate) async fn write_link_env(
     db: &crate::databases::ManagedDatabase,
 ) -> Result<(), (StatusCode, String)> {
     let raw_pass = db.db_password.clone().unwrap_or_default();
-    let port_str = db.port.to_string();
     let host = link_host(state, p, db).await;
-    let internal_url = crate::databases::build_postgres_url(&db.db_user, &raw_pass, &host, db.port, &db.db_name, false);
-    let entries: [(&str, &str, bool); 6] = [
-        (LINKED_DB_ENV_KEYS[0], &internal_url, true),
-        (LINKED_DB_ENV_KEYS[1], &host, false),
-        (LINKED_DB_ENV_KEYS[2], &port_str, false),
-        (LINKED_DB_ENV_KEYS[3], &db.db_user, false),
-        (LINKED_DB_ENV_KEYS[4], &raw_pass, true),
-        (LINKED_DB_ENV_KEYS[5], &db.db_name, false),
-    ];
-    for (key, val, is_secret) in entries {
+    let entries = link_env_entries(db, &host, &raw_pass);
+    // A project re-linked from another engine must not keep the old engine's variables.
+    for key in LINKED_DB_ENV_KEYS {
+        if !entries.iter().any(|(k, _, _)| *k == key) {
+            let _ = state.projects.delete_env_var(p.id, key).await;
+        }
+    }
+    for (key, val, is_secret) in &entries {
         state
             .projects
-            .set_env_var(p.id, key, val, is_secret)
+            .set_env_var(p.id, key, val, *is_secret)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::api::common::internal_err(&e))?;
     }
     if p.project_kind == "service" {
         let dotenv_path = service_dotenv_path(p);
         if dotenv_path.exists() {
             if let Ok(content) = tokio::fs::read_to_string(&dotenv_path).await {
                 let mut lines = strip_linked_db_env_lines(&content);
-                for (key, val, _) in entries {
+                for (key, val, _) in &entries {
                     lines.push(format!("{}={}", key, val));
                 }
                 let _ = tokio::fs::write(&dotenv_path, lines.join("
@@ -496,9 +540,9 @@ pub(crate) async fn unlink_database_handler(
 
 fn classify_pg_log_level(line: &str) -> &'static str {
     let upper = line.to_ascii_uppercase();
-    if upper.contains("FATAL:") || upper.contains("PANIC:") || upper.contains("ERROR:") {
+    if upper.contains("FATAL:") || upper.contains("PANIC:") || upper.contains("ERROR:") || upper.contains("[ERROR]") || upper.contains("# CAN'T") {
         "error"
-    } else if upper.contains("WARNING:") {
+    } else if upper.contains("WARNING:") || upper.contains("[WARNING]") || upper.contains("] # WARNING") {
         "warn"
     } else {
         "info"

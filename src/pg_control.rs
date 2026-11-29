@@ -29,13 +29,22 @@ fn build_migrator() -> sqlx::migrate::Migrator {
     use std::borrow::Cow;
 
     Migrator {
-        migrations: Cow::Owned(vec![Migration::new(
+        migrations: Cow::Owned(vec![
+            Migration::new(
                 1,
-            Cow::Borrowed("schema"),
-            MigrationType::Simple,
-            lf(include_str!("../migrations/0001_schema.sql")),
-            false,
-        )]),
+                Cow::Borrowed("schema"),
+                MigrationType::Simple,
+                lf(include_str!("../migrations/0001_schema.sql")),
+                false,
+            ),
+            Migration::new(
+                2,
+                Cow::Borrowed("uptime"),
+                MigrationType::Simple,
+                lf(include_str!("../migrations/0002_uptime.sql")),
+                false,
+            ),
+        ]),
         // A database already migrated by a newer WebDep keeps working when an older build is
         // started on it (rollback): unknown newer migrations are tolerated, not fatal.
         ignore_missing: true,

@@ -324,6 +324,7 @@ fn is_spa_route_path(raw: &str) -> bool {
             | "projects"
             | "services"
             | "databases"
+            | "uptime"
             | "deployments"
             | "github"
             | "logs"

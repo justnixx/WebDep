@@ -1,8 +1,8 @@
 # Repo knowledge — WebDep
-Git HEAD at last analysis: 5bb6ba7
+Git HEAD at last analysis: 4e3353b
 Schema version: 2
-Last incremental update: 2026-11-26 (v3.0.13-v3.5.2: clean schema, SQLite/legacy removal, env reveal audit, README, editor fix)
-Index confidence: file-index re-grepped at 5bb6ba7 (70 symbols); routes/config/dependencies not re-read (scoped update)
+Last incremental update: 2026-11-29 (v3.5.3 log relay + uncommitted multi-engine databases, module/README updates)
+Index confidence: file-index re-grepped for databases/engines, dumps, resp, modules at 4e3353b+working tree; routes not re-read
 Stale risk: LOW
 ## Quick Reference
 - What is it? Rust/axum self-hosted deploy panel, single embedded binary. See architecture.md
@@ -13,6 +13,8 @@ Stale risk: LOW
 - Remote-node proxying for files/git: api/files.rs proxy_file_op, api/projects/git_ops.rs proxy_git_op.
 - Who can create apps? Admins, or panel powers create_websites/create_services/create_databases; creator gets owner grant. See flows.md #4.
 - Backups of apps (archives, restore, lock, download): src/backups.rs + src/api/projects/backups.rs; control-DB backups/audit/webhooks: src/maintenance.rs (hourly loop in main.rs). Upgrade notes: docs/UPGRADING.md.
+- Database engines? src/databases/engines.rs (Postgres, MariaDB(+MySQL choice), Redis/Valkey, SQLite file); backups src/databases/dumps.rs; UI public/js/db_engines.js. See file-index.md DB engines.
+- Uptime page? src/api/uptime.rs + migrations/0002_uptime.sql + public/js/uptime.js (see file-index.md Uptime).
 - Per-app IP + CPU/memory limits: api/ports.rs, cluster/node_ips.rs, runtime/limits.rs (Linux cgroups v2 only).
 ## Invariants & Gotchas
 - start.sh on a non-main branch compiles from source (slow, needs Rust) unless WEBDEP_FORCE_RELEASE=1.
@@ -33,9 +35,13 @@ Stale risk: LOW
 - require_2fa covering the acting admin is refused unless they have TOTP (lockout guard).
 - Limits apply on process start only; Linux code paths (limits.rs, port.rs firewall) are not compiled on Windows dev — release CI (musl) is the first Linux build.
 - Moving an app to another node clears bind_ip (shift.rs). An IP in use can't be removed.
+- Migrations: 0001 schema + 0002 uptime (build_migrator lists both). Never edit a released migration; add 0003+.
+- MySQL in the UI is MariaDB underneath (payload engine=mariadb); MySQL 8 unsupported. SQLite databases can't move nodes. Module auto-install only on Linux package managers (Windows dev host errors are expected).
 - Restore never merges: it replaces the app's Files root (api/files.rs service_root; a `current` symlink is swapped through its target). env-only backups must never wipe files (restore_files handles it).
 - CPU/memory limits: Linux cgroups v2 (root) and Windows job objects; disk limit is a soft stop checked each minute on this server only.
 ## Changelog
+- 2026-11-29: working tree — Uptime page: migration 0002 uptime_checks, api/uptime.rs checker + GET /api/uptime, sidebar tab under Databases.
+- 2026-11-29: 4e3353b v3.5.3 + working tree — multi-engine managed databases (MariaDB/MySQL, Redis/Valkey, SQLite file), per-engine backups (dumps.rs) and moves, engine chips in create modal, SQLite removed from VPS Modules and create form, README/GUIDE/SECURITY/CONTRIBUTING updated.
 - 2026-11-26: 5bb6ba7 v3.5.2 — scoped refresh: single schema migration 0001, SQLite import + legacy powers/columns removed, app auth key always random, env reveal endpoint + audit, backup download needs env, editor scroll sync + syntax colours, README rewrite (SVGs), port card/Caddy fixes (v3.5.1).
 - 2026-11-22: backups rebuilt (archives, background build, status, checksum, lock, download, safe restore, remote VPS support, older backups use the safe restore); App Configs tab; Windows CPU/memory limits; icon busy fix.
 - 2026-11-21: 99fe7b1 — phases 1-6: pre-upgrade backup + rollback, private ports + firewall state, reset links/sessions/2FA policy/PoW sign-up, backups/audit paging/webhooks, create perms + owner grant, node IPs + Caddy bind, cgroup limits; migrations 0008-0010.

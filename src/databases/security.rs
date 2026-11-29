@@ -63,19 +63,23 @@ pub fn to_clean_path_str(path: &Path) -> String {
     }
 }
 
+/// PID of the database server in `data_dir`: PostgreSQL's `postmaster.pid`, or the `engine.pid`
+/// that WebDep tells MariaDB and Redis to write.
 pub fn read_pg_pid(data_dir: &Path) -> Option<u32> {
-    let pid_file = data_dir.join("postmaster.pid");
-    if let Ok(content) = std::fs::read_to_string(pid_file) {
-        if let Some(first_line) = content.lines().next() {
-            if let Ok(pid) = first_line.trim().parse::<u32>() {
-                return Some(pid);
+    for name in ["postmaster.pid", "engine.pid"] {
+        if let Ok(content) = std::fs::read_to_string(data_dir.join(name)) {
+            if let Some(first_line) = content.lines().next() {
+                if let Ok(pid) = first_line.trim().parse::<u32>() {
+                    return Some(pid);
+                }
             }
         }
     }
     None
 }
 
-/// Reads PostgreSQL's start timestamp from line 3 of `postmaster.pid` (Unix seconds) in milliseconds.
+/// When the server started, in milliseconds: line 3 of PostgreSQL's `postmaster.pid`, or the
+/// modification time of the `engine.pid` MariaDB and Redis write when they start.
 pub fn read_pg_started_at(data_dir: &Path) -> Option<i64> {
     let pid_file = data_dir.join("postmaster.pid");
     if let Ok(content) = std::fs::read_to_string(pid_file) {
@@ -87,7 +91,9 @@ pub fn read_pg_started_at(data_dir: &Path) -> Option<i64> {
             }
         }
     }
-    None
+    let modified = std::fs::metadata(data_dir.join("engine.pid")).ok()?.modified().ok()?;
+    let ms = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+    i64::try_from(ms).ok().filter(|v| *v > 0)
 }
 
 const TCP_ONLY_SETTING: &str = "unix_socket_directories = ''";
@@ -133,7 +139,7 @@ pub fn is_process_alive(pid: u32) -> bool {
 }
 
 pub async fn sync_firewall_rules(port: u16, access_mode: &str, allowed_ips: &str) {
-    if !crate::runtime::port::firewall_management_enabled() {
+    if port == 0 || !crate::runtime::port::firewall_management_enabled() {
         return;
     }
     #[cfg(unix)]
@@ -167,7 +173,7 @@ pub async fn sync_firewall_rules(port: u16, access_mode: &str, allowed_ips: &str
 }
 
 pub async fn remove_firewall_rules(port: u16, allowed_ips: &str) {
-    if !crate::runtime::port::firewall_management_enabled() {
+    if port == 0 || !crate::runtime::port::firewall_management_enabled() {
         return;
     }
     #[cfg(unix)]

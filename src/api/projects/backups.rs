@@ -178,7 +178,7 @@ pub(crate) async fn create_backup_handler(
         .projects
         .get(id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Website not found".to_string()))?;
 
     let ts = now();
@@ -288,7 +288,7 @@ pub(crate) async fn create_backup_handler(
             let tgz_c = core_tgz.clone();
             let packed = tokio::task::spawn_blocking(move || pack_dir_to_tar_gz(&src_b_dir, &tgz_c, &[]))
                 .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+                .map_err(|e| crate::api::common::internal_err(&e))?
                 .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
             if packed.0 > 0 {
                 total_size = packed.0;
@@ -336,7 +336,7 @@ pub(crate) async fn create_backup_handler(
     .bind(ts)
     .fetch_one(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::api::common::internal_err(&e))?;
 
     state.cache.invalidate_project(id);
     log_audit_project(&state, Some(id), &actor.username, "backup.create", Some(&p.name), Some(&note)).await;
@@ -418,7 +418,7 @@ pub(crate) async fn restore_backup_handler(
         .projects
         .get(id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
         .ok_or((StatusCode::NOT_FOUND, "Website not found".into()))?;
 
     let backup_row: Option<(Option<i64>, String, String, String, String)> = sqlx::query_as(
@@ -549,7 +549,7 @@ pub(crate) async fn restore_backup_handler(
             let tmp_c = tmp_unpack.clone();
             tokio::task::spawn_blocking(move || unpack_tar_gz_safe(&core_c, &tmp_c))
                 .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+                .map_err(|e| crate::api::common::internal_err(&e))?
                 .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
             let env_str = tokio::fs::read_to_string(tmp_unpack.join("backup.env"))
@@ -604,7 +604,7 @@ pub(crate) async fn restore_backup_handler(
         .bind(ts)
         .execute(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
 
         state.cache.invalidate_project(id);
         state.cluster.broadcast_peer_sync().await;
@@ -613,7 +613,7 @@ pub(crate) async fn restore_backup_handler(
             .projects
             .get(id)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .map_err(|e| crate::api::common::internal_err(&e))?
             .unwrap_or(target_proj);
 
         if !target_node.is_local {
@@ -784,7 +784,7 @@ pub(crate) async fn delete_backup_handler(
         .bind(id)
         .execute(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
 
     let p_name = p_opt
         .map(|p| p.name)
@@ -866,7 +866,7 @@ async fn create_archive_backup(
     .bind(source_node_id)
     .fetch_one(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::api::common::internal_err(&e))?;
     // Record where the archive will be right away, so the backup shows as the new format while it builds.
     let _ = sqlx::query("UPDATE backups SET archive_path = $2 WHERE id = $1")
         .bind(backup_id)
@@ -1001,7 +1001,7 @@ async fn start_restore(
     .bind(p.id)
     .fetch_optional(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| crate::api::common::internal_err(&e))?
     .ok_or((StatusCode::NOT_FOUND, format!("Backup #{backup_id} not found")))?;
     let backup = BackupRow {
         archive_path: row.get(0),
@@ -1226,7 +1226,7 @@ pub(crate) async fn lock_backup_handler(
         .bind(payload.locked)
         .execute(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
     if done.rows_affected() == 0 {
         return Err((StatusCode::NOT_FOUND, format!("Backup #{backup_id} not found")));
     }
@@ -1257,7 +1257,7 @@ pub(crate) async fn download_backup_handler(
         .bind(id)
         .fetch_optional(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
         .ok_or((StatusCode::NOT_FOUND, format!("Backup #{backup_id} not found")))?;
     let archive: String = row.get(0);
     let status: String = row.get(1);
@@ -1328,7 +1328,7 @@ pub(crate) async fn download_backup_handler(
         .header(axum::http::header::CONTENT_LENGTH, len.to_string())
         .header(axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))
         .body(Body::from_stream(stream))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        .map_err(|e| crate::api::common::internal_err(&e))
 }
 
 /// Builds a backup on the VPS where the app runs, and records where the node saved it.

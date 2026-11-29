@@ -5,6 +5,7 @@
 
 import { state, escapeHtml, copyTextToClipboard, getSelectedProject, getSelectedDatabase } from './state.js';
 import { api, toast } from './api.js';
+import { engineMeta } from './db_engines.js';
 
 let dbLogPollTimer = null;
 
@@ -68,24 +69,24 @@ async function loadLogsView() {
 
     const db = getSelectedDatabase();
     if (titleEl) titleEl.textContent = db ? `${db.name} — Logs` : 'Database Logs';
-    if (descEl) descEl.textContent = 'PostgreSQL server logs and container engine lifecycle output (postgresql.log)';
+    if (descEl) descEl.textContent = db && engineMeta(db).server === false ? 'SQLite databases are plain files and keep no server log.' : `${engineMeta(db).label} server logs and engine lifecycle output (${engineMeta(db).logFile})`;
 
     if (!db) {
       if (terminal) {
-        terminal.innerHTML = `<div class="log-line log-empty-placeholder"><span class="log-ts">--:--:--</span><span class="log-lvl-info">Select a managed database to view its PostgreSQL logs.</span></div>`;
+        terminal.innerHTML = `<div class="log-line log-empty-placeholder"><span class="log-ts">--:--:--</span><span class="log-lvl-info">Select a managed database to view its logs.</span></div>`;
       }
       return;
     }
 
     if (terminal) {
-      terminal.innerHTML = `<div class="log-line log-empty-placeholder"><span class="log-ts">${new Date().toLocaleTimeString()}</span><span class="log-lvl-info">Loading PostgreSQL logs for ${escapeHtml(db.name)}</span></div>`;
+      terminal.innerHTML = `<div class="log-line log-empty-placeholder"><span class="log-ts">${new Date().toLocaleTimeString()}</span><span class="log-lvl-info">Loading ${engineMeta(db).label} logs for ${escapeHtml(db.name)}</span></div>`;
     }
 
     try {
       state.logLines = await fetchDatabaseLogLines(db);
     } catch (err) {
       if (terminal) {
-        terminal.innerHTML = `<div class="log-line log-empty-placeholder"><span class="log-ts">${new Date().toLocaleTimeString()}</span><span class="log-lvl-error">Failed to load PostgreSQL logs: ${escapeHtml(err.message)}</span></div>`;
+        terminal.innerHTML = `<div class="log-line log-empty-placeholder"><span class="log-ts">${new Date().toLocaleTimeString()}</span><span class="log-lvl-error">Failed to load database logs: ${escapeHtml(err.message)}</span></div>`;
       }
       return;
     }
@@ -372,7 +373,7 @@ document.getElementById('logs-download-btn')?.addEventListener('click', () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${(db.name || 'postgres').replace(/[^a-zA-Z0-9._-]+/g, '-')}-postgresql.log`;
+    a.download = `${(db.name || 'postgres').replace(/[^a-zA-Z0-9._-]+/g, '-')}-${engineMeta(db).id}.log`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

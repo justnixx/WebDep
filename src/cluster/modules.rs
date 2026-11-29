@@ -147,6 +147,22 @@ pub fn module_catalog() -> Vec<ModuleCatalogEntry> {
             &["PostgreSQL", "Managed databases"],
         ),
         (
+            "mariadb",
+            "MariaDB / MySQL database engine",
+            "database",
+            false,
+            "MariaDB server and client tools (mariadbd, mariadb-install-db, mariadb, mariadb-dump). Needed to run managed MariaDB / MySQL databases on this VPS.",
+            &["MariaDB", "MySQL", "Managed databases"],
+        ),
+        (
+            "redis",
+            "Redis / Valkey database engine",
+            "database",
+            false,
+            "Redis (6 or newer) or Valkey server. Needed to run managed Redis databases on this VPS.",
+            &["Redis", "Valkey", "Managed databases"],
+        ),
+        (
             "dotnet",
             ".NET SDK / Runtime",
             "language",
@@ -512,6 +528,20 @@ fn check_single_module(id: &str) -> NodeModuleStatus {
             }
             Err(_) => NodeModuleStatus::missing(id, "PostgreSQL server tools not found".to_string()),
         },
+        "mariadb" => match crate::databases::engines::detect_mariadb() {
+            Ok(bins) => {
+                let ver = run_version_line(&bins.server, &["--version"]).unwrap_or_default();
+                NodeModuleStatus::at(id, true, &bins.server, first_nonempty_line(&ver), "server, installer, client and dump tools ready".to_string())
+            }
+            Err(e) => NodeModuleStatus::missing(id, e),
+        },
+        "redis" => match crate::databases::engines::detect_redis() {
+            Ok(path) => {
+                let ver = run_version_line(&path, &["--version"]).unwrap_or_default();
+                NodeModuleStatus::at(id, true, &path, first_nonempty_line(&ver), "Redis server ready".to_string())
+            }
+            Err(e) => NodeModuleStatus::missing(id, e),
+        },
         "dotnet" => match find_command_path("dotnet") {
             Some(p) => NodeModuleStatus::at(
                 id,
@@ -609,6 +639,8 @@ fn package_candidates(pm: &str, module_id: &str) -> Vec<Vec<&'static str>> {
         ("apt-get", "ruby") => vec![vec!["ruby-full"], vec!["ruby"]],
         ("apt-get", "dotnet") => vec![vec!["dotnet-sdk-8.0"], vec!["dotnet8"]],
         ("apt-get", "postgres") => vec![vec!["postgresql", "postgresql-contrib"], vec!["postgresql"]],
+        ("apt-get", "mariadb") => vec![vec!["mariadb-server", "mariadb-client"], vec!["mariadb-server"]],
+        ("apt-get", "redis") => vec![vec!["redis-server"], vec!["valkey-server"], vec!["valkey"]],
 
         ("dnf" | "yum", "unrar") => vec![vec!["unrar"], vec!["unar"]],
         ("dnf" | "yum", "git") => vec![vec!["git"]],
@@ -626,6 +658,8 @@ fn package_candidates(pm: &str, module_id: &str) -> Vec<Vec<&'static str>> {
         ("dnf" | "yum", "ruby") => vec![vec!["ruby", "rubygems"]],
         ("dnf" | "yum", "dotnet") => vec![vec!["dotnet-sdk-8.0"]],
         ("dnf" | "yum", "postgres") => vec![vec!["postgresql-server", "postgresql-contrib"], vec!["postgresql-server"]],
+        ("dnf" | "yum", "mariadb") => vec![vec!["mariadb-server", "mariadb"], vec!["mariadb-server"]],
+        ("dnf" | "yum", "redis") => vec![vec!["redis"], vec!["valkey"]],
 
         ("apk", "unrar") => vec![vec!["unrar"], vec!["unar"]],
         ("apk", "git") => vec![vec!["git"]],
@@ -643,6 +677,8 @@ fn package_candidates(pm: &str, module_id: &str) -> Vec<Vec<&'static str>> {
         ("apk", "ruby") => vec![vec!["ruby", "ruby-bundler"]],
         ("apk", "dotnet") => vec![vec!["dotnet8-sdk"]],
         ("apk", "postgres") => vec![vec!["postgresql", "postgresql-client"], vec!["postgresql"]],
+        ("apk", "mariadb") => vec![vec!["mariadb", "mariadb-client"], vec!["mariadb"]],
+        ("apk", "redis") => vec![vec!["redis"], vec!["valkey"]],
 
         ("pacman", "unrar") => vec![vec!["unrar"], vec!["unarchiver"]],
         ("pacman", "git") => vec![vec!["git"]],
@@ -655,6 +691,8 @@ fn package_candidates(pm: &str, module_id: &str) -> Vec<Vec<&'static str>> {
         ("pacman", "ruby") => vec![vec!["ruby"]],
         ("pacman", "dotnet") => vec![vec!["dotnet-sdk"]],
         ("pacman", "postgres") => vec![vec!["postgresql"]],
+        ("pacman", "mariadb") => vec![vec!["mariadb"]],
+        ("pacman", "redis") => vec![vec!["redis"], vec!["valkey"]],
         _ => Vec::new(),
     }
 }

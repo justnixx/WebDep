@@ -36,7 +36,7 @@ fn db_error(e: sqlx::Error) -> ApiError {
             return (StatusCode::CONFLICT, "That username or email is already in use.".into());
         }
     }
-    (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}"))
+    crate::api::common::internal_err(&e)
 }
 
 /// Self-registration is on unless an admin turned it off.

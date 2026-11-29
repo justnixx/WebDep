@@ -4,6 +4,7 @@
  */
 
 import { icon } from './icons.js';
+import { engineMeta } from './db_engines.js';
 import { loadAccountsView, syncSidebarMode, guardView } from './accounts.js';
 import { databaseScope } from './permissions.js';
 import {
@@ -263,6 +264,7 @@ function updateBreadcrumbs() {
       projects: 'Hosted Websites',
       services: 'Backend Services',
       databases: 'Managed Databases',
+      uptime: 'Uptime',
       nodes: 'Cluster Nodes',
       modules: 'VPS Modules',
       settings: 'Platform Settings',
@@ -358,8 +360,8 @@ function renderDatabaseWorkspaceHeader(banner) {
           <span class="ws-meta-sep">&bull;</span>
         ` : ''}
         <span class="ws-meta-item" style="color:var(--accent-light); font-weight:600; display:inline-flex; align-items:center; gap:4px;">
-          ${icon('postgres', { size: 14 })}
-          <span>PostgreSQL Cluster</span>
+          ${icon(engineMeta(d).icon, { size: 14 })}
+          <span>${engineMeta(d).cluster}</span>
         </span>
         <span class="ws-meta-sep">&bull;</span>
         <span class="ws-meta-item" title="Database &amp; Role">
@@ -405,7 +407,7 @@ function renderDatabaseWorkspaceHeader(banner) {
                 ? `<span class="btn-spinner"></span>`
                 : wsIcon('start')}
             </button>
-            <button class="btn btn-sm btn-icon ws-btn-restart" onclick="restartDatabase(${d.id})" title="Restart PostgreSQL cluster" aria-label="Restart PostgreSQL cluster" ${(isStarting || isStopping) ? 'disabled' : ''}>
+            <button class="btn btn-sm btn-icon ws-btn-restart" onclick="restartDatabase(${d.id})" title="Restart ${engineMeta(d).label} database" aria-label="Restart ${engineMeta(d).label} database" ${(isStarting || isStopping) ? 'disabled' : ''}>
               ${wsIcon('restart')}
             </button>
           ` : ''}
@@ -849,6 +851,7 @@ function renderCurrentView() {
     case 'projects': void loadProjectsView(); break;
     case 'services': void loadServicesView(); break;
     case 'databases': void loadDatabasesView(); break;
+    case 'uptime': if (window.loadUptimeView) void window.loadUptimeView(); break;
     case 'github': void loadGithubView(); break;
     case 'deployments': void loadDeploymentsView(); break;
     case 'releases': void loadReleasesView(); break;

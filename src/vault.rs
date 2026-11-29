@@ -6,6 +6,10 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use rand::RngCore;
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
+
+static GLOBAL: OnceLock<Vault> = OnceLock::new();
+const SEAL_PREFIX: &str = "enc1:";
 
 #[derive(Clone)]
 pub struct Vault {
@@ -23,9 +27,11 @@ impl Vault {
             rand::thread_rng().fill_bytes(&mut key);
             fs::create_dir_all(data_dir)?;
             fs::write(&key_path, hex::encode(key))?;
+            restrict_permissions(&key_path);
             key.to_vec()
         };
 
+        restrict_permissions(&key_path);
         if key_bytes.len() != 32 {
             return Err("Master key must be exactly 32 bytes (256 bits)".into());
         }
@@ -71,3 +77,72 @@ impl Vault {
     }
 }
 
+
+/// Owner-only access (0600) for secret files on Unix.
+pub fn restrict_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+impl Vault {
+    /// Makes this vault available to `seal_setting` / `open_setting`.
+    pub fn install_global(&self) {
+        let _ = GLOBAL.set(self.clone());
+    }
+
+    /// Encrypts a value for storage in the `settings` table. Empty values stay empty.
+    /// Fails closed: if the vault is unavailable or encryption fails, nothing is stored in plaintext.
+    pub fn seal_setting(plain: &str) -> Result<String, String> {
+        if plain.is_empty() || plain.starts_with(SEAL_PREFIX) {
+            return Ok(plain.to_string());
+        }
+        match GLOBAL.get() {
+            Some(v) => v
+                .encrypt(plain)
+                .map(|c| format!("{SEAL_PREFIX}{c}"))
+                .map_err(|_| "Could not encrypt the value".to_string()),
+            #[cfg(test)]
+            None => Ok(plain.to_string()),
+            #[cfg(not(test))]
+            None => Err("Secrets vault is not initialised".to_string()),
+        }
+    }
+
+    /// Reverses `seal_setting`. Legacy plaintext values are returned unchanged.
+    pub fn open_setting(raw: &str) -> String {
+        match raw.strip_prefix(SEAL_PREFIX) {
+            Some(b64) => GLOBAL.get().and_then(|v| v.decrypt(b64).ok()).unwrap_or_default(),
+            None => raw.to_string(),
+        }
+    }
+
+    pub fn is_sealed(raw: &str) -> bool {
+        raw.starts_with(SEAL_PREFIX)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seal_roundtrip_and_legacy_plaintext() {
+        let dir = std::env::temp_dir().join(format!("webdep-vault-test-{}", std::process::id()));
+        let v = Vault::new(&dir).unwrap();
+        v.install_global();
+        let sealed = Vault::seal_setting("ghp_secret").unwrap();
+        assert!(Vault::is_sealed(&sealed));
+        assert!(!sealed.contains("ghp_secret"));
+        assert_eq!(Vault::open_setting(&sealed), "ghp_secret");
+        assert_eq!(Vault::open_setting("legacy-plain"), "legacy-plain");
+        assert_eq!(Vault::seal_setting("").unwrap(), "");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

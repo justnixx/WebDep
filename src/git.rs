@@ -147,6 +147,25 @@ impl Git {
             .ok()
             .flatten();
 
+        // Encrypt any legacy plaintext rows in place (one-time migration).
+        for (key, raw) in [("github_tokens", &raw_json), ("github_token", &raw_single)] {
+            if let Some(v) = raw {
+                if !v.is_empty() && !crate::vault::Vault::is_sealed(v) {
+                    if let Ok(sealed) = crate::vault::Vault::seal_setting(v) {
+                        if crate::vault::Vault::is_sealed(&sealed) {
+                            let _ = sqlx::query("UPDATE settings SET value = $1 WHERE key = $2")
+                                .bind(&sealed)
+                                .bind(key)
+                                .execute(pool)
+                                .await;
+                        }
+                    }
+                }
+            }
+        }
+        let raw_json = raw_json.map(|v| crate::vault::Vault::open_setting(&v));
+        let raw_single = raw_single.map(|v| crate::vault::Vault::open_setting(&v));
+
         let tokens = Self::parse_github_tokens(raw_json.as_deref(), raw_single.as_deref());
         if let Ok(mut guard) = GITHUB_TOKENS_CACHE.write() {
             *guard = tokens.clone();

@@ -163,7 +163,7 @@ pub(crate) async fn project_check_handler(
         Ok((remote, local))
     })
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| crate::api::common::internal_err(&e))?
     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
     let needs_fetch = !remote_sha.is_empty() && local_head != remote_sha;
@@ -213,7 +213,7 @@ pub(crate) async fn project_fetch_handler(
             Ok((after_sha, has_new))
         })
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?
     };
 
@@ -417,7 +417,7 @@ pub(crate) async fn rotate_webhook_secret_handler(
         .bind(id)
         .execute(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
 
     log_audit_project(
         &state,

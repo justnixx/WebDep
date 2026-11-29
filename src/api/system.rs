@@ -57,7 +57,7 @@ pub(crate) async fn github_webhook_handler(
         .projects
         .get_by_slug(&slug)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
         .ok_or((StatusCode::NOT_FOUND, "Project not found for this slug".to_string()))?;
 
     let secret = p

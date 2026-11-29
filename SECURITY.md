@@ -49,5 +49,7 @@ status updates as the fix is verified and prepared for release.
   additionally sandboxed by the host administrator.
 - **Secrets at Rest**: Environment variables, Git PATs, and TOTP secrets are
   encrypted with AES-256-GCM before storage in PostgreSQL.
-- **Database Access Modes**: PostgreSQL clusters default to host-managed local,
-  IP/CIDR allowlist, or public firewall policies.
+- **Database Access Modes**: managed databases (PostgreSQL, MySQL / MariaDB,
+  Redis / Valkey) default to host-managed local, IP/CIDR allowlist, or public
+  firewall policies. Every database server runs in its own sandbox and sees
+  only its own folder.

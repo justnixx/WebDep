@@ -4,7 +4,7 @@
 
 <br>
 
-Deploy websites, backend services and PostgreSQL databases across one VPS or many, from a single Rust binary.
+Deploy websites, backend services and databases (PostgreSQL, MySQL / MariaDB, Redis / Valkey) across one VPS or many, from a single Rust binary.
 
 [![Latest release](https://img.shields.io/github/v/release/ded-lmfao/WebDep?style=for-the-badge&label=release&color=2563eb)](https://github.com/ded-lmfao/WebDep/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/ded-lmfao/WebDep/release.yml?branch=main&style=for-the-badge&label=build)](https://github.com/ded-lmfao/WebDep/actions/workflows/release.yml)
@@ -12,6 +12,8 @@ Deploy websites, backend services and PostgreSQL databases across one VPS or man
 
 ![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![MySQL / MariaDB](https://img.shields.io/badge/MySQL%20%2F%20MariaDB-003545?style=flat-square&logo=mariadb&logoColor=white)
+![Redis / Valkey](https://img.shields.io/badge/Redis%20%2F%20Valkey-DC382D?style=flat-square&logo=redis&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-x86__64%20%7C%20ARM64-FCC624?style=flat-square&logo=linux&logoColor=black)
 ![Windows](https://img.shields.io/badge/Windows-x86__64-0078D4?style=flat-square)
 ![No Docker](https://img.shields.io/badge/Docker-not%20required-64748b?style=flat-square)
@@ -47,6 +49,9 @@ Then:
 
 > [!IMPORTANT]
 > A new panel serves plain HTTP. For your first sign-in, use an SSH tunnel from your own computer, `ssh -N -L 4600:127.0.0.1:4600 root@YOUR_SERVER_IP`, and open `http://localhost:4600`. Set up a domain with HTTPS for everyday use.
+
+> [!NOTE]
+> **New in v3.6:** MySQL / MariaDB and Redis / Valkey databases next to PostgreSQL, with backups and moves between servers, and an **Uptime** page. Updating from v3.5 adds one table to the panel's database; it is backed up automatically first.
 
 > [!WARNING]
 > **Running v3.0.12 or older? Do not update it in place.** The database layout changed and the panel will not start afterwards. Install fresh instead. See [Upgrading](#-upgrading-and-backups).
@@ -133,11 +138,12 @@ sudo ./start.sh --service
 <tr>
 <td width="50%" valign="top">
 
-### 🐘 Managed PostgreSQL
-- Isolated native database clusters on any server
-- SCRAM-SHA-256 sign-in and network access rules
+### 🐘 Managed databases
+- PostgreSQL, MySQL / MariaDB and Redis / Valkey, each an isolated native server on any server
+- Password sign-in (SCRAM-SHA-256 for PostgreSQL) and network access rules
 - One-click `DATABASE_URL` linking
 - Backups without downtime
+- Engines install from **VPS Modules** on Linux; on Windows, install MariaDB or Redis yourself
 
 </td>
 <td width="50%" valign="top">
@@ -164,6 +170,7 @@ sudo ./start.sh --service
 
 ### 📊 Stay in control
 - Live CPU, memory, disk and network usage
+- Uptime page: every app, database and server checked each minute, with 30 days of history
 - CPU, memory, disk and backup limits per app
 - Port ranges and multiple public IPs per server
 - Webhook alerts to Discord, Slack or any JSON endpoint
@@ -177,8 +184,12 @@ sudo ./start.sh --service
 | Deployment pipeline | Built-in file editor |
 | :---: | :---: |
 | <img src="docs/images/workspace.png" alt="Website workspace with CPU, memory, network and disk usage, pipeline stages and deployment records" width="440"> | <img src="docs/images/files.png" alt="Browser file editor showing a syntax-highlighted server.js" width="440"> |
-| **Encrypted environment variables** | **Managed PostgreSQL** |
-| <img src="docs/images/environment.png" alt="Environment variables list with public values shown and secret values masked" width="440"> | <img src="docs/images/databases.png" alt="Two running PostgreSQL databases with connection command, port and access mode" width="440"> |
+| **Encrypted environment variables** | **Managed databases** |
+| <img src="docs/images/environment.png" alt="Environment variables list with public values shown and secret values masked" width="440"> | <img src="docs/images/databases.png" alt="Running PostgreSQL, MariaDB and Redis databases, each with its connection command, port and access mode" width="440"> |
+
+**Uptime**
+
+<img src="docs/images/uptime.png" alt="Uptime page listing the panel, two servers, websites and services, each with its state, a 24-hour bar and 24-hour, 7-day and 30-day uptime" width="900">
 
 </div>
 
@@ -247,7 +258,7 @@ Use **Move Node** on a website or service, or **Admin Panel › Move Apps** (adm
 3. **Warm start:** the target boots the app with its secrets, repoints linked database settings to the mesh address and health-checks it before traffic switches. A failure rolls the target back and leaves the source untouched.
 4. **DNS cutover:** with domains attached, the target serves HTTP first and shows the DNS change to make. It then enables HTTPS and retires the old copy.
 
-A **database** is copied with `pg_dump` and `pg_restore` over the mesh while it keeps running. Its linked app is stopped during the copy and receives the new connection settings. The target needs the **PostgreSQL** module (**VPS Modules**). If anything fails, the database stays where it is.
+A **database** is copied over the mesh while it keeps running: PostgreSQL with `pg_dump` and `pg_restore`, MySQL / MariaDB with `mariadb-dump`, Redis / Valkey key by key. Its linked app is stopped during the copy and receives the new connection settings. The target needs the engine's module in **VPS Modules** (**PostgreSQL**, **MariaDB / MySQL** or **Redis / Valkey**). If anything fails, the database stays where it is. SQLite databases are files on one server and can't be moved.
 
 </details>
 
@@ -297,7 +308,8 @@ To restart an enrolled worker later, run `& $webdep --node` from its folder.
 | **Overview** | Live usage and every running workload, filtered by server |
 | **Websites** | Web apps with ports, domains, HTTPS and maintenance mode |
 | **Services** | Always-on backend processes: APIs, workers, Lavalink, Go and Rust binaries |
-| **Databases** | PostgreSQL clusters and their access rules |
+| **Databases** | PostgreSQL, MySQL / MariaDB and Redis / Valkey databases and their access rules |
+| **Uptime** | Every website, service and database checked once a minute, with 24-hour, 7-day and 30-day uptime and a 24-hour bar. Admins also see each server and the panel. New apps and servers appear on their own. |
 | **My Account** | Profile, password, passkeys, 2FA, sessions and your app access |
 | **Admin Panel** | Users, Requests, Nodes, VPS Modules, IP Addresses, Move Apps, App Configs, Platform Settings, Audit |
 
@@ -355,7 +367,7 @@ WebDep backs up its control database before any upgrade that changes it. [docs/U
 | :--- | :--- |
 | **App backups** | All files and environment variables in one archive, with size, file count, creator, status and checksum. You can leave out names such as `cache` or `*.log`. |
 | **Restore** | Replaces the app's files (never merges), verifies the checksum, swaps folders with rollback and keeps the replaced files for 24 hours. You confirm by typing the app's name. |
-| **Database backups** | PostgreSQL dumps taken while running. Restore happens in one transaction, so a failure changes nothing. Not yet available for databases on other servers. |
+| **Database backups** | Taken while running: PostgreSQL and MySQL / MariaDB as SQL dumps, Redis / Valkey key by key. PostgreSQL restores in one transaction; the other engines take a safety copy first and put it back if the restore fails. Databases on other servers are reached over the mesh. |
 | **Control database** | Backed up daily (seven kept) and before upgrades, in `data/backups/control-db/`. |
 | **Copy on Web-Core** | Optionally keep a copy of another server's app backup, and restore it onto any healthy server. |
 
@@ -384,7 +396,7 @@ Without isolation, deployed code runs as the same user as the panel and could re
 - Each app and build gets its own **PID, mount, IPC and UTS namespaces**.
 - The panel's folders are **hidden behind an empty filesystem**; only the app's own folder and a private `/tmp` are visible.
 - Apps run as an **unprivileged user** (default uid and gid `65534`) with no way to gain privileges.
-- Managed **databases** run in their own mount, IPC and UTS namespaces as the `postgres` user, and see only their own folder.
+- Managed **databases** (every engine) run in their own mount, IPC and UTS namespaces as the `postgres` user, and see only their own folder.
 
 Install runtimes where that user can run them, not under `/root`. The network stays shared so the reverse proxy can reach apps. **App Configs** shows whether isolation is active. Set `WEBDEP_ISOLATE_APPS=0` to turn it off.
 

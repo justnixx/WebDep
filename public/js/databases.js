@@ -1,9 +1,10 @@
 /**
  * WebDep Managed Databases & Storage Engines Subsystem
- * PostgreSQL provisioning, connection management, status sync, and lifecycle controls.
+ * PostgreSQL, MariaDB, Redis and SQLite provisioning, connection management, status sync, and lifecycle controls.
  */
 
 import { icon } from './icons.js';
+import { engineMeta } from './db_engines.js';
 import {
   state,
   escapeHtml,
@@ -167,7 +168,7 @@ export function renderDatabasesList() {
       <div style="grid-column: 1 / -1; text-align: center; padding: 48px; background: var(--bg-card); border-radius: var(--radius-lg); border: 1px dashed var(--border-medium);">
         <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">No databases found</p>
         <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">
-          ${q || filter !== 'all' ? 'No databases match your search or status filter.' : 'Deploy an isolated PostgreSQL database directly on your VM.'}
+          ${q || filter !== 'all' ? 'No databases match your search or status filter.' : 'Deploy an isolated PostgreSQL, MySQL / MariaDB or Redis / Valkey database directly on your VM.'}
         </p>
         ${window.canCreate('database') ? '<button class="btn btn-primary" onclick="openCreateDatabaseModal()">Add New Database</button>' : ''}
       </div>
@@ -223,7 +224,8 @@ export function renderDatabasesList() {
     const dbName = d.dbName || d.db_name || 'app';
     const dbUser = d.dbUser || d.db_user || 'app_user';
     const hostOrDomain = d.domain ? d.domain : (d.host || '127.0.0.1');
-    const psqlCmd = d.psqlCommand || d.psql_command || `psql -h ${hostOrDomain} -p ${d.port || 5432} -U ${dbUser} -d ${dbName}`;
+    const engine = engineMeta(d);
+    const psqlCmd = d.psqlCommand || d.psql_command || `${engine.cli} -h ${hostOrDomain} -p ${d.port || engine.port} -U ${dbUser} -d ${dbName}`;
     const resItem = resByDbId.get(d.id);
     const diskStr = d.diskFormatted || d.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted;
     const pidFromContainer = (d.containerId || d.container_id || '').startsWith('pid-')
@@ -231,7 +233,7 @@ export function renderDatabasesList() {
       : null;
     const pidVal = isRunning ? (d.pid || resItem?.pid || pidFromContainer || null) : null;
     const startedAt = d.startedAt || d.started_at;
-    const subTitle = 'PostgreSQL Cluster';
+    const subTitle = engine.cluster;
 
     return `
       <div class="project-card database-card" id="database-card-${d.id}" style="cursor: pointer;" onclick="openDatabaseWorkspace(${d.id}, 'deployments')">
@@ -239,7 +241,7 @@ export function renderDatabasesList() {
         <div class="project-card-header" style="min-height: 40px; display: flex; justify-content: space-between; align-items: center;">
           <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
             <div class="project-card-icon">
-              ${icon('postgres', { size: 28 })}
+              ${icon(engine.icon, { size: 28 })}
             </div>
             <div style="min-width: 0;">
               <div class="project-info-title" style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
@@ -265,7 +267,7 @@ export function renderDatabasesList() {
         <!-- Badges & Telemetry Row -->
         <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 24px;">
           ${appNodeBadgeHtml(d.nodeId)}
-          <span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">Port ${d.port || 5432}</span>
+          ${engine.server ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">Port ${d.port || engine.port}</span>` : `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px;">File</span>`}
           <span class="badge ${accessBadgeCls}" style="font-size: 10px; padding: 2px 8px;">${icon(accessIconName, { size: 10 })} ${accessLabel}</span>
           ${d.domain ? `<span class="badge badge-primary" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">${escapeHtml(d.domain)}</span>` : ''}
           ${diskStr ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);" title="On-Disk Storage">${icon('hard-drive', { size: 10 })} ${diskStr}</span>` : ''}
@@ -280,7 +282,7 @@ export function renderDatabasesList() {
                 <span>${isRunning ? 'Stop' : isStarting ? 'Starting' : isStopping ? 'Stopping' : 'Start'}</span>
               </button>
               <button class="btn btn-secondary btn-sm" onclick="openDatabaseWorkspace(${d.id}, 'files')" style="padding: 4px 10px; font-size: 11.5px;" title="Cluster Files (Read-Only)">Files</button>
-              <button class="btn btn-secondary btn-sm" onclick="openDatabaseWorkspace(${d.id}, 'logs')" style="padding: 4px 10px; font-size: 11.5px;" title="PostgreSQL Logs">Logs</button>
+              <button class="btn btn-secondary btn-sm" onclick="openDatabaseWorkspace(${d.id}, 'logs')" style="padding: 4px 10px; font-size: 11.5px;" title="Database Logs">Logs</button>
             ` : ''}
             ${hasAnyPower(['databases_manage', 'env'], { databaseId: d.id, linkedProjectId: d.linkedProjectId ?? d.linked_project_id ?? null }) ? `<button class="btn btn-secondary btn-sm" onclick="showDatabaseDetails(${d.id})" style="padding: 4px 10px; font-size: 11.5px;" title="Connection Strings &amp; Credentials">Creds</button>` : ''}
           </div>
@@ -415,7 +417,7 @@ export async function toggleDatabaseState(id) {
         syncOverviewResourceStatus('database', numId, 'running');
         syncDatabaseCardState(numId, 'running');
         renderSingleDatabasePipeline(numId, 'healthy', 'success', 'Online (ready)');
-        toast(`PostgreSQL database '${(activeDb || latestDb).name || '#' + numId}' is online.`, 'success');
+        toast(`${engineMeta(activeDb || latestDb).label} database '${(activeDb || latestDb).name || '#' + numId}' is online.`, 'success');
       }, 7000);
     } catch (err) {
       clearTimeout(t1);
@@ -494,7 +496,7 @@ export async function restartDatabase(id) {
     }
     syncOverviewResourceStatus('database', numId, latestDb.status, latestDb.pid ?? null);
     syncDatabaseCardState(numId, latestDb.status);
-    toast(`PostgreSQL database '${latestDb.name || '#' + numId}' restarted.`, 'success');
+    toast(`${engineMeta(latestDb).label} database '${latestDb.name || '#' + numId}' restarted.`, 'success');
   } catch (err) {
     currentDb.status = 'error';
     syncOverviewResourceStatus('database', numId, 'error', null);

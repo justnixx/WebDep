@@ -262,7 +262,13 @@ pub(crate) async fn get_settings_handler(
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string()))?;
 
-    let mut map: HashMap<String, String> = rows.into_iter().collect();
+    let mut map: HashMap<String, String> = rows
+        .into_iter()
+        .map(|(k, v)| {
+            let v = if k == "github_token" || k == "github_tokens" { crate::vault::Vault::open_setting(&v) } else { v };
+            (k, v)
+        })
+        .collect();
     let current_tok = map.get("github_token").cloned().unwrap_or_default();
 
     // If github_token is not yet saved in DB, try auto-detecting from gh CLI once and persisting it
@@ -274,7 +280,7 @@ pub(crate) async fn get_settings_handler(
                     let _ = sqlx::query(
                         "INSERT INTO settings(key, value) VALUES('github_token', $1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     )
-                    .bind(&detected)
+                    .bind(crate::vault::Vault::seal_setting(&detected).unwrap_or_default())
                     .execute(&state.db)
                     .await;
                     let _ = crate::git::Git::read_github_tokens(&state.db).await;
@@ -306,7 +312,21 @@ pub(crate) async fn get_settings_handler(
     }
 
     if !tok_list.is_empty() {
-        if let Ok(serialized) = serde_json::to_string(&tok_list) {
+        // Never send token values to the browser: only a label, a masked tail and an opaque reference.
+        let redacted: Vec<serde_json::Value> = tok_list
+            .iter()
+            .map(|t| {
+                let tok = t.token.trim();
+                let tail = if tok.len() >= 4 { &tok[tok.len() - 4..] } else { "" };
+                serde_json::json!({
+                    "label": t.label,
+                    "token": "",
+                    "masked": format!("••••••••{tail}"),
+                    "ref": token_ref(tok),
+                })
+            })
+            .collect();
+        if let Ok(serialized) = serde_json::to_string(&redacted) {
             map.insert("github_tokens".to_string(), serialized);
         }
         let first_tok = tok_list[0].token.trim();
@@ -323,7 +343,50 @@ pub(crate) async fn get_settings_handler(
         );
     }
 
+    // The legacy single-token field would carry the raw value; the redacted list above replaces it.
+    map.remove("github_token");
+    redact_sensitive_settings(&mut map);
     Ok(Json(map))
+}
+
+/// Opaque, non-reversible handle the UI echoes back to keep an already-saved token without ever seeing it.
+fn token_ref(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("webdep-token-ref:{token}").as_bytes());
+    hex::encode(&digest[..8])
+}
+
+/// Last-line defence for `GET /api/settings`: nothing secret-looking is ever returned verbatim.
+fn redact_sensitive_settings(map: &mut HashMap<String, String>) {
+    let keys: Vec<String> = map.keys().cloned().collect();
+    for k in keys {
+        let lk = k.to_ascii_lowercase();
+        if k == "github_tokens" || lk.ends_with("_configured") || lk.ends_with("_masked") || lk.ends_with("_count") {
+            continue;
+        }
+        if lk == crate::maintenance::WEBHOOK_SETTING {
+            // A webhook URL embeds its secret in the path: show scheme and host only.
+            let v = map.get(&k).cloned().unwrap_or_default();
+            let shown = v
+                .split('/')
+                .take(3)
+                .collect::<Vec<_>>()
+                .join("/");
+            if !v.is_empty() {
+                map.insert(k.clone(), format!("{shown}/••••••••"));
+                map.insert(format!("{k}_configured"), "true".to_string());
+            }
+            continue;
+        }
+        let secretish = ["secret", "password", "passwd", "token", "api_key", "apikey", "private", "credential", "master_key"]
+            .iter()
+            .any(|w| lk.contains(w));
+        if secretish {
+            let configured = map.get(&k).map(|v| !v.is_empty()).unwrap_or(false);
+            map.insert(k.clone(), String::new());
+            map.insert(format!("{k}_configured"), configured.to_string());
+        }
+    }
 }
 
 const DEFAULT_THEME_ID: &str = "midnight-ink";
@@ -412,26 +475,39 @@ pub(crate) async fn update_settings_handler(
 
     for (k, v) in payload {
         if k == "github_tokens" {
-            let tokens_vec: Vec<crate::git::StoredGithubToken> = if let Some(arr) = v.as_array() {
-                arr.iter()
-                    .filter_map(|item| serde_json::from_value::<crate::git::StoredGithubToken>(item.clone()).ok())
-                    .filter(|t| !t.token.trim().is_empty())
-                    .collect()
+            let existing = crate::git::Git::read_github_tokens(&state.db).await;
+            let items: Vec<serde_json::Value> = if let Some(arr) = v.as_array() {
+                arr.clone()
             } else if let Some(s) = v.as_str() {
-                serde_json::from_str::<Vec<crate::git::StoredGithubToken>>(s)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|t| !t.token.trim().is_empty())
-                    .collect()
+                serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap_or_default()
             } else {
                 Vec::new()
             };
+            let mut tokens_vec: Vec<crate::git::StoredGithubToken> = Vec::new();
+            for item in items {
+                let label = item.get("label").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                let mut token = item.get("token").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                if token.is_empty() || token.contains('•') {
+                    // Placeholder from the UI: keep the saved token this reference points to.
+                    let r = item.get("ref").and_then(|x| x.as_str()).unwrap_or("");
+                    token = existing
+                        .iter()
+                        .find(|t| !r.is_empty() && token_ref(t.token.trim()) == r)
+                        .map(|t| t.token.clone())
+                        .unwrap_or_default();
+                }
+                if !token.is_empty() {
+                    tokens_vec.push(crate::git::StoredGithubToken { label, token });
+                }
+            }
 
             let json_str = serde_json::to_string(&tokens_vec).unwrap_or_else(|_| "[]".to_string());
+            let sealed = crate::vault::Vault::seal_setting(&json_str)
+                .map_err(|e| crate::api::common::internal_err(e))?;
             let _ = sqlx::query(
                 "INSERT INTO settings(key, value) VALUES('github_tokens', $1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             )
-            .bind(&json_str)
+            .bind(&sealed)
             .execute(&state.db)
             .await;
 
@@ -439,7 +515,7 @@ pub(crate) async fn update_settings_handler(
             let _ = sqlx::query(
                 "INSERT INTO settings(key, value) VALUES('github_token', $1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             )
-            .bind(&primary)
+            .bind(crate::vault::Vault::seal_setting(&primary).map_err(|e| crate::api::common::internal_err(e))?)
             .execute(&state.db)
             .await;
             touched_tokens = true;
@@ -455,10 +531,12 @@ pub(crate) async fn update_settings_handler(
         if k == "github_token" && val_str.is_empty() {
             continue;
         }
-        if k == "github_token" {
+        if k.eq_ignore_ascii_case("github_token") {
             touched_tokens = true;
         }
-        let final_val = if k == "panel_theme" {
+        let final_val = if k == "github_token" {
+            crate::vault::Vault::seal_setting(&val_str).map_err(|e| crate::api::common::internal_err(e))?
+        } else if k == "panel_theme" {
             let normalized = normalize_theme_id(&val_str);
             saved_theme = Some(normalized);
             normalized.to_string()
@@ -594,5 +672,36 @@ mod tests {
                 id
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::*;
+
+    #[test]
+    fn settings_response_never_carries_secret_values() {
+        let mut m: HashMap<String, String> = HashMap::new();
+        m.insert("min_free_mb".into(), "500".into());
+        m.insert("notify_webhook_url".into(), "https://hooks.example.com/services/T000/B000/SECRETPART".into());
+        m.insert("smtp_password".into(), "hunter2".into());
+        m.insert("some_api_key".into(), "abc123".into());
+        m.insert("github_token_masked".into(), "••••••••abcd".into());
+        redact_sensitive_settings(&mut m);
+        let dump = format!("{m:?}");
+        assert!(!dump.contains("SECRETPART"), "{dump}");
+        assert!(!dump.contains("hunter2"), "{dump}");
+        assert!(!dump.contains("abc123"), "{dump}");
+        assert_eq!(m["min_free_mb"], "500");
+        assert_eq!(m["github_token_masked"], "••••••••abcd");
+        assert_eq!(m["smtp_password_configured"], "true");
+    }
+
+    #[test]
+    fn token_ref_is_stable_and_does_not_contain_the_token() {
+        let r = token_ref("ghp_exampletoken1234");
+        assert_eq!(r, token_ref("ghp_exampletoken1234"));
+        assert_ne!(r, token_ref("ghp_exampletoken5678"));
+        assert!(!r.contains("exampletoken"));
     }
 }

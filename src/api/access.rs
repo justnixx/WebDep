@@ -30,7 +30,7 @@ fn forbidden(msg: impl Into<String>) -> ApiError {
 }
 
 fn db_error(e: sqlx::Error) -> ApiError {
-    (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}"))
+    crate::api::common::internal_err(&e)
 }
 
 /// One app (or every app of a scope when `id` is None).
@@ -158,7 +158,7 @@ async fn resolve_app(state: &AppState, app: AppRef) -> Result<AppInfo, ApiError>
                 .projects
                 .get(id)
                 .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+                .map_err(|e| crate::api::common::internal_err(&e))?
                 .ok_or_else(not_found)?;
             let kind = if p.project_kind == "service" { "service" } else { "website" };
             Ok(AppInfo { name: p.name, kind })

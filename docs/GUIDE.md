@@ -27,6 +27,18 @@
 - **Creating apps is a permission**: give a user *Create websites*, *Create services*, or
   *Create databases* in **Users › Edit**. They own every app they create (all permissions on
   it, including delete).
+- **Uptime page** (sidebar, under Databases): every website, service and database is checked once a
+  minute and kept for 30 days. Up means running and, for websites and databases on the main server,
+  answering on their port; apps on other servers go by the status their server reports. Stopped and
+  maintenance time is left out of the percentages, so an app the supervisor gave up restarting
+  shows as Stopped, not Down. Users see the apps and databases they have access to; admins also
+  see every server and the panel (minutes when the panel was not running count as down).
+- **Database engines**: **New Database** offers PostgreSQL, MySQL, MariaDB and Redis / Valkey.
+  MySQL and MariaDB run on the same MariaDB-compatible server (MariaDB, or MySQL 5.7; MySQL 8 is
+  not supported). Redis needs version 6 or newer; Valkey works the same way. Install the engine on
+  each VPS first in **Admin Panel › VPS Modules** (**PostgreSQL**, **MariaDB / MySQL**,
+  **Redis / Valkey**). Automatic install works on Linux only; on Windows, install it yourself.
+  SQLite databases created earlier keep working, but they can't be moved to another VPS.
 - **Several IPs per VPS** (**Admin Panel › IP Addresses**): add the public IPs a VPS has, then
   choose one for each website or service. Caddy then serves its domains on that IP only; apps
   without a choice are served on every IP. Moving an app to another VPS clears the

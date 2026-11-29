@@ -244,10 +244,16 @@ export function renderModulesView() {
             action = '<span class="modules-not-installed">Not installed</span>';
           }
           const isCustom = entry.category === 'custom';
+          // Database engines keep their full name ("MariaDB / MySQL"); other modules show their first word.
+          const tileName = isCustom
+            ? entry.name
+            : entry.category === 'database'
+              ? entry.name.replace(/ database engine$/i, '')
+              : entry.name.split(' ')[0];
           return `
             <div class="modules-tile${st.installed ? ' is-installed' : ''}" title="${escapeHtml(entry.description || entry.name)}">
               <div class="modules-tile-top">
-                <span class="modules-tile-name">${escapeHtml(isCustom ? entry.name : entry.name.split(' ')[0])}</span>
+                <span class="modules-tile-name">${escapeHtml(tileName)}</span>
                 ${isCustom ? `<span class="modules-custom-tag">Custom</span>${isMainAdmin ? `<button type="button" class="modules-edit-btn" title="Edit ${escapeHtml(entry.name)}" aria-label="Edit ${escapeHtml(entry.name)}" onclick="window.openCustomModuleEditor('${escapeHtml(entry.id)}')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>` : ''}` : ''}
               </div>
               <div class="modules-tile-status">${action}</div>

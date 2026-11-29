@@ -29,6 +29,7 @@ import './js/files.js';
 import './js/logs.js';
 import './js/cluster.js';
 import './js/modules.js';
+import './js/uptime.js';
 import './js/app_limits.js';
 import { startLimitAlerts } from './js/limit_alerts.js';
 import './js/sidebar.js';
@@ -60,6 +61,8 @@ async function pollTick() {
       if (window.loadNodesView) await window.loadNodesView();
     } else if (state.currentView === 'modules') {
       if (window.loadModulesView) await window.loadModulesView();
+    } else if (state.currentView === 'uptime') {
+      if (window.loadUptimeView) await window.loadUptimeView();
     } else if (state.currentView === 'services') {
       renderServicesList();
     } else if (state.currentView === 'projects') {

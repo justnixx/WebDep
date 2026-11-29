@@ -21,7 +21,7 @@ use std::sync::Mutex;
 
 use super::common::*;
 use crate::cluster::ports;
-use crate::databases::{ManagedDatabase, PgBinaries};
+use crate::databases::ManagedDatabase;
 
 type ApiError = (StatusCode, String);
 
@@ -131,14 +131,19 @@ async fn run_move(state: &AppState, actor: &crate::auth::User, rec: ManagedDatab
 
     // 1. Everything this needs must be in place before anything is touched.
     step("Checking the new node");
-    let bins = PgBinaries::detect().map_err(|_| "PostgreSQL tools are missing on this server, so the data can't be copied.".to_string())?;
+    let engine = crate::databases::Engine::from_db(&rec.engine);
+    if !engine.has_server() {
+        return Err("A SQLite database is a file on this node's disk and can't be moved to another node.".to_string());
+    }
+    crate::databases::engines::check_tools(engine)
+        .map_err(|_| format!("{} tools are missing on this server, so the data can't be copied.", engine.label()))?;
     let target_remote = state.databases.remote_node(Some(target.id)).await;
     match &target_remote {
         Some((cluster, nid)) => {
-            state.databases.call_remote(cluster, *nid, "db.check", serde_json::json!({}), 30).await?;
+            state.databases.call_remote(cluster, *nid, "db.check", serde_json::json!({ "engine": rec.engine }), 30).await?;
         }
         None => {
-            PgBinaries::detect().map_err(|_| "PostgreSQL is not installed on this server.".to_string())?;
+            crate::databases::engines::check_tools(engine).map_err(|_| format!("{} is not installed on this server.", engine.label()))?;
         }
     }
     let target_host = match &target_remote {
@@ -178,15 +183,15 @@ async fn run_move(state: &AppState, actor: &crate::auth::User, rec: ManagedDatab
         }
     }
     let cleanup_target = |reason: String| {
-        let (state, target_remote, target_dir, allowed) = (state.clone(), target_remote.clone(), target_dir.clone(), rec.allowed_ips.clone());
+        let (state, target_remote, target_dir, allowed, engine_id) = (state.clone(), target_remote.clone(), target_dir.clone(), rec.allowed_ips.clone(), rec.engine.clone());
         async move {
             match target_remote {
                 Some((cluster, nid)) => {
-                    let params = serde_json::json!({ "id": id, "port": new_port, "allowedIps": allowed });
+                    let params = serde_json::json!({ "id": id, "port": new_port, "allowedIps": allowed, "engine": engine_id });
                     let _ = state.databases.call_remote(&cluster, nid, "db.delete", params, 120).await;
                 }
                 None => {
-                    crate::databases::stop_engine(&target_dir, new_port).await;
+                    crate::databases::stop_engine(&engine_id, &target_dir, new_port).await;
                     crate::databases::Databases::remove_firewall_rules(new_port, &allowed).await;
                     let _ = tokio::fs::remove_dir_all(&target_dir).await;
                 }
@@ -211,11 +216,11 @@ async fn run_move(state: &AppState, actor: &crate::auth::User, rec: ManagedDatab
     // 5. Copy the data.
     step("Copying the data");
     let dump_file = state.cluster.data_dir().join("tmp").join(format!("db-move-{id}.dump"));
-    let src = crate::db_backups::DbConn { host: source_host, port: rec.port, user: rec.db_user.clone(), password: password.clone(), database: rec.db_name.clone() };
-    let dst = crate::db_backups::DbConn { host: target_host, port: new_port, user: rec.db_user.clone(), password, database: rec.db_name.clone() };
+    let src = crate::db_backups::DbConn { host: source_host, port: rec.port, user: rec.db_user.clone(), password: password.clone(), database: rec.db_name.clone(), engine: rec.engine.clone(), path: None };
+    let dst = crate::db_backups::DbConn { host: target_host, port: new_port, user: rec.db_user.clone(), password, database: rec.db_name.clone(), engine: rec.engine.clone(), path: None };
     let copied = async {
-        let info = crate::db_backups::create_dump(&bins, &src, &dump_file).await?;
-        crate::db_backups::restore_dump(&bins, &dst, &dump_file, &info.sha256).await
+        let info = crate::db_backups::create_dump_for(&src, &dump_file).await?;
+        crate::db_backups::restore_dump_for(&dst, &dump_file, &info.sha256).await
     }
     .await;
     let _ = tokio::fs::remove_file(&dump_file).await;
@@ -242,14 +247,14 @@ async fn run_move(state: &AppState, actor: &crate::auth::User, rec: ManagedDatab
     step("Removing the old copy");
     match source_remote {
         Some((cluster, nid)) => {
-            let params = serde_json::json!({ "id": id, "port": rec.port, "allowedIps": rec.allowed_ips });
+            let params = serde_json::json!({ "id": id, "port": rec.port, "allowedIps": rec.allowed_ips, "engine": rec.engine });
             let _ = state.databases.call_remote(&cluster, nid, "db.delete", params, 120).await;
         }
         None => {
             let old_dir = state.databases.local_dir(id);
             // A move back onto this server reuses the same folder, which now holds the new copy.
             if target_remote.is_some() {
-                crate::databases::stop_engine(&old_dir, rec.port).await;
+                crate::databases::stop_engine(&rec.engine, &old_dir, rec.port).await;
                 crate::databases::Databases::remove_firewall_rules(rec.port, &rec.allowed_ips).await;
                 let _ = tokio::fs::remove_dir_all(&old_dir).await;
             }

@@ -1475,7 +1475,7 @@ impl ClusterManager {
         {
             for r in db_rows {
                 if let Ok(p) = r.try_get::<i64, _>(0) {
-                    if let Ok(u) = u16::try_from(p) {
+                    if let Some(u) = u16::try_from(p).ok().filter(|u| *u > 0) {
                         ports.push(u);
                     }
                 }
@@ -1496,7 +1496,7 @@ impl ClusterManager {
         target_node_id: i64,
     ) -> Result<bool, String> {
         let db_row = sqlx::query(
-            "SELECT db_user, db_password, port, db_name, node_id
+            "SELECT db_user, db_password, port, db_name, node_id, engine
              FROM databases
              WHERE linked_project_id = $1
              ORDER BY id ASC
@@ -1516,6 +1516,11 @@ impl ClusterManager {
         let port: i32 = row.try_get(2).map_err(|e| e.to_string())?;
         let db_name: String = row.try_get(3).map_err(|e| e.to_string())?;
         let db_node_id: Option<i64> = row.try_get(4).ok().flatten();
+        let engine = crate::databases::engines::Engine::from_db(&row.try_get::<String, _>(5).unwrap_or_default());
+        if !engine.has_server() {
+            // A SQLite file is local to its node; there is no address to rewrite.
+            return Ok(false);
+        }
 
         let target_host = match db_node_id {
             Some(dnid) if dnid != target_node_id => self
@@ -1527,17 +1532,21 @@ impl ClusterManager {
             _ => "127.0.0.1".to_string(),
         };
 
-        let port_u16 = u16::try_from(port).unwrap_or(5432);
-        let url = crate::databases::build_postgres_url(
-            &db_user,
-            &db_password,
-            &target_host,
-            port_u16,
-            &db_name,
-            false,
-        );
+        let port_u16 = u16::try_from(port).unwrap_or(engine.default_port());
+        let url = crate::databases::engines::build_url(engine, &db_user, &db_password, &target_host, port_u16, &db_name, false, "");
         let _ = projects.set_env_var(project_id, "DATABASE_URL", &url, true).await;
-        let _ = projects.set_env_var(project_id, "PGHOST", &target_host, false).await;
+        match engine {
+            crate::databases::engines::Engine::Postgres => {
+                let _ = projects.set_env_var(project_id, "PGHOST", &target_host, false).await;
+            }
+            crate::databases::engines::Engine::MariaDb => {
+                let _ = projects.set_env_var(project_id, "MYSQL_HOST", &target_host, false).await;
+            }
+            _ => {
+                let _ = projects.set_env_var(project_id, "REDIS_URL", &url, true).await;
+                let _ = projects.set_env_var(project_id, "REDIS_HOST", &target_host, false).await;
+            }
+        }
         Ok(true)
     }
 

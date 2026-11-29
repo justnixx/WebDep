@@ -32,7 +32,7 @@ fn bad(msg: impl Into<String>) -> ApiError {
 }
 
 fn internal(e: impl ToString) -> ApiError {
-    (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+    crate::api::common::internal_err(e.to_string())
 }
 
 async fn load_node(state: &AppState, node_id: i64) -> Result<crate::cluster::ClusterNode, ApiError> {

@@ -289,7 +289,7 @@ async fn global_audit_rows(
     .bind(limit)
     .fetch_all(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    .map_err(|e| crate::api::common::internal_err(&e))
 }
 
 fn csv_field(s: &str) -> String {
@@ -404,7 +404,7 @@ pub(crate) async fn audit_handler(
         .bind(max_limit as i64)
         .fetch_all(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
 
         for r in rows {
             if let Ok(item) = pg_row_to_audit_item(&r, Some(db.name.clone())) {
@@ -437,7 +437,7 @@ pub(crate) async fn audit_handler(
         .bind(max_limit as i64)
         .fetch_all(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
 
         for r in rows {
             if let Ok(item) = pg_row_to_audit_item(&r, Some(p_name.clone())) {

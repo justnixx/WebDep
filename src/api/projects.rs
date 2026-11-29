@@ -275,7 +275,7 @@ pub(crate) async fn create_project_handler(
         // The creator owns what they create.
         crate::auth::grants::grant_owner(&state.db, actor.id, crate::auth::grants::SCOPE_PROJECT, id, kind)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::api::common::internal_err(&e))?;
         super::access::after_change(&state, actor.id, "Created an app").await;
     }
 
@@ -299,7 +299,7 @@ pub(crate) async fn create_project_handler(
         .projects
         .get(id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
         .ok_or((StatusCode::NOT_FOUND, "Project not found".into()))?;
 
     if let Some(node_id) = resolve_remote_node(&state, created.node_id).await? {
@@ -389,7 +389,7 @@ pub(crate) async fn ensure_domains_free(
         .bind(project_id)
         .fetch_all(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
     for (name, raw) in rows {
         let theirs: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
         if let Some(clash) = domains.iter().find(|d| theirs.iter().any(|t| t.eq_ignore_ascii_case(d))) {
@@ -472,7 +472,7 @@ pub(crate) async fn update_project_handler(
         .projects
         .get(id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
         .ok_or((StatusCode::NOT_FOUND, "Project not found".into()))?;
 
     propagate_project_change(&state, prev.as_ref(), &updated).await?;
@@ -583,7 +583,7 @@ pub(crate) async fn delete_project_handler(
         .projects
         .delete(id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
     let _ = crate::auth::grants::remove_for_app(&state.db, crate::auth::grants::SCOPE_PROJECT, id).await;
     state.auth.invalidate_sessions();
 

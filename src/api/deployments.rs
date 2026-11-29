@@ -238,7 +238,7 @@ pub(crate) async fn create_release_handler(
             ts,
         )
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
 
         state.cache.invalidate_project(id);
         log_audit_project(&state, Some(id), &actor.username, "release.create", Some(&p.name), Some(&note)).await;
@@ -424,7 +424,7 @@ pub(crate) async fn delete_release_handler(
         .db
         .begin()
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
 
     let _ = sqlx::query("UPDATE deployments SET release_id = NULL WHERE release_id = $1")
         .bind(release_id)
@@ -452,11 +452,11 @@ pub(crate) async fn delete_release_handler(
         .bind(id)
         .execute(&mut *tx)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
 
     tx.commit()
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
 
     state.cache.invalidate_project(id);
     log_audit_project(

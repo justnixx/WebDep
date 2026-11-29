@@ -217,7 +217,7 @@ pub(crate) async fn read_file_in_root(
     }
     let bytes = tokio::fs::read(&file)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
     let content = String::from_utf8(bytes)
         .map_err(|_| (StatusCode::BAD_REQUEST, "Binary file cannot be displayed".to_string()))?;
     Ok(Json(serde_json::json!({ "path": rel_path, "content": content })))
@@ -244,7 +244,7 @@ pub(crate) async fn write_file_in_root(
     }
     tokio::fs::write(&file, payload.content.as_bytes())
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
     log_audit_project(
         state,
         audit_project_id,
@@ -268,7 +268,7 @@ pub(crate) async fn mkdir_in_root(
     ensure_ancestor_within_root(root, &dir).await?;
     tokio::fs::create_dir_all(&dir)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -302,7 +302,7 @@ pub(crate) async fn delete_in_root(
         ensure_existing_within_root(root, &target).await?;
         tokio::fs::remove_file(&target).await
     };
-    res.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    res.map_err(|e| crate::api::common::internal_err(&e))?;
     log_audit_project(
         state,
         audit_project_id,
@@ -331,7 +331,7 @@ pub(crate) async fn upload_in_root(
     ensure_ancestor_within_root(root, &target_dir).await?;
     tokio::fs::create_dir_all(&target_dir)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
     ensure_existing_within_root(root, &target_dir).await?;
 
     let mut uploaded = Vec::new();
@@ -355,7 +355,7 @@ pub(crate) async fn upload_in_root(
             .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
         tokio::fs::write(&target_file, &bytes)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|e| crate::api::common::internal_err(&e))?;
         uploaded.push(normalized);
     }
     log_audit_project(
@@ -391,7 +391,7 @@ pub(crate) async fn download_in_root(
         .unwrap_or("download");
     let bytes = tokio::fs::read(&file)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
     Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(
@@ -399,7 +399,7 @@ pub(crate) async fn download_in_root(
             format!("attachment; filename=\"{}\"", file_name.replace('"', "\\\"").replace(['\r', '\n'], "")),
         )
         .body(Body::from(bytes))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        .map_err(|e| crate::api::common::internal_err(&e))
 }
 
 /// Rename/move a file or folder confined within `root` and append an audit record.
@@ -427,7 +427,7 @@ pub(crate) async fn rename_in_root(
     }
     tokio::fs::rename(&old_target, &new_target)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
     log_audit_project(
         state,
         audit_project_id,
@@ -700,7 +700,7 @@ pub(crate) async fn files_download_handler(
                 ),
             )
             .body(Body::from(bytes))
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+            .map_err(|e| crate::api::common::internal_err(&e));
     }
     let root = service_root(&p)?;
     download_in_root(&actor, &root, &q.path).await

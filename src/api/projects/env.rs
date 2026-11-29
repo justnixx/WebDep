@@ -151,7 +151,7 @@ pub(crate) async fn get_raw_env_handler(
         .projects
         .export_raw_env(id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|e| crate::api::common::internal_err(&e))?;
     log_env_read(&state, id, &actor.username, "env.export", "Exported all environment variables").await;
     Ok(Json(RawEnvResponse { content }))
 }

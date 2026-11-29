@@ -27,7 +27,7 @@ export function renderGithubTokensRows() {
   container.innerHTML = list.map((item, idx) => `
     <div class="gh-token-row" data-gh-idx="${idx}" style="display: grid; grid-template-columns: 200px 1fr auto auto; gap: 8px; align-items: center;">
       <input type="text" class="form-control gh-token-label-input" value="${escapeHtml(item.label || '')}" placeholder="Account label" autocomplete="off">
-      <input type="${item.revealed ? 'text' : 'password'}" class="form-control env-mono-input gh-token-value-input" value="${escapeHtml(item.token || '')}" placeholder="GitHub personal access token" autocomplete="new-password">
+      <input type="${item.revealed ? 'text' : 'password'}" class="form-control env-mono-input gh-token-value-input" value="${escapeHtml(item.token || '')}" placeholder="${item.ref && !item.token ? escapeHtml((item.masked || '••••••••') + ' saved — type to replace') : 'GitHub personal access token'}" autocomplete="new-password">
       <button type="button" class="btn btn-secondary btn-sm" onclick="toggleGithubTokenRowReveal(${idx})" style="min-width: 62px;">
         ${item.revealed ? 'Hide' : 'Show'}
       </button>

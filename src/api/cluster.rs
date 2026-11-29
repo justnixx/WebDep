@@ -923,7 +923,7 @@ async fn save_custom_modules(
     .bind(serde_json::to_string(defs).unwrap_or_else(|_| "[]".into()))
     .execute(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| crate::api::common::internal_err(&e))?;
     Ok(())
 }
 
@@ -1002,7 +1002,7 @@ async fn refresh_single_node_caps(
             c
         })
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
     } else {
         let rpc_res = state
             .cluster
@@ -1104,7 +1104,7 @@ async fn apply_modules_action(
             (results, caps)
         })
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
     } else {
         let rpc_res = state
             .cluster

@@ -272,7 +272,7 @@ pub(crate) async fn project_usage_handler(
         .projects
         .get(id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Project not found".to_string()))?;
 
     if let Some(nid) = state
@@ -336,7 +336,7 @@ pub(crate) async fn project_usage_handler(
         )))
     })
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| crate::api::common::internal_err(&e))?
 }
 
 /// Returns live per-database CPU, RAM, Disk, and Network Inbound/Outbound usage for a managed database.
@@ -399,7 +399,7 @@ pub(crate) async fn database_usage_handler(
         )))
     })
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| crate::api::common::internal_err(&e))?
 }
 
 #[cfg(test)]

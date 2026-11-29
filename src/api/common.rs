@@ -445,7 +445,7 @@ pub(crate) async fn get_authorized_project_any(
         .projects
         .get(project_id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
         .ok_or((StatusCode::NOT_FOUND, "Project not found".into()))?;
     Ok((actor, p))
 }
@@ -621,7 +621,7 @@ pub(crate) async fn fetch_project(
     projects
         .get(id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| crate::api::common::internal_err(&e))?
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Project not found".to_string()))
 }
 
@@ -946,4 +946,10 @@ pub(crate) async fn tests_state_helper() -> AppState {
         updater,
         cluster,
     }
+}
+
+/// Logs the real error server-side and returns a generic 500 so internals never reach the client.
+pub(crate) fn internal_err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
+    tracing::error!("internal error: {e}");
+    (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error. Check the panel logs for details.".to_string())
 }

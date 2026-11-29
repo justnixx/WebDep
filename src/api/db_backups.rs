@@ -53,6 +53,12 @@ fn ensure_running(db: &crate::databases::ManagedDatabase) -> ApiResult<()> {
     Ok(())
 }
 
+/// SQLite only: where the database file lives on this server.
+fn sqlite_path_of(db: &crate::databases::ManagedDatabase) -> Option<std::path::PathBuf> {
+    (crate::databases::Engine::from_db(&db.engine) == crate::databases::Engine::Sqlite)
+        .then(|| crate::databases::engines::sqlite_file(std::path::Path::new(&db.data_dir), &db.db_name))
+}
+
 async fn conn_for(state: &AppState, db: &crate::databases::ManagedDatabase) -> ApiResult<crate::db_backups::DbConn> {
     let password = db
         .db_password
@@ -66,6 +72,8 @@ async fn conn_for(state: &AppState, db: &crate::databases::ManagedDatabase) -> A
         user: db.db_user.clone(),
         password,
         database: db.db_name.clone(),
+        engine: db.engine.clone(),
+        path: sqlite_path_of(db),
     })
 }
 
@@ -158,10 +166,7 @@ pub(crate) async fn create_db_backup_handler(
     let dest = crate::db_backups::dump_path(&data_dir, id, backup_id);
     let (state2, actor_name, db_name) = (state.clone(), actor.username.clone(), database_tag(db.id));
     tokio::spawn(async move {
-        let outcome = match crate::databases::PgBinaries::detect() {
-            Ok(bins) => crate::db_backups::create_dump(&bins, &conn, &dest).await,
-            Err(e) => Err(e),
-        };
+        let outcome = crate::db_backups::create_dump_for(&conn, &dest).await;
         match outcome {
             Ok(info) => {
                 let _ = sqlx::query(
@@ -228,10 +233,7 @@ pub(crate) async fn restore_db_backup_handler(
     }
     let (state2, actor_name, db_name, backup_id) = (state.clone(), actor.username.clone(), database_tag(db.id), payload.backup_id);
     tokio::spawn(async move {
-        let result = match crate::databases::PgBinaries::detect() {
-            Ok(bins) => crate::db_backups::restore_dump(&bins, &conn, &file, &checksum).await,
-            Err(e) => Err(e),
-        };
+        let result = crate::db_backups::restore_dump_for(&conn, &file, &checksum).await;
         match result {
             Ok(()) => {
                 crate::db_backups::finish_restore(&data_dir, id, true, format!("Restored backup #{backup_id}."));
@@ -350,7 +352,13 @@ pub(crate) async fn download_db_backup_handler(
     let file = tokio::fs::File::open(&file_path).await.map_err(internal)?;
     let len = file.metadata().await.map(|m| m.len()).unwrap_or(0);
     let safe: String = db.name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
-    let name = format!("webdep-db-backup-{}-{backup_id}.dump", if safe.is_empty() { "database" } else { &safe });
+    let ext = match crate::databases::Engine::from_db(&db.engine) {
+        crate::databases::Engine::Postgres => "dump",
+        crate::databases::Engine::MariaDb => "sql",
+        crate::databases::Engine::Redis => "wdredis",
+        crate::databases::Engine::Sqlite => "sqlite3",
+    };
+    let name = format!("webdep-db-backup-{}-{backup_id}.{ext}", if safe.is_empty() { "database" } else { &safe });
     let stream = futures_util::stream::unfold(file, |mut f| async move {
         use tokio::io::AsyncReadExt;
         let mut buf = vec![0u8; 64 * 1024];

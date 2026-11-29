@@ -2160,9 +2160,14 @@ pub async fn execute_rpc(
             )
         }
         "db.check" => {
-            match crate::databases::PgBinaries::detect() {
+            let engine = crate::databases::Engine::from_db(params["engine"].as_str().unwrap_or("postgres"));
+            match crate::databases::engines::check_tools(engine) {
                 Ok(_) => ok_resp(req_id, json!({ "ok": true })),
-                Err(_) => err_resp(req_id, 412, "PostgreSQL is not installed on this node. Install the PostgreSQL module in Admin Panel > VPS Modules."),
+                Err(_) => err_resp(
+                    req_id,
+                    412,
+                    format!("{} is not installed on this node. Install the {} module in Admin Panel > VPS Modules.", engine.label(), engine.label()),
+                ),
             }
         }
         "db.start" => {
@@ -2174,7 +2179,7 @@ pub async fn execute_rpc(
                 return err_resp(req_id, 500, format!("Could not create the database folder: {e}"));
             }
             crate::databases::Databases::sync_firewall_rules(spec.port, &spec.access_mode, &spec.allowed_ips).await;
-            if let Some(pid) = crate::databases::engine_pid(&spec.db_dir, spec.port).await {
+            if let Some(pid) = crate::databases::engine_pid(&spec.engine, &spec.db_dir, spec.port).await {
                 return ok_resp(req_id, json!({ "ok": true, "containerId": format!("pid-{pid}") }));
             }
             let logs = spec.db_dir.join("webdep-node.log");
@@ -2193,7 +2198,7 @@ pub async fn execute_rpc(
             let (Some(id), Some(port)) = (params["id"].as_i64(), params["port"].as_u64().and_then(|p| u16::try_from(p).ok())) else {
                 return err_resp(req_id, 400, "Missing database id or port");
             };
-            crate::databases::stop_engine(&node_db_dir(&exec.data_dir, id), port).await;
+            crate::databases::stop_engine(params["engine"].as_str().unwrap_or("postgres"), &node_db_dir(&exec.data_dir, id), port).await;
             if params["removeFirewall"].as_bool().unwrap_or(false) {
                 crate::databases::Databases::remove_firewall_rules(port, params["allowedIps"].as_str().unwrap_or("")).await;
             }
@@ -2204,7 +2209,7 @@ pub async fn execute_rpc(
                 return err_resp(req_id, 400, "Missing database id or port");
             };
             let dir = node_db_dir(&exec.data_dir, id);
-            crate::databases::stop_engine(&dir, port).await;
+            crate::databases::stop_engine(params["engine"].as_str().unwrap_or("postgres"), &dir, port).await;
             crate::databases::Databases::remove_firewall_rules(port, params["allowedIps"].as_str().unwrap_or("")).await;
             if dir.exists() {
                 let _ = tokio::fs::remove_dir_all(&dir).await;
@@ -2215,7 +2220,7 @@ pub async fn execute_rpc(
             let (Some(id), Some(port)) = (params["id"].as_i64(), params["port"].as_u64().and_then(|p| u16::try_from(p).ok())) else {
                 return err_resp(req_id, 400, "Missing database id or port");
             };
-            let pid = crate::databases::engine_pid(&node_db_dir(&exec.data_dir, id), port).await;
+            let pid = crate::databases::engine_pid(params["engine"].as_str().unwrap_or("postgres"), &node_db_dir(&exec.data_dir, id), port).await;
             ok_resp(req_id, json!({ "ok": true, "running": pid.is_some(), "pid": pid }))
         }
         "db.logs" => {
@@ -2223,7 +2228,8 @@ pub async fn execute_rpc(
                 return err_resp(req_id, 400, "Missing database id");
             };
             let dir = node_db_dir(&exec.data_dir, id);
-            let mut text = tokio::fs::read_to_string(dir.join("postgresql.log")).await.unwrap_or_default();
+            let log_name = crate::databases::Engine::from_db(params["engine"].as_str().unwrap_or("postgres")).log_file();
+            let mut text = tokio::fs::read_to_string(dir.join(log_name)).await.unwrap_or_default();
             let extra = tokio::fs::read_to_string(dir.join("webdep-node.log")).await.unwrap_or_default();
             if !extra.is_empty() {
                 text.push_str("

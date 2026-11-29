@@ -23,6 +23,10 @@ pub struct DbConn {
     pub user: String,
     pub password: String,
     pub database: String,
+    /// Which engine the database runs (`postgres`, `mariadb`, `redis`, `sqlite`).
+    pub engine: String,
+    /// SQLite only: the database file on this server.
+    pub path: Option<PathBuf>,
 }
 
 const DUMP_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
@@ -72,6 +76,28 @@ pub struct DumpInfo {
     pub sha256: String,
 }
 
+/// Writes a backup of any engine's database to `dest`.
+pub async fn create_dump_for(conn: &DbConn, dest: &Path) -> Result<DumpInfo, String> {
+    match crate::databases::Engine::from_db(&conn.engine) {
+        crate::databases::Engine::Postgres => {
+            let bins = PgBinaries::detect()?;
+            create_dump(&bins, conn, dest).await
+        }
+        _ => crate::databases::dumps::create(conn, dest).await,
+    }
+}
+
+/// Restores a backup of any engine's database from `file`.
+pub async fn restore_dump_for(conn: &DbConn, file: &Path, expected_sha256: &str) -> Result<(), String> {
+    match crate::databases::Engine::from_db(&conn.engine) {
+        crate::databases::Engine::Postgres => {
+            let bins = PgBinaries::detect()?;
+            restore_dump(&bins, conn, file, expected_sha256).await
+        }
+        _ => crate::databases::dumps::restore(conn, file, expected_sha256).await,
+    }
+}
+
 /// Writes a dump of the database to `dest` (through a `.part` file, renamed when complete).
 pub async fn create_dump(bins: &PgBinaries, conn: &DbConn, dest: &Path) -> Result<DumpInfo, String> {
     let pg_dump = tool(bins, "pg_dump");
@@ -117,7 +143,7 @@ pub async fn create_dump(bins: &PgBinaries, conn: &DbConn, dest: &Path) -> Resul
     .map_err(|e| format!("Checksum task failed: {e}"))?
 }
 
-fn sha256_of_file(path: &Path) -> Result<String, String> {
+pub(crate) fn sha256_of_file(path: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     let mut f = std::fs::File::open(path).map_err(|e| format!("Couldn't read the backup file: {e}"))?;
@@ -346,6 +372,8 @@ mod tests {
             user: opts.get_username().to_string(),
             password,
             database: opts.get_database().unwrap().to_string(),
+            engine: "postgres".to_string(),
+            path: None,
         };
         let bins = PgBinaries::detect().expect("PostgreSQL binaries");
         let dir = std::env::temp_dir().join(format!("webdep-dbbackup-test-{}", std::process::id()));
