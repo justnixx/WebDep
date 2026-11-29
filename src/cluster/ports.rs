@@ -158,7 +158,6 @@ async fn usage_on_node(db: &DbPool, node_id: i64, local_node: bool) -> Result<Ha
     .await?;
     for r in databases {
         let port: i32 = r.try_get(2)?;
-        // Port 0 is a file-based database (SQLite): nothing is listening.
         if let Some(port) = u16::try_from(port).ok().filter(|p| *p > 0) {
             let status: String = r.try_get(3)?;
             used.insert(
@@ -201,7 +200,6 @@ async fn usage_on_node(db: &DbPool, node_id: i64, local_node: bool) -> Result<Ha
     .await?;
     for r in db_extras {
         let port: i32 = r.try_get(0)?;
-        // Port 0 is a file-based database (SQLite): nothing is listening.
         if let Some(port) = u16::try_from(port).ok().filter(|p| *p > 0) {
             let status: String = r.try_get(3)?;
             used.insert(

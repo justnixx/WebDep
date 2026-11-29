@@ -69,7 +69,7 @@ async function loadLogsView() {
 
     const db = getSelectedDatabase();
     if (titleEl) titleEl.textContent = db ? `${db.name} — Logs` : 'Database Logs';
-    if (descEl) descEl.textContent = db && engineMeta(db).server === false ? 'SQLite databases are plain files and keep no server log.' : `${engineMeta(db).label} server logs and engine lifecycle output (${engineMeta(db).logFile})`;
+    if (descEl) descEl.textContent = `${engineMeta(db).label} server logs and engine lifecycle output (${engineMeta(db).logFile})`;
 
     if (!db) {
       if (terminal) {

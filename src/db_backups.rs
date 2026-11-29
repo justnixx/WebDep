@@ -23,10 +23,8 @@ pub struct DbConn {
     pub user: String,
     pub password: String,
     pub database: String,
-    /// Which engine the database runs (`postgres`, `mariadb`, `redis`, `sqlite`).
+    /// Which engine the database runs (`postgres`, `mariadb` or `redis`).
     pub engine: String,
-    /// SQLite only: the database file on this server.
-    pub path: Option<PathBuf>,
 }
 
 const DUMP_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
@@ -373,7 +371,6 @@ mod tests {
             password,
             database: opts.get_database().unwrap().to_string(),
             engine: "postgres".to_string(),
-            path: None,
         };
         let bins = PgBinaries::detect().expect("PostgreSQL binaries");
         let dir = std::env::temp_dir().join(format!("webdep-dbbackup-test-{}", std::process::id()));

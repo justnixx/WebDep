@@ -53,12 +53,6 @@ fn ensure_running(db: &crate::databases::ManagedDatabase) -> ApiResult<()> {
     Ok(())
 }
 
-/// SQLite only: where the database file lives on this server.
-fn sqlite_path_of(db: &crate::databases::ManagedDatabase) -> Option<std::path::PathBuf> {
-    (crate::databases::Engine::from_db(&db.engine) == crate::databases::Engine::Sqlite)
-        .then(|| crate::databases::engines::sqlite_file(std::path::Path::new(&db.data_dir), &db.db_name))
-}
-
 async fn conn_for(state: &AppState, db: &crate::databases::ManagedDatabase) -> ApiResult<crate::db_backups::DbConn> {
     let password = db
         .db_password
@@ -73,7 +67,6 @@ async fn conn_for(state: &AppState, db: &crate::databases::ManagedDatabase) -> A
         password,
         database: db.db_name.clone(),
         engine: db.engine.clone(),
-        path: sqlite_path_of(db),
     })
 }
 
@@ -356,7 +349,6 @@ pub(crate) async fn download_db_backup_handler(
         crate::databases::Engine::Postgres => "dump",
         crate::databases::Engine::MariaDb => "sql",
         crate::databases::Engine::Redis => "wdredis",
-        crate::databases::Engine::Sqlite => "sqlite3",
     };
     let name = format!("webdep-db-backup-{}-{backup_id}.{ext}", if safe.is_empty() { "database" } else { &safe });
     let stream = futures_util::stream::unfold(file, |mut f| async move {

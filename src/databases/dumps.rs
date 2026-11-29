@@ -1,24 +1,22 @@
-//! Backups and restores for MariaDB, Redis and SQLite (PostgreSQL's live in `crate::db_backups`).
+//! Backups and restores for MariaDB and Redis (PostgreSQL's live in `crate::db_backups`).
 //!
 //! * MariaDB: a consistent SQL dump (`mariadb-dump --single-transaction`). A restore first takes a
 //!   safety copy of the current data, replaces the database and, if loading fails, puts the safety
 //!   copy back.
 //! * Redis: a logical dump over the network (`SCAN` + `DUMP`), restored with `RESTORE`. Works for
 //!   databases on other nodes too, and needs no `redis-cli`. The same safety-copy rule applies.
-//! * SQLite: a copy of the file (through `sqlite3 .backup` when the tool is installed).
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::engines::{detect_mariadb, detect_sqlite_cli, redis_index, Engine};
+use super::engines::{detect_mariadb, redis_index, Engine};
 use super::resp::{Client, Reply};
 use crate::db_backups::{DbConn, DumpInfo};
 
 const DUMP_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 const REDIS_MAGIC: &[u8] = b"WDREDIS1\n";
-const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
 const MARIADB_DONE_MARK: &str = "-- Dump completed";
 
 fn tail(text: &[u8]) -> String {
@@ -76,7 +74,6 @@ pub async fn create(conn: &DbConn, dest: &Path) -> Result<DumpInfo, String> {
     match Engine::from_db(&conn.engine) {
         Engine::MariaDb => mariadb_dump(conn, dest).await,
         Engine::Redis => redis_dump(conn, dest).await,
-        Engine::Sqlite => sqlite_dump(conn, dest).await,
         Engine::Postgres => Err("PostgreSQL backups use pg_dump".to_string()),
     }
 }
@@ -86,7 +83,6 @@ pub async fn restore(conn: &DbConn, file: &Path, expected_sha256: &str) -> Resul
     match Engine::from_db(&conn.engine) {
         Engine::MariaDb => mariadb_restore(conn, file).await,
         Engine::Redis => redis_restore(conn, file).await,
-        Engine::Sqlite => sqlite_restore(conn, file).await,
         Engine::Postgres => Err("PostgreSQL restores use pg_restore".to_string()),
     }
 }
@@ -427,80 +423,4 @@ async fn redis_restore(conn: &DbConn, file: &Path) -> Result<(), String> {
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------------------------
-// SQLite
-// ---------------------------------------------------------------------------------------------
-
-fn sqlite_path(conn: &DbConn) -> Result<PathBuf, String> {
-    conn.path.clone().ok_or_else(|| "The SQLite file location is unknown.".to_string())
-}
-
-async fn sqlite_dump(conn: &DbConn, dest: &Path) -> Result<DumpInfo, String> {
-    let src = sqlite_path(conn)?;
-    if !src.is_file() {
-        return Err("The SQLite database file doesn't exist yet.".to_string());
-    }
-    let part = prepare_part(dest).await?;
-    if let Some(cli) = detect_sqlite_cli() {
-        let quoted = part.to_string_lossy().replace('\'', "''");
-        let mut cmd = tokio::process::Command::new(cli);
-        cmd.arg(&src).arg(format!(".backup '{quoted}'")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
-        no_window(&mut cmd);
-        let out = tokio::time::timeout(DUMP_TIMEOUT, cmd.output())
-            .await
-            .map_err(|_| "The backup took too long and was stopped.".to_string())?
-            .map_err(|e| format!("Couldn't run sqlite3: {e}"))?;
-        if !out.status.success() {
-            let _ = tokio::fs::remove_file(&part).await;
-            return Err(format!("sqlite3 backup failed: {}", tail(&out.stderr)));
-        }
-    } else {
-        tokio::fs::copy(&src, &part).await.map_err(|e| format!("Couldn't copy the database file: {e}"))?;
-    }
-    finalize(&part, dest).await
-}
-
-async fn sqlite_header_ok(path: &Path) -> bool {
-    let Ok(mut f) = tokio::fs::File::open(path).await else { return false };
-    let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
-    if len == 0 {
-        return true; // an empty file is an empty database
-    }
-    let mut head = vec![0u8; SQLITE_MAGIC.len()];
-    f.read_exact(&mut head).await.is_ok() && head == SQLITE_MAGIC
-}
-
-async fn sqlite_restore(conn: &DbConn, file: &Path) -> Result<(), String> {
-    let target = sqlite_path(conn)?;
-    if !sqlite_header_ok(file).await {
-        return Err("This backup isn't a SQLite database file.".to_string());
-    }
-    if let Some(cli) = detect_sqlite_cli() {
-        let mut cmd = tokio::process::Command::new(cli);
-        cmd.arg(file).arg("PRAGMA integrity_check;").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-        no_window(&mut cmd);
-        if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(600), cmd.output()).await {
-            let text = String::from_utf8_lossy(&out.stdout);
-            if !out.status.success() || (!text.trim().is_empty() && text.trim() != "ok") {
-                return Err(format!("The backup failed SQLite's integrity check: {}", tail(text.as_bytes())));
-            }
-        }
-    }
-    if let Some(dir) = target.parent() {
-        tokio::fs::create_dir_all(dir).await.map_err(|e| format!("Couldn't prepare the database folder: {e}"))?;
-    }
-    let staged = target.with_extension("sqlite3.restore");
-    tokio::fs::copy(file, &staged).await.map_err(|e| format!("Couldn't copy the backup: {e}"))?;
-    if let Err(e) = tokio::fs::rename(&staged, &target).await {
-        let _ = tokio::fs::remove_file(&staged).await;
-        return Err(format!("Couldn't put the restored file in place: {e}"));
-    }
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let mut name = target.as_os_str().to_os_string();
-        name.push(suffix);
-        let _ = tokio::fs::remove_file(PathBuf::from(name)).await;
-    }
-    Ok(())
 }

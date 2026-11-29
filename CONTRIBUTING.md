@@ -25,8 +25,8 @@ By participating in this project, you agree to abide by our
 - **Node.js** (only needed if syntax-checking `public/` JavaScript modules or
   working on the separate `website` branch)
 - Optional runtime dependencies for end-to-end testing: `git`, `postgresql`,
-  `caddy`, `mariadb` (server and client), `redis-server` or `valkey-server`,
-  `sqlite3`. Engine tests skip themselves when their engine isn't installed.
+  `caddy`, `mariadb` (server and client), `redis-server` or `valkey-server`.
+  Engine tests skip themselves when their engine isn't installed.
 
 ### Build & Run
 

@@ -8,7 +8,7 @@
 //! * website: `running` and, on this server, a TCP connect to its port answers -> up; `running`
 //!   but the port does not answer -> down. Apps on other nodes go by the status their node reports.
 //! * service: its tracked status (a worker may not listen on any port, so no probe).
-//! * database: `running` and, on this server, its port answers (SQLite has no server) -> up.
+//! * database: `running` and, on this server, its port answers -> up.
 //! * node: its tracked status (`online` -> up, `draining` -> maintenance, else down). The cluster
 //!   manager already marks a node offline 45 s after its last heartbeat.
 //! * panel: one `up` row per tick; minutes with no row (the panel was down) count as down.
@@ -112,12 +112,11 @@ async fn collect_checks(state: &AppState) -> Result<Vec<Check>, sqlx::Error> {
             pending.push((Check::new("website", id, status_state(&status), status), is_local(node_id), port.map(i64::from)));
         }
     }
-    for r in sqlx::query("SELECT id, engine, status, port, node_id FROM databases").fetch_all(&state.db).await? {
-        let (id, engine, status): (i64, String, String) = (r.get(0), r.get(1), r.get(2));
-        let (port, node_id): (i32, Option<i64>) = (r.get(3), r.get(4));
-        let has_server = crate::databases::Engine::from_db(&engine).has_server();
+    for r in sqlx::query("SELECT id, status, port, node_id FROM databases").fetch_all(&state.db).await? {
+        let (id, status): (i64, String) = (r.get(0), r.get(1));
+        let (port, node_id): (i32, Option<i64>) = (r.get(2), r.get(3));
         let check = Check::new("database", id, status_state(&status), status);
-        pending.push((check, has_server && is_local(node_id), Some(i64::from(port))));
+        pending.push((check, is_local(node_id), Some(i64::from(port))));
     }
 
     let mut checks: Vec<Check> = futures_util::future::join_all(

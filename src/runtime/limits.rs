@@ -145,6 +145,7 @@ pub fn memory_hints(start_cmd: &str, limit_mb: i32) -> Vec<(&'static str, String
 
 /// CPU cap as hundredths of a percent of the whole machine (Windows job objects), for a limit
 /// given as a percentage of one core. `None` when the limit is 0 or covers every core anyway.
+#[cfg(any(windows, test))]
 pub fn cpu_rate_hundredths(cpu_percent: i32, cores: usize) -> Option<u32> {
     let cores = cores.max(1) as i64;
     let percent = i64::from(cpu_percent);

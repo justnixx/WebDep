@@ -322,7 +322,7 @@ pub(crate) struct LinkDbPayload {
 }
 
 /// Every variable any engine's link can write, so unlinking cleans up whichever was used.
-const LINKED_DB_ENV_KEYS: [&str; 18] = [
+const LINKED_DB_ENV_KEYS: [&str; 17] = [
     "DATABASE_URL",
     "PGHOST",
     "PGPORT",
@@ -340,7 +340,6 @@ const LINKED_DB_ENV_KEYS: [&str; 18] = [
     "REDIS_USER",
     "REDIS_PASSWORD",
     "REDIS_DB",
-    "SQLITE_PATH",
 ];
 
 /// The variables a database of this engine hands to its linked app: (name, value, is_secret).
@@ -348,10 +347,7 @@ fn link_env_entries(db: &crate::databases::ManagedDatabase, host: &str, raw_pass
     use crate::databases::engines::{build_url, redis_index, Engine};
     let engine = Engine::from_db(&db.engine);
     let port = db.port.to_string();
-    let url = match engine {
-        Engine::Sqlite => db.internal_url.clone(),
-        _ => build_url(engine, &db.db_user, raw_pass, host, db.port, &db.db_name, false, ""),
-    };
+    let url = build_url(engine, &db.db_user, raw_pass, host, db.port, &db.db_name, false);
     let mut v: Vec<(&'static str, String, bool)> = vec![("DATABASE_URL", url.clone(), true)];
     match engine {
         Engine::Postgres => v.extend([
@@ -376,10 +372,6 @@ fn link_env_entries(db: &crate::databases::ManagedDatabase, host: &str, raw_pass
             ("REDIS_PASSWORD", raw_pass.to_string(), true),
             ("REDIS_DB", redis_index(&db.db_name).to_string(), false),
         ]),
-        Engine::Sqlite => {
-            let path = db.internal_url.strip_prefix("sqlite:///").unwrap_or(&db.internal_url).to_string();
-            v.push(("SQLITE_PATH", path, false));
-        }
     }
     v
 }

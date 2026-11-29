@@ -38,7 +38,6 @@
   not supported). Redis needs version 6 or newer; Valkey works the same way. Install the engine on
   each VPS first in **Admin Panel › VPS Modules** (**PostgreSQL**, **MariaDB / MySQL**,
   **Redis / Valkey**). Automatic install works on Linux only; on Windows, install it yourself.
-  SQLite databases created earlier keep working, but they can't be moved to another VPS.
 - **Several IPs per VPS** (**Admin Panel › IP Addresses**): add the public IPs a VPS has, then
   choose one for each website or service. Caddy then serves its domains on that IP only; apps
   without a choice are served on every IP. Moving an app to another VPS clears the

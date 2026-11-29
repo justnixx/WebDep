@@ -11,7 +11,6 @@ export const DB_ENGINES = {
     icon: 'postgres',
     port: 5432,
     cli: 'psql',
-    server: true,
     logFile: 'postgresql.log',
     nameLabel: 'Database Name',
     namePlaceholder: 'Database name',
@@ -30,7 +29,6 @@ export const DB_ENGINES = {
     icon: 'mariadb',
     port: 3306,
     cli: 'mariadb',
-    server: true,
     logFile: 'mariadb.log',
     nameLabel: 'Database Name',
     namePlaceholder: 'Database name',
@@ -49,7 +47,6 @@ export const DB_ENGINES = {
     icon: 'redis',
     port: 6379,
     cli: 'redis-cli',
-    server: true,
     logFile: 'redis.log',
     nameLabel: 'Database Number (0-15)',
     namePlaceholder: '0',
@@ -60,34 +57,15 @@ export const DB_ENGINES = {
       'Spawning isolated Redis server process',
     ],
   },
-  sqlite: {
-    id: 'sqlite',
-    label: 'SQLite',
-    cluster: 'SQLite File',
-    instance: 'SQLite File',
-    icon: 'sqlite',
-    port: 0,
-    cli: 'sqlite3',
-    server: false,
-    logFile: '',
-    nameLabel: 'File Name',
-    namePlaceholder: 'File name (without extension)',
-    superLabel: '',
-    steps: [
-      'Creating the database file',
-      'Applying file permissions',
-      'Opening the file for the first time',
-    ],
-  },
 };
 
-export const DB_ENGINE_ORDER = ['postgres', 'mariadb', 'redis', 'sqlite'];
+export const DB_ENGINE_ORDER = ['postgres', 'mariadb', 'redis'];
 
 /** Display facts for an engine id (or for a database record). Unknown or empty means PostgreSQL. */
 export function engineMeta(engineOrDb) {
   const raw = typeof engineOrDb === 'object' && engineOrDb ? engineOrDb.engine : engineOrDb;
   const id = String(raw || 'postgres').toLowerCase();
-  const alias = { mysql: 'mariadb', valkey: 'redis', sqlite3: 'sqlite', postgresql: 'postgres' };
+  const alias = { mysql: 'mariadb', valkey: 'redis', postgresql: 'postgres' };
   return DB_ENGINES[alias[id] || id] || DB_ENGINES.postgres;
 }
 

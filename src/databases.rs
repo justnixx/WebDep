@@ -308,20 +308,15 @@ impl Databases {
             &self.public_ip
         };
         let engine = Engine::from_db(&row.engine);
-        let sqlite_path = engines::sqlite_file(Path::new(&row.data_dir), &row.db_name).to_string_lossy().to_string();
         let (db_password, internal_url, external_url) = if include_secrets {
             let raw_pass = self.vault.decrypt(&row.enc_pass).unwrap_or(row.enc_pass);
-            let internal_url = engines::build_url(engine, &row.db_user, &raw_pass, "127.0.0.1", row.port, &row.db_name, false, &sqlite_path);
-            let external_url = if engine.has_server() {
-                engines::build_url(engine, &row.db_user, &raw_pass, host, row.port, &row.db_name, true, &sqlite_path)
-            } else {
-                String::new()
-            };
+            let internal_url = engines::build_url(engine, &row.db_user, &raw_pass, "127.0.0.1", row.port, &row.db_name, false);
+            let external_url = engines::build_url(engine, &row.db_user, &raw_pass, host, row.port, &row.db_name, true);
             (Some(raw_pass), internal_url, external_url)
         } else {
             (None, String::new(), String::new())
         };
-        let psql_command = engines::client_command(engine, host, row.port, &row.db_user, &row.db_name, &sqlite_path);
+        let psql_command = engines::client_command(engine, host, row.port, &row.db_user, &row.db_name);
 
         ManagedDatabase {
             id: row.id,
@@ -427,9 +422,6 @@ impl Databases {
             return Ok(if text.is_empty() { format!("{} engine for '{}' is running on port {}. No errors or warnings recorded.", Engine::from_db(&db_rec.engine).label(), db_rec.name, db_rec.port) } else { text });
         }
         let engine = Engine::from_db(&db_rec.engine);
-        if !engine.has_server() {
-            return Ok(format!("'{}' is a SQLite database: a single file with no server process, so there is no engine log.", db_rec.name));
-        }
         let db_dir = PathBuf::from(&db_rec.data_dir);
         let log_file = db_dir.join(engine.log_file());
         if log_file.is_file() {
@@ -463,11 +455,10 @@ impl Databases {
         let engine = Engine::parse(input.engine.as_deref().unwrap_or(""))?;
         let (db_name, db_user, db_password) = validate_credentials(engine, &input.db_name, &input.db_user, &input.db_password)?;
         let (db_name, db_user, db_password) = (db_name.as_str(), db_user.as_str(), db_password.as_str());
-        // SQLite is a file on this node: no network, no domain, no port.
-        let access_mode = if engine.has_server() { input.access_mode.unwrap_or_else(|| "local".to_string()) } else { "local".to_string() };
-        let allowed_ips = if engine.has_server() { input.allowed_ips.unwrap_or_default().trim().to_string() } else { String::new() };
-        let domain = if engine.has_server() { input.domain.unwrap_or_default().trim().to_string() } else { String::new() };
-        let is_superuser = engine.has_server() && input.is_superuser.unwrap_or(false);
+        let access_mode = input.access_mode.unwrap_or_else(|| "local".to_string());
+        let allowed_ips = input.allowed_ips.unwrap_or_default().trim().to_string();
+        let domain = input.domain.unwrap_or_default().trim().to_string();
+        let is_superuser = input.is_superuser.unwrap_or(false);
 
         // Nodes with a port range hand out their lowest open free port; others use the
         // cluster-wide unique allocation starting at the engine's usual port.
@@ -478,20 +469,16 @@ impl Databases {
             .ok()
             .flatten();
         let first_port = engine.default_port();
-        let port = if !engine.has_server() {
-            0
-        } else {
-            match local_node {
-                Some(nid) if crate::cluster::ports::has_pool(&self.db, nid).await => match input.port.filter(|p| *p > 0) {
-                    Some(req) => {
-                        crate::cluster::ports::check_assignable(&self.db, nid, req, None).await?;
-                        req
-                    }
-                    None => crate::cluster::ports::suggest_port(&self.db, nid, first_port).await?.port,
-                },
-                Some(nid) if input.port.filter(|p| *p > 0).is_none() => crate::cluster::ports::suggest_port(&self.db, nid, first_port).await?.port,
-                _ => crate::db::allocate_global_unique_port(&self.db, input.port, first_port, None, None).await?,
-            }
+        let port = match local_node {
+            Some(nid) if crate::cluster::ports::has_pool(&self.db, nid).await => match input.port.filter(|p| *p > 0) {
+                Some(req) => {
+                    crate::cluster::ports::check_assignable(&self.db, nid, req, None).await?;
+                    req
+                }
+                None => crate::cluster::ports::suggest_port(&self.db, nid, first_port).await?.port,
+            },
+            Some(nid) if input.port.filter(|p| *p > 0).is_none() => crate::cluster::ports::suggest_port(&self.db, nid, first_port).await?.port,
+            _ => crate::db::allocate_global_unique_port(&self.db, input.port, first_port, None, None).await?,
         };
         let engine_id = engine.id().to_string();
 
@@ -593,13 +580,12 @@ impl Databases {
         }
         let password = db_rec.db_password.unwrap_or_default();
         let db_dir = PathBuf::from(&db_rec.data_dir);
-        let engine = Engine::from_db(&db_rec.engine);
 
         Self::sync_firewall_rules(db_rec.port, &db_rec.access_mode, &db_rec.allowed_ips).await;
 
         // Quick check: if the server is already running and accepting TCP connections, update status immediately!
         let own_pid = read_pg_pid(&db_dir.join("data")).filter(|p| is_process_alive(*p));
-        if engine.has_server() && own_pid.is_some() && tokio::net::TcpStream::connect(format!("127.0.0.1:{}", db_rec.port)).await.is_ok() {
+        if own_pid.is_some() && tokio::net::TcpStream::connect(format!("127.0.0.1:{}", db_rec.port)).await.is_ok() {
             let pid = own_pid.unwrap_or_else(std::process::id);
             let started_ts = db_rec
                 .started_at
@@ -674,9 +660,6 @@ impl Databases {
     /// port, and it is started again on the new one.
     pub async fn set_port(&self, id: i64, port: u16) -> Result<(), String> {
         let rec = self.get(id).await?.ok_or_else(|| "Database not found".to_string())?;
-        if !Engine::from_db(&rec.engine).has_server() {
-            return Err("A SQLite database is a file, so it has no port.".to_string());
-        }
         if rec.port == port {
             return Ok(());
         }
@@ -849,15 +832,6 @@ fn validate_credentials(engine: Engine, db_name: &str, db_user: &str, db_passwor
             }
             Ok((index.to_string(), user.to_string(), db_password.to_string()))
         }
-        Engine::Sqlite => {
-            let stem = engines::sanitize_file_stem(db_name);
-            if db_name.is_empty() {
-                return Err("A database name is required (it becomes the file name).".to_string());
-            }
-            // A SQLite file has no accounts; keep the columns filled with unused values.
-            let filler: String = (0..24).map(|_| char::from(b'a' + rand::random::<u8>() % 26)).collect();
-            Ok((stem, "sqlite".to_string(), filler))
-        }
     }
 }
 
@@ -866,7 +840,7 @@ fn validate_credentials(engine: Engine, db_name: &str, db_user: &str, db_passwor
 #[serde(rename_all = "camelCase")]
 pub struct EngineSpec {
     pub id: i64,
-    /// `postgres`, `mariadb`, `redis` or `sqlite`. Older panels don't send it: PostgreSQL.
+    /// `postgres`, `mariadb` or `redis`. Older panels don't send it: PostgreSQL.
     #[serde(default = "default_engine_id")]
     pub engine: String,
     pub port: u16,
@@ -1143,7 +1117,6 @@ async fn stop_postgres_engine(db_dir: &Path, port: u16) {
 pub async fn engine_pid(engine: &str, db_dir: &Path, port: u16) -> Option<u32> {
     match Engine::from_db(engine) {
         Engine::Postgres => postgres_engine_pid(db_dir, port).await,
-        Engine::Sqlite => None,
         _ => engines::server_pid(db_dir, port).await,
     }
 }

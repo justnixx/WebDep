@@ -1,6 +1,6 @@
 /**
  * WebDep Managed Databases & Storage Engines Subsystem
- * PostgreSQL, MariaDB, Redis and SQLite provisioning, connection management, status sync, and lifecycle controls.
+ * PostgreSQL, MariaDB and Redis provisioning, connection management, status sync, and lifecycle controls.
  */
 
 import { icon } from './icons.js';
@@ -267,7 +267,7 @@ export function renderDatabasesList() {
         <!-- Badges & Telemetry Row -->
         <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 24px;">
           ${appNodeBadgeHtml(d.nodeId)}
-          ${engine.server ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">Port ${d.port || engine.port}</span>` : `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px;">File</span>`}
+          <span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">Port ${d.port || engine.port}</span>
           <span class="badge ${accessBadgeCls}" style="font-size: 10px; padding: 2px 8px;">${icon(accessIconName, { size: 10 })} ${accessLabel}</span>
           ${d.domain ? `<span class="badge badge-primary" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">${escapeHtml(d.domain)}</span>` : ''}
           ${diskStr ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);" title="On-Disk Storage">${icon('hard-drive', { size: 10 })} ${diskStr}</span>` : ''}

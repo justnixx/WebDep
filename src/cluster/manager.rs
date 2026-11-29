@@ -1517,11 +1517,6 @@ impl ClusterManager {
         let db_name: String = row.try_get(3).map_err(|e| e.to_string())?;
         let db_node_id: Option<i64> = row.try_get(4).ok().flatten();
         let engine = crate::databases::engines::Engine::from_db(&row.try_get::<String, _>(5).unwrap_or_default());
-        if !engine.has_server() {
-            // A SQLite file is local to its node; there is no address to rewrite.
-            return Ok(false);
-        }
-
         let target_host = match db_node_id {
             Some(dnid) if dnid != target_node_id => self
                 .get_node(dnid)
@@ -1533,7 +1528,7 @@ impl ClusterManager {
         };
 
         let port_u16 = u16::try_from(port).unwrap_or(engine.default_port());
-        let url = crate::databases::engines::build_url(engine, &db_user, &db_password, &target_host, port_u16, &db_name, false, "");
+        let url = crate::databases::engines::build_url(engine, &db_user, &db_password, &target_host, port_u16, &db_name, false);
         let _ = projects.set_env_var(project_id, "DATABASE_URL", &url, true).await;
         match engine {
             crate::databases::engines::Engine::Postgres => {

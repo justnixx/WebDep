@@ -258,7 +258,7 @@ Use **Move Node** on a website or service, or **Admin Panel › Move Apps** (adm
 3. **Warm start:** the target boots the app with its secrets, repoints linked database settings to the mesh address and health-checks it before traffic switches. A failure rolls the target back and leaves the source untouched.
 4. **DNS cutover:** with domains attached, the target serves HTTP first and shows the DNS change to make. It then enables HTTPS and retires the old copy.
 
-A **database** is copied over the mesh while it keeps running: PostgreSQL with `pg_dump` and `pg_restore`, MySQL / MariaDB with `mariadb-dump`, Redis / Valkey key by key. Its linked app is stopped during the copy and receives the new connection settings. The target needs the engine's module in **VPS Modules** (**PostgreSQL**, **MariaDB / MySQL** or **Redis / Valkey**). If anything fails, the database stays where it is. SQLite databases are files on one server and can't be moved.
+A **database** is copied over the mesh while it keeps running: PostgreSQL with `pg_dump` and `pg_restore`, MySQL / MariaDB with `mariadb-dump`, Redis / Valkey key by key. Its linked app is stopped during the copy and receives the new connection settings. The target needs the engine's module in **VPS Modules** (**PostgreSQL**, **MariaDB / MySQL** or **Redis / Valkey**). If anything fails, the database stays where it is.
 
 </details>
 

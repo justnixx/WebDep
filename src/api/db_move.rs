@@ -132,9 +132,6 @@ async fn run_move(state: &AppState, actor: &crate::auth::User, rec: ManagedDatab
     // 1. Everything this needs must be in place before anything is touched.
     step("Checking the new node");
     let engine = crate::databases::Engine::from_db(&rec.engine);
-    if !engine.has_server() {
-        return Err("A SQLite database is a file on this node's disk and can't be moved to another node.".to_string());
-    }
     crate::databases::engines::check_tools(engine)
         .map_err(|_| format!("{} tools are missing on this server, so the data can't be copied.", engine.label()))?;
     let target_remote = state.databases.remote_node(Some(target.id)).await;
@@ -216,8 +213,8 @@ async fn run_move(state: &AppState, actor: &crate::auth::User, rec: ManagedDatab
     // 5. Copy the data.
     step("Copying the data");
     let dump_file = state.cluster.data_dir().join("tmp").join(format!("db-move-{id}.dump"));
-    let src = crate::db_backups::DbConn { host: source_host, port: rec.port, user: rec.db_user.clone(), password: password.clone(), database: rec.db_name.clone(), engine: rec.engine.clone(), path: None };
-    let dst = crate::db_backups::DbConn { host: target_host, port: new_port, user: rec.db_user.clone(), password, database: rec.db_name.clone(), engine: rec.engine.clone(), path: None };
+    let src = crate::db_backups::DbConn { host: source_host, port: rec.port, user: rec.db_user.clone(), password: password.clone(), database: rec.db_name.clone(), engine: rec.engine.clone() };
+    let dst = crate::db_backups::DbConn { host: target_host, port: new_port, user: rec.db_user.clone(), password, database: rec.db_name.clone(), engine: rec.engine.clone() };
     let copied = async {
         let info = crate::db_backups::create_dump_for(&src, &dump_file).await?;
         crate::db_backups::restore_dump_for(&dst, &dump_file, &info.sha256).await

@@ -1,8 +1,7 @@
-//! Database engines beyond PostgreSQL: MariaDB (MySQL-compatible), Redis (or Valkey) and SQLite.
+//! Database engines beyond PostgreSQL: MariaDB (MySQL-compatible) and Redis (or Valkey).
 //!
 //! Every engine is managed like PostgreSQL: one folder per database (`db-<id>`), one server process
 //! started from the engine's own native binaries, a port, access modes and resource limits.
-//! SQLite has no server: a database is one file, so it is always local to the node that holds it.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,7 +19,6 @@ pub enum Engine {
     Postgres,
     MariaDb,
     Redis,
-    Sqlite,
 }
 
 impl Engine {
@@ -30,8 +28,7 @@ impl Engine {
             "" | "postgres" | "postgresql" | "pg" => Ok(Engine::Postgres),
             "mariadb" | "mysql" => Ok(Engine::MariaDb),
             "redis" | "valkey" => Ok(Engine::Redis),
-            "sqlite" | "sqlite3" => Ok(Engine::Sqlite),
-            other => Err(format!("Unknown database engine '{other}'. Choose PostgreSQL, MariaDB, Redis or SQLite.")),
+            other => Err(format!("Unknown database engine '{other}'. Choose PostgreSQL, MariaDB or Redis.")),
         }
     }
 
@@ -45,7 +42,6 @@ impl Engine {
             Engine::Postgres => "postgres",
             Engine::MariaDb => "mariadb",
             Engine::Redis => "redis",
-            Engine::Sqlite => "sqlite",
         }
     }
 
@@ -54,7 +50,6 @@ impl Engine {
             Engine::Postgres => "PostgreSQL",
             Engine::MariaDb => "MariaDB",
             Engine::Redis => "Redis",
-            Engine::Sqlite => "SQLite",
         }
     }
 
@@ -63,13 +58,7 @@ impl Engine {
             Engine::Postgres => 5432,
             Engine::MariaDb => 3306,
             Engine::Redis => 6379,
-            Engine::Sqlite => 0,
         }
-    }
-
-    /// False for SQLite: nothing listens, so there is no port, firewall rule or process.
-    pub fn has_server(self) -> bool {
-        self != Engine::Sqlite
     }
 
     /// Name of the engine's log file inside the database folder.
@@ -78,7 +67,6 @@ impl Engine {
             Engine::Postgres => "postgresql.log",
             Engine::MariaDb => "mariadb.log",
             Engine::Redis => "redis.log",
-            Engine::Sqlite => "",
         }
     }
 
@@ -88,7 +76,6 @@ impl Engine {
             Engine::Postgres => &["postgres"],
             Engine::MariaDb => &["mariadbd", "mysqld"],
             Engine::Redis => &["redis", "valkey"],
-            Engine::Sqlite => &[],
         }
     }
 }
@@ -97,49 +84,27 @@ impl Engine {
 // Connection strings and client commands
 // ---------------------------------------------------------------------------------------------
 
-/// The file a SQLite database lives in, inside its folder.
-pub fn sqlite_file(db_dir: &Path, db_name: &str) -> PathBuf {
-    db_dir.join("data").join(format!("{}.sqlite3", sanitize_file_stem(db_name)))
-}
-
-/// Keeps a user-chosen name usable as a file name: no separators, no dots at the start.
-pub fn sanitize_file_stem(name: &str) -> String {
-    let cleaned: String = name
-        .trim()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
-        .take(64)
-        .collect();
-    if cleaned.is_empty() {
-        "database".to_string()
-    } else {
-        cleaned
-    }
-}
-
 /// The Redis logical database number of a database record (0 when it isn't a valid number).
 pub fn redis_index(db_name: &str) -> u8 {
     db_name.trim().parse::<u8>().ok().filter(|n| *n < 16).unwrap_or(0)
 }
 
-/// Connection URL of a database. `sqlite_path` is only used by SQLite.
-pub fn build_url(engine: Engine, user: &str, pass: &str, host: &str, port: u16, db_name: &str, external: bool, sqlite_path: &str) -> String {
+/// Connection URL of a database.
+pub fn build_url(engine: Engine, user: &str, pass: &str, host: &str, port: u16, db_name: &str, external: bool) -> String {
     let (u, p) = (super::encode_uri_userinfo_component(user), super::encode_uri_userinfo_component(pass));
     match engine {
         Engine::Postgres => super::build_postgres_url(user, pass, host, port, db_name, external),
         Engine::MariaDb => format!("mysql://{u}:{p}@{host}:{port}/{}", super::encode_uri_userinfo_component(db_name)),
         Engine::Redis => format!("redis://{u}:{p}@{host}:{port}/{}", redis_index(db_name)),
-        Engine::Sqlite => format!("sqlite:///{sqlite_path}"),
     }
 }
 
 /// The command line a person would type to open this database (never contains the password).
-pub fn client_command(engine: Engine, host: &str, port: u16, user: &str, db_name: &str, sqlite_path: &str) -> String {
+pub fn client_command(engine: Engine, host: &str, port: u16, user: &str, db_name: &str) -> String {
     match engine {
         Engine::Postgres => format!("psql -h {host} -p {port} -U {user} -d {db_name}"),
         Engine::MariaDb => format!("mariadb -h {host} -P {port} -u {user} -p {db_name}"),
         Engine::Redis => format!("redis-cli -h {host} -p {port} --user {user} -n {}", redis_index(db_name)),
-        Engine::Sqlite => format!("sqlite3 {sqlite_path}"),
     }
 }
 
@@ -186,7 +151,7 @@ fn find_tool(names: &[&str], env_dir: &str, extra_dirs: &[&str]) -> Option<PathB
             if let Ok(rd) = std::fs::read_dir(base) {
                 for e in rd.flatten() {
                     let n = e.file_name().to_string_lossy().to_ascii_lowercase();
-                    if n.starts_with("mariadb") || n.starts_with("redis") || n.starts_with("valkey") || n.starts_with("sqlite") {
+                    if n.starts_with("mariadb") || n.starts_with("redis") || n.starts_with("valkey") {
                         dirs.push(e.path().join("bin"));
                     }
                 }
@@ -250,18 +215,12 @@ pub fn detect_redis() -> Result<PathBuf, String> {
     Ok(server)
 }
 
-/// The `sqlite3` command-line tool, used for consistent backups when it is installed.
-pub fn detect_sqlite_cli() -> Option<PathBuf> {
-    find_tool(&["sqlite3"], "SQLITE_BIN_DIR", UNIX_DIRS)
-}
-
 /// Checks the tools an engine needs on this server (used before a database is moved here).
 pub fn check_tools(engine: Engine) -> Result<(), String> {
     match engine {
         Engine::Postgres => super::PgBinaries::detect().map(|_| ()),
         Engine::MariaDb => detect_mariadb().map(|_| ()),
         Engine::Redis => detect_redis().map(|_| ()),
-        Engine::Sqlite => Ok(()),
     }
 }
 
@@ -730,46 +689,20 @@ pub async fn start_redis(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + S
 }
 
 // ---------------------------------------------------------------------------------------------
-// SQLite
-// ---------------------------------------------------------------------------------------------
-
-/// Makes sure the database file exists. An empty file is a valid, empty SQLite database.
-pub async fn start_sqlite(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + Sync)) -> Result<String, String> {
-    let file = sqlite_file(&spec.db_dir, &spec.db_name);
-    if let Some(dir) = file.parent() {
-        tokio::fs::create_dir_all(dir).await.map_err(|e| format!("Couldn't create the database folder: {e}"))?;
-    }
-    if !file.exists() {
-        tokio::fs::write(&file, b"").await.map_err(|e| format!("Couldn't create the database file: {e}"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = tokio::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o660)).await;
-        }
-    }
-    log("info", &format!("[DB #{}] SQLite database file ready at {}", spec.id, file.display()));
-    Ok("file".to_string())
-}
-
-// ---------------------------------------------------------------------------------------------
 // Dispatch used by the database manager
 // ---------------------------------------------------------------------------------------------
 
-/// Starts a MariaDB, Redis or SQLite database (PostgreSQL has its own path).
+/// Starts a MariaDB or Redis database (PostgreSQL has its own path).
 pub async fn start_other(engine: Engine, spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + Sync)) -> Result<String, String> {
     match engine {
         Engine::MariaDb => start_mariadb(spec, log).await,
         Engine::Redis => start_redis(spec, log).await,
-        Engine::Sqlite => start_sqlite(spec, log).await,
         Engine::Postgres => Err("PostgreSQL is started by its own routine".to_string()),
     }
 }
 
 /// Stops a MariaDB or Redis server gracefully (SIGTERM flushes data), then kills leftovers.
 pub async fn stop_server(engine: Engine, db_dir: &Path, port: u16) {
-    if !engine.has_server() {
-        return;
-    }
     let data_dir = db_dir.join("data");
     let pid = read_pg_pid(&data_dir);
     if let Some(pid) = pid.filter(|p| super::security::is_process_alive(*p)) {
@@ -832,26 +765,23 @@ mod tests {
         assert_eq!(Engine::parse("").unwrap(), Engine::Postgres);
         assert_eq!(Engine::parse("MySQL").unwrap(), Engine::MariaDb);
         assert_eq!(Engine::parse("valkey").unwrap(), Engine::Redis);
-        assert_eq!(Engine::parse("sqlite3").unwrap(), Engine::Sqlite);
+        assert!(Engine::parse("sqlite").is_err());
         assert!(Engine::parse("oracle").is_err());
         assert_eq!(Engine::from_db("weird"), Engine::Postgres);
         assert_eq!(Engine::MariaDb.default_port(), 3306);
-        assert!(!Engine::Sqlite.has_server());
     }
 
     #[test]
     fn urls_commands_and_redaction() {
         // Expected URL built from parts: the special character must come out percent-encoded.
         let (user, pass, encoded) = ("u", ["p", "@", "ss"].concat(), "p%40ss");
-        let m = build_url(Engine::MariaDb, user, &pass, "10.0.0.1", 3306, "shop", false, "");
+        let m = build_url(Engine::MariaDb, user, &pass, "10.0.0.1", 3306, "shop", false);
         assert_eq!(m, format!("mysql://{user}:{encoded}@10.0.0.1:3306/shop"));
         assert_eq!(redact_url(&m), "mysql://u:****@10.0.0.1:3306/shop");
-        let r = build_url(Engine::Redis, "u", "pw", "h", 6379, "3", false, "");
+        let r = build_url(Engine::Redis, "u", "pw", "h", 6379, "3", false);
         assert_eq!(r, "redis://u:pw@h:6379/3");
-        assert_eq!(build_url(Engine::Redis, "u", "pw", "h", 6379, "99", false, ""), "redis://u:pw@h:6379/0");
-        assert_eq!(build_url(Engine::Sqlite, "", "", "", 0, "x", false, "/data/db-1/data/x.sqlite3"), "sqlite:////data/db-1/data/x.sqlite3");
-        assert!(!client_command(Engine::MariaDb, "h", 3306, "u", "shop", "").contains("pass"));
-        assert_eq!(redact_url("sqlite:////tmp/x.db"), "");
+        assert_eq!(build_url(Engine::Redis, "u", "pw", "h", 6379, "99", false), "redis://u:pw@h:6379/0");
+        assert!(!client_command(Engine::MariaDb, "h", 3306, "u", "shop").contains("pass"));
     }
 
     #[test]
@@ -894,18 +824,10 @@ mod tests {
         assert!(conf.contains("maxmemory 80mb"));
         assert!(!conf.contains("-@admin"));
     }
-
-    #[test]
-    fn sqlite_file_names_cannot_escape_the_folder() {
-        let p = sqlite_file(Path::new("/d/db-1"), "../../etc/passwd");
-        assert!(p.starts_with("/d/db-1/data"));
-        assert!(!p.to_string_lossy().contains(".."));
-        assert_eq!(sanitize_file_stem("   "), "database");
-    }
 }
 
 /// Starts real servers from the system's binaries. Each test skips itself when its engine isn't
-/// installed, so they only run where MariaDB / Redis / sqlite3 are available.
+/// installed, so they only run where MariaDB / Redis are available.
 #[cfg(test)]
 mod live_tests {
     use super::*;
@@ -948,7 +870,6 @@ mod live_tests {
             password: spec.db_password.clone(),
             database: spec.db_name.clone(),
             engine: spec.engine.clone(),
-            path: (spec.engine == "sqlite").then(|| sqlite_file(&spec.db_dir, &spec.db_name)),
         }
     }
 
@@ -1088,36 +1009,6 @@ mod live_tests {
         crate::databases::start_engine(&spec, &log).await.expect("mariadb restarts");
         assert_eq!(mysql(&conn, u, p, "shop", "SELECT COUNT(*) FROM items").await.unwrap(), "2");
         crate::databases::stop_engine("mariadb", &dir, spec.port).await;
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn sqlite_file_backup_and_restore() {
-        let Some(cli) = detect_sqlite_cli() else { return };
-        let dir = temp_dir("sqlite");
-        let mut spec = live_spec("sqlite", &dir, "sqlite", "notes");
-        spec.port = 0;
-        let log = |_: &str, _: &str| {};
-        assert_eq!(crate::databases::start_engine(&spec, &log).await.unwrap(), "file");
-        let file = sqlite_file(&dir, "notes");
-        assert!(file.is_file());
-        let run = |sql: &str| {
-            let out = std::process::Command::new(&cli).arg(&file).arg(sql).output().unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        };
-        run("CREATE TABLE n(id INTEGER PRIMARY KEY, t TEXT); INSERT INTO n(t) VALUES ('one'),('two');");
-        let conn = conn_of(&spec);
-        let backup = dir.join("backup.dump");
-        let info = crate::db_backups::create_dump_for(&conn, &backup).await.expect("dump");
-        run("DELETE FROM n; INSERT INTO n(t) VALUES ('junk');");
-        crate::db_backups::restore_dump_for(&conn, &backup, &info.sha256).await.expect("restore");
-        assert_eq!(run("SELECT group_concat(t) FROM n;"), "one,two");
-
-        let notdb = dir.join("not-a-db.dump");
-        std::fs::write(&notdb, "hello world, definitely not sqlite").unwrap();
-        assert!(crate::db_backups::restore_dump_for(&conn, &notdb, "").await.is_err());
-        assert_eq!(run("SELECT count(*) FROM n;"), "2");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

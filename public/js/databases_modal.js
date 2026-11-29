@@ -54,7 +54,6 @@ const ENGINE_HINTS = {
   mysql: 'Runs the MySQL-compatible server installed on this node: MariaDB or MySQL 5.7 (MySQL 8 is not supported).',
   mariadb: 'Runs the MariaDB server installed on this node. Also works for apps that expect MySQL.',
   redis: 'Runs the Redis (or Valkey) server installed on this node. Needs version 6 or newer.',
-  sqlite: 'A single file on this node for apps that run next to it. There is no network access, and the database cannot be moved to another node.',
 };
 
 // Shows only the fields that make sense for the chosen engine and fills in its defaults.
@@ -69,15 +68,6 @@ export function applyCreateDatabaseEngine() {
     chip.classList.toggle('active', on);
     chip.setAttribute('aria-pressed', String(on));
   });
-  const group = (id) => document.getElementById(id)?.closest('.form-group');
-  const show = (id, on) => {
-    const g = group(id);
-    if (g) g.style.display = on ? '' : 'none';
-  };
-  const setRequired = (id, on) => {
-    const el = document.getElementById(id);
-    if (el) el.required = on;
-  };
 
   const title = document.getElementById('db-create-title');
   if (title) title.textContent = `Create ${activeChip?.textContent.trim() || engine.label} Database`;
@@ -100,28 +90,15 @@ export function applyCreateDatabaseEngine() {
     }
   }
 
-  const networked = engine.server;
-  show('db-create-user', networked);
-  show('db-create-password', networked);
-  show('db-create-port', networked);
-  show('db-create-superuser', networked);
-  show('db-create-domain', networked);
-  show('db-create-access-mode', networked);
-  if (!networked) document.getElementById('db-create-allowed-ips-wrap')?.style.setProperty('display', 'none');
-  else toggleDatabaseAccessIpFields('db-create-access-mode', 'db-create-allowed-ips-wrap');
-  setRequired('db-create-user', networked);
-  setRequired('db-create-password', networked);
-  setRequired('db-create-port', networked);
+  toggleDatabaseAccessIpFields('db-create-access-mode', 'db-create-allowed-ips-wrap');
   const superLabel = document.getElementById('db-create-superuser-label');
   if (superLabel && engine.superLabel) superLabel.textContent = engine.superLabel;
 
-  if (networked) {
-    const portInput = document.getElementById('db-create-port');
-    if (portInput) {
-      const getPort = window.getNextAvailablePort || ((p) => p);
-      portInput.value = getPort(engine.port);
-      void window.refreshSuggestedPort?.('db-create-port', null, engine.port);
-    }
+  const portInput = document.getElementById('db-create-port');
+  if (portInput) {
+    const getPort = window.getNextAvailablePort || ((p) => p);
+    portInput.value = getPort(engine.port);
+    void window.refreshSuggestedPort?.('db-create-port', null, engine.port);
   }
 }
 
@@ -195,7 +172,7 @@ export async function handleCreateDatabaseSubmit(e) {
   const allowed_ips = document.getElementById('db-create-allowed-ips')?.value.trim();
   const domain = document.getElementById('db-create-domain')?.value.trim() || null;
 
-  if (engine.server && access_mode === 'allowlist' && !allowed_ips) {
+  if (access_mode === 'allowlist' && !allowed_ips) {
     toast('Please specify at least one remote IP or CIDR for the allowlist.', 'warning');
     return;
   }
@@ -244,21 +221,19 @@ export async function handleCreateDatabaseSubmit(e) {
     const created = await api('/api/databases', {
       method: 'POST',
       timeoutMs: 60000,
-      body: engine.server
-        ? {
-            name,
-            engine: engine.id,
-            dbName: db_name,
-            dbUser: db_user,
-            dbPassword: db_password,
-            port,
-            isSuperuser: is_superuser,
-            accessMode: access_mode,
-            allowedIps: allowed_ips,
-            domain: domain || undefined,
-            limits: readLimitFields('db-create'),
-          }
-        : { name, engine: engine.id, dbName: db_name, limits: readLimitFields('db-create') },
+      body: {
+        name,
+        engine: engine.id,
+        dbName: db_name,
+        dbUser: db_user,
+        dbPassword: db_password,
+        port,
+        isSuperuser: is_superuser,
+        accessMode: access_mode,
+        allowedIps: allowed_ips,
+        domain: domain || undefined,
+        limits: readLimitFields('db-create'),
+      },
     });
 
     clearTimeout(t1);
@@ -271,9 +246,9 @@ export async function handleCreateDatabaseSubmit(e) {
       progressStep.textContent = 'Ready (5/5)';
       progressStep.className = 'badge badge-success';
     }
-    if (progressDetail) progressDetail.textContent = engine.server ? `${engine.label} database '${created.name}' listening on port ${created.port}.` : `${engine.label} database '${created.name}' created.`;
+    if (progressDetail) progressDetail.textContent = `${engine.label} database '${created.name}' listening on port ${created.port}.`;
 
-    toast(engine.server ? `${engine.label} database '${created.name}' provisioned and started on port ${created.port}.` : `${engine.label} database '${created.name}' created.`, 'success');
+    toast(`${engine.label} database '${created.name}' provisioned and started on port ${created.port}.`, 'success');
 
     setTimeout(() => {
       document.getElementById('modal-create-database')?.classList.remove('active');
@@ -314,11 +289,6 @@ export function showDatabaseDetails(id) {
   const engine = engineMeta(db);
   const title = document.getElementById('db-details-title');
   if (title) title.textContent = `Connection Details — ${db.name}`;
-  const showField = (id, on) => {
-    const g = document.getElementById(id)?.closest('.form-group');
-    if (g) g.style.display = on ? '' : 'none';
-  };
-  ['db-detail-user', 'db-detail-host', 'db-detail-port', 'db-detail-password'].forEach((id) => showField(id, engine.server));
   const dbLabel = document.querySelector('label[for="db-detail-dbname"]');
   if (dbLabel) dbLabel.textContent = engine.nameLabel;
   const cliLabel = document.getElementById('db-detail-cli-label');
