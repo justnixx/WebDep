@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 260" width="1200" height="260" role="img" aria-labelledby="t d">
+  <title id="t">Moving a website or service to another server</title>
+  <desc id="d">Preflight checks the target. The source packs the app and sends it over the mesh. The target warm-starts and health-checks it. Then visitor traffic switches to the target and the old copy is retired.</desc>
+  <defs>
+    <path id="p-send" d="M400 112H800"/>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .box { fill: #131d33; stroke: #263453; stroke-width: 1; }
+    .title { fill: #e2e8f0; font-size: 15px; font-weight: 600; }
+    .sub { fill: #8391a7; font-size: 12px; }
+    .chip { fill: #1a1f2e; stroke: #d97706; stroke-width: 1; stroke-dasharray: 3 3; }
+    .chip-text { fill: #fbbf24; font-size: 12px; font-weight: 600; }
+    .dots { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 0.1 7; }
+    .step { fill: #131d33; stroke: #263453; stroke-width: 1; }
+    .step-text { font-size: 12.5px; font-weight: 600; }
+  </style>
+  <rect width="1200" height="260" rx="16" fill="#0b1120"/>
+
+  <!-- Visitors and their traffic: source first, target after the cutover -->
+  <rect x="540" y="14" width="120" height="32" rx="16" fill="#131d33" stroke="#334155"/>
+  <text class="title" x="600" y="35" text-anchor="middle" font-size="13.5">Visitors</text>
+  <path class="dots" d="M540 30H250Q240 30 240 40V60" stroke="#38bdf8">
+    <animate attributeName="opacity" values="1;1;0;0;1" keyTimes="0;.74;.8;.99;1" dur="10s" repeatCount="indefinite"/>
+  </path>
+  <path class="dots" d="M660 30H950Q960 30 960 40V60" stroke="#38bdf8" opacity="0">
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;.74;.8;.99;1" dur="10s" repeatCount="indefinite"/>
+  </path>
+
+  <!-- Source and target servers -->
+  <rect class="box" x="80" y="60" width="320" height="110" rx="12"/>
+  <text class="title" x="240" y="88" text-anchor="middle">Source VPS</text>
+  <rect class="box" x="800" y="60" width="320" height="110" rx="12">
+    <animate attributeName="stroke" values="#263453;#38bdf8;#263453;#263453" keyTimes="0;.05;.12;1" dur="10s" repeatCount="indefinite"/>
+  </rect>
+  <text class="title" x="960" y="88" text-anchor="middle">Target VPS</text>
+
+  <g>
+    <rect class="chip" x="190" y="108" width="100" height="32" rx="7"/>
+    <text class="chip-text" x="240" y="129" text-anchor="middle">website</text>
+    <animate attributeName="opacity" values="1;1;.15;.15;1" keyTimes="0;.8;.88;.99;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <g opacity="0">
+    <rect class="chip" x="910" y="108" width="100" height="32" rx="7"/>
+    <text class="chip-text" x="960" y="129" text-anchor="middle">website</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;.46;.52;.99;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <!-- health check ring on the target -->
+  <rect x="904" y="102" width="112" height="44" rx="10" fill="none" stroke="#34d399" stroke-width="1.5" opacity="0">
+    <animate attributeName="opacity" values="0;0;.9;0;.9;0;0" keyTimes="0;.52;.57;.62;.66;.7;1" dur="10s" repeatCount="indefinite"/>
+  </rect>
+  <text class="sub" x="960" y="160" text-anchor="middle" opacity="0" fill="#6ee7b7">health check passed
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;.62;.66;.99;1" dur="10s" repeatCount="indefinite"/>
+  </text>
+  <text class="sub" x="240" y="160" text-anchor="middle" opacity="0">old copy retired
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;.86;.9;.99;1" dur="10s" repeatCount="indefinite"/>
+  </text>
+
+  <!-- Transfer over the mesh -->
+  <use href="#p-send" class="dots" stroke="#34d399" opacity=".8"/>
+  <text x="600" y="138" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="600">WireGuard mesh</text>
+  <g opacity="0">
+    <rect x="-26" y="-13" width="52" height="26" rx="6" fill="#0f2a22" stroke="#34d399" stroke-width="1.2"/>
+    <text x="0" y="4" text-anchor="middle" fill="#a7f3d0" font-size="10" font-weight="700">.tar.gz</text>
+    <animateMotion dur="10s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;.12;.44;1" calcMode="linear"><mpath href="#p-send"/></animateMotion>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.1;.13;.43;.46;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- The four steps, highlighted in turn -->
+  <rect class="step" x="125" y="200" width="200" height="34" rx="17">
+    <animate attributeName="stroke" values="#38bdf8;#38bdf8;#263453;#263453" keyTimes="0;.11;.12;1" dur="10s" repeatCount="indefinite"/>
+  </rect>
+  <text class="step-text" x="225" y="222" text-anchor="middle" fill="#64748b">1 · Preflight
+    <animate attributeName="fill" values="#e2e8f0;#e2e8f0;#64748b;#64748b" keyTimes="0;.11;.12;1" dur="10s" repeatCount="indefinite"/>
+  </text>
+  <rect class="step" x="375" y="200" width="200" height="34" rx="17">
+    <animate attributeName="stroke" values="#263453;#263453;#38bdf8;#38bdf8;#263453;#263453" keyTimes="0;.11;.12;.45;.46;1" dur="10s" repeatCount="indefinite"/>
+  </rect>
+  <text class="step-text" x="475" y="222" text-anchor="middle" fill="#64748b">2 · Transfer
+    <animate attributeName="fill" values="#64748b;#64748b;#e2e8f0;#e2e8f0;#64748b;#64748b" keyTimes="0;.11;.12;.45;.46;1" dur="10s" repeatCount="indefinite"/>
+  </text>
+  <rect class="step" x="625" y="200" width="200" height="34" rx="17">
+    <animate attributeName="stroke" values="#263453;#263453;#38bdf8;#38bdf8;#263453;#263453" keyTimes="0;.45;.46;.73;.74;1" dur="10s" repeatCount="indefinite"/>
+  </rect>
+  <text class="step-text" x="725" y="222" text-anchor="middle" fill="#64748b">3 · Warm start
+    <animate attributeName="fill" values="#64748b;#64748b;#e2e8f0;#e2e8f0;#64748b;#64748b" keyTimes="0;.45;.46;.73;.74;1" dur="10s" repeatCount="indefinite"/>
+  </text>
+  <rect class="step" x="875" y="200" width="200" height="34" rx="17">
+    <animate attributeName="stroke" values="#263453;#263453;#38bdf8;#38bdf8" keyTimes="0;.73;.74;1" dur="10s" repeatCount="indefinite"/>
+  </rect>
+  <text class="step-text" x="975" y="222" text-anchor="middle" fill="#64748b">4 · DNS cutover
+    <animate attributeName="fill" values="#64748b;#64748b;#e2e8f0;#e2e8f0" keyTimes="0;.73;.74;1" dur="10s" repeatCount="indefinite"/>
+  </text>
+</svg>

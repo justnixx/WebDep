@@ -179,6 +179,10 @@ sudo ./start.sh --service
 </tr>
 </table>
 
+<p align="center">
+  <img src="docs/images/pipeline.svg" alt="A deploy moving through seven live stages, pending, fetching, pulling, installing, building, deploying and health check, then going live" width="100%">
+</p>
+
 <div align="center">
 
 | Deployment pipeline | Built-in file editor |
@@ -252,6 +256,8 @@ The new server enrols with a single-use token, installs `webdep-node.service`, j
 <br>
 
 Use **Move Node** on a website or service, or **Admin Panel › Move Apps** (admins only).
+
+<img src="docs/images/move.svg" alt="A website is checked for a target, packed and sent over the WireGuard mesh, warm-started and health-checked on the target, then visitor traffic switches over and the old copy is retired" width="100%">
 
 1. **Preflight:** the target allocates a free port and checks it is ready.
 2. **Transfer:** the source packs the app into a hardened `.tar.gz` (skipping `node_modules`, `.git` and symlinks, rejecting path traversal) and sends it directly to the target.
@@ -381,6 +387,10 @@ App backups are manual, stay on the server that runs the app, and can be locked 
 ## 🔁 Apps keep running when the panel restarts (Linux)
 
 On Linux each app is started through a small log relay that holds the app's output. When the panel restarts or updates, apps keep running, and the panel reconnects and picks up the logs where it left off.
+
+<p align="center">
+  <img src="docs/images/relay.svg" alt="The panel restarts while the app keeps running; the log relay holds its output in memory and hands it to the panel when it reconnects" width="100%">
+</p>
 
 - Nothing extra is written to disk. While the panel is away, the relay keeps up to 1,000 lines in memory; older lines are dropped and the log says how many.
 - If the app exits while the panel is away, the relay waits up to 2 minutes so the panel still gets the last lines and the exit code.

@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 230" width="1200" height="230" role="img" aria-labelledby="t d">
+  <title id="t">Apps keep running while the panel restarts</title>
+  <desc id="d">The app sends its output to a small log relay. When the panel restarts, the app keeps running and the relay holds up to 1,000 lines in memory. When the panel is back, it reconnects and receives the held lines.</desc>
+  <defs>
+    <path id="p-in" d="M840 108H720"/>
+    <path id="p-out" d="M480 108H360"/>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .box { fill: #131d33; stroke: #263453; stroke-width: 1; }
+    .title { fill: #e2e8f0; font-size: 15px; font-weight: 600; }
+    .sub { fill: #8391a7; font-size: 12px; }
+    .dots { fill: none; stroke: #64748b; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 0.1 7; }
+    .live { animation: pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .35; } }
+  </style>
+  <rect width="1200" height="230" rx="16" fill="#0b1120"/>
+
+  <use href="#p-in" class="dots"/>
+  <use href="#p-out" class="dots"/>
+
+  <!-- Panel: goes away for a restart, then comes back -->
+  <g>
+    <rect class="box" x="120" y="66" width="240" height="84" rx="12"/>
+    <text class="title" x="240" y="100" text-anchor="middle">Panel</text>
+    <animate attributeName="opacity" values="1;1;.3;.3;1;1" keyTimes="0;.28;.32;.6;.64;1" dur="9s" repeatCount="indefinite"/>
+  </g>
+  <text class="sub" x="240" y="124" text-anchor="middle" fill="#6ee7b7">connected
+    <animate attributeName="opacity" values="1;1;0;0;1;1" keyTimes="0;.28;.3;.62;.64;1" dur="9s" repeatCount="indefinite"/>
+  </text>
+  <text class="sub" x="240" y="124" text-anchor="middle" fill="#fbbf24" opacity="0">restarting / updating…
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.28;.3;.62;.64;1" dur="9s" repeatCount="indefinite"/>
+  </text>
+
+  <!-- Relay with its in-memory buffer -->
+  <rect class="box" x="480" y="66" width="240" height="84" rx="12"/>
+  <text class="title" x="600" y="98" text-anchor="middle">Log relay</text>
+  <rect x="520" y="116" width="160" height="8" rx="4" fill="#1e293b"/>
+  <rect x="520" y="116" width="0" height="8" rx="4" fill="#fbbf24">
+    <animate attributeName="width" values="0;0;150;150;0;0" keyTimes="0;.3;.6;.64;.76;1" dur="9s" repeatCount="indefinite"/>
+  </rect>
+  <text class="sub" x="600" y="140" text-anchor="middle" font-size="11">up to 1,000 lines in memory</text>
+
+  <!-- App: never stops -->
+  <rect class="box" x="840" y="66" width="240" height="84" rx="12"/>
+  <circle class="live" cx="864" cy="86" r="4.5" fill="#34d399"/>
+  <text class="title" x="960" y="100" text-anchor="middle">Your app</text>
+  <text class="sub" x="960" y="124" text-anchor="middle">keeps running</text>
+
+  <!-- Output always reaches the relay -->
+  <circle r="3.5" fill="#7dd3fc"><animateMotion dur="1.2s" repeatCount="indefinite"><mpath href="#p-in"/></animateMotion></circle>
+  <circle r="3.5" fill="#7dd3fc"><animateMotion dur="1.2s" begin=".6s" repeatCount="indefinite"><mpath href="#p-in"/></animateMotion></circle>
+  <!-- and the panel while it is connected (faster while the held lines drain) -->
+  <g>
+    <circle r="3.5" fill="#7dd3fc"><animateMotion dur="1.2s" repeatCount="indefinite"><mpath href="#p-out"/></animateMotion></circle>
+    <circle r="3.5" fill="#7dd3fc"><animateMotion dur="1.2s" begin=".6s" repeatCount="indefinite"><mpath href="#p-out"/></animateMotion></circle>
+    <circle r="3.5" fill="#fbbf24" opacity="0"><animateMotion dur=".5s" repeatCount="indefinite"><mpath href="#p-out"/></animateMotion>
+      <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.63;.64;.76;.77;1" dur="9s" repeatCount="indefinite"/>
+    </circle>
+    <animate attributeName="opacity" values="1;1;0;0;1;1" keyTimes="0;.29;.3;.63;.64;1" dur="9s" repeatCount="indefinite"/>
+  </g>
+
+  <text x="600" y="196" text-anchor="middle" fill="#64748b" font-size="12">Restarts and updates never stop your apps: the panel reconnects and picks up the logs where it left off.</text>
+</svg>
