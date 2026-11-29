@@ -1,118 +1,126 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-labelledby="t d">
   <title id="t">How WebDep connects your servers</title>
-  <desc id="d">Your browser reaches Web-Core on VPS 1. Visitors reach Caddy on each server, which forwards to apps and databases. A Web-Node on every server connects to Web-Core over WebSocket, and servers talk to each other over a WireGuard mesh.</desc>
+  <desc id="d">Admins and users sign in to the panel on Web-Core, VPS 1. Visitors reach Caddy on each server, which serves the websites and services there. A Web-Node on every server builds and runs them and connects to Web-Core over WebSocket; servers talk to each other over a WireGuard mesh. Every website, service and database runs in its own sandbox.</desc>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0b1120"/>
-      <stop offset="1" stop-color="#0f172a"/>
-    </linearGradient>
-    <linearGradient id="core" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1d4ed8"/>
-      <stop offset="1" stop-color="#0e7490"/>
-    </linearGradient>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M32 0H0V32" fill="none" stroke="#1e293b" stroke-width="1" opacity=".45"/>
-    </pattern>
-    <path id="p-browser" d="M185 84V200"/>
-    <path id="p-v1" d="M545 62C470 62 445 100 445 200"/>
-    <path id="p-v2" d="M705 62C900 62 1015 90 1015 200"/>
-    <path id="p-ws1" d="M130 330V280"/>
-    <path id="p-ws2" d="M755 330V317Q755 305 743 305H262Q250 305 250 293V280"/>
-    <path id="p-mesh" d="M185 410V481Q185 495 199 495H741Q755 495 755 481V410"/>
-    <path id="p-c1" d="M445 280V330"/>
-    <path id="p-c2" d="M1015 280V330"/>
-    <path id="p-n1" d="M300 370H340"/>
-    <path id="p-n2" d="M860 370H910"/>
+    <path id="p-browser" d="M400 90V180"/>
+    <path id="p-visit1" d="M600 50V36Q600 26 590 26H180Q170 26 170 36V180"/>
+    <path id="p-visit2" d="M600 50V36Q600 26 610 26H1020Q1030 26 1030 36V180"/>
+    <path id="p-caddy1" d="M170 256V320"/>
+    <path id="p-caddy2" d="M1030 256V320"/>
+    <path id="p-core" d="M450 256V320"/>
+    <path id="p-ws" d="M750 320V228Q750 218 740 218H550"/>
+    <path id="p-run1" d="M350 358H270"/>
+    <path id="p-run2" d="M850 358H930"/>
+    <path id="p-mesh" d="M450 396V452Q450 462 460 462H740Q750 462 750 452V396"/>
   </defs>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-    .title { fill: #f1f5f9; font-size: 17px; font-weight: 600; }
-    .sub { fill: #94a3b8; font-size: 13px; }
-    .zone { fill: #111c33; fill-opacity: .55; stroke: #334155; stroke-width: 1.5; }
-    .zone-name { fill: #7dd3fc; font-size: 13px; font-weight: 700; letter-spacing: 2px; }
-    .box { fill: #16213a; stroke: #3b4d70; stroke-width: 1.5; }
-    .pill { fill: #1e293b; stroke: #475569; stroke-width: 1.5; }
-    .wire { fill: none; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 6 8; animation: flow 1.4s linear infinite; }
-    .web { stroke: #38bdf8; }
-    .ctl { stroke: #a78bfa; }
-    .mesh { stroke: #34d399; animation-duration: 2.2s; }
+    .frame { fill: #0e1628; stroke: #1e293b; stroke-width: 1; }
+    .frame-name { fill: #64748b; font-size: 11px; font-weight: 600; letter-spacing: 1.6px; }
+    .box { fill: #131d33; stroke: #263453; stroke-width: 1; }
+    .core { fill: #15264a; stroke: #3b6fd8; stroke-width: 1; }
+    .pill { fill: #131d33; stroke: #334155; stroke-width: 1; }
+    .title { fill: #e2e8f0; font-size: 15px; font-weight: 600; }
+    .sub { fill: #8391a7; font-size: 12px; }
+    .line { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 0.1 7; }
+    .web { stroke: #38bdf8; opacity: .8; }
+    .ctl { stroke: #a78bfa; opacity: .85; }
+    .mesh { stroke: #34d399; opacity: .8; }
     .local { stroke: #64748b; }
-    .label { font-size: 12.5px; font-weight: 600; }
-    .live { fill: #34d399; animation: pulse 2s ease-in-out infinite; }
-    .halo { fill: none; stroke: #38bdf8; stroke-width: 2; animation: halo 3s ease-out infinite; }
-    @keyframes flow { to { stroke-dashoffset: -28; } }
-    @keyframes pulse { 50% { opacity: .35; } }
-    @keyframes halo { 0% { opacity: .7; stroke-width: 2; } 80%, 100% { opacity: 0; stroke-width: 12; } }
-    @media (prefers-reduced-motion: reduce) { .wire, .live, .halo { animation: none; } .packet { display: none; } }
+    .tag { font-size: 11.5px; font-weight: 600; }
+    .cell { fill: #1a1f2e; stroke: #d97706; stroke-width: 1; stroke-dasharray: 3 3; animation: march 2.4s linear infinite; }
+    .cell-text { fill: #fbbf24; font-size: 10.5px; font-weight: 600; }
+    .legend { fill: #94a3b8; font-size: 12px; }
+    @keyframes march { to { stroke-dashoffset: -12; } }
   </style>
 
-  <rect width="1200" height="560" rx="18" fill="url(#bg)"/>
-  <rect width="1200" height="560" rx="18" fill="url(#grid)"/>
+  <rect width="1200" height="560" rx="16" fill="#0b1120"/>
 
-  <rect class="zone" x="40" y="150" width="540" height="300" rx="16"/>
-  <rect class="zone" x="620" y="150" width="540" height="300" rx="16"/>
-  <text class="zone-name" x="560" y="176" text-anchor="end">VPS 1</text>
-  <text class="zone-name" x="640" y="176">VPS 2 AND MORE</text>
+  <!-- Servers -->
+  <rect class="frame" x="40" y="140" width="540" height="290" rx="14"/>
+  <rect class="frame" x="620" y="140" width="540" height="290" rx="14"/>
+  <text class="frame-name" x="60" y="164">VPS 1</text>
+  <text class="frame-name" x="640" y="164">VPS 2, 3, …</text>
 
-  <use href="#p-browser" class="wire web"/>
-  <use href="#p-v1" class="wire web"/>
-  <use href="#p-v2" class="wire web"/>
-  <use href="#p-ws1" class="wire ctl"/>
-  <use href="#p-ws2" class="wire ctl"/>
-  <use href="#p-mesh" class="wire mesh"/>
-  <use href="#p-c1" class="wire local"/>
-  <use href="#p-c2" class="wire local"/>
-  <use href="#p-n1" class="wire local"/>
-  <use href="#p-n2" class="wire local"/>
+  <!-- Connections -->
+  <use href="#p-browser" class="line web"/>
+  <use href="#p-visit1" class="line web"/>
+  <use href="#p-visit2" class="line web"/>
+  <use href="#p-caddy1" class="line local"/>
+  <use href="#p-caddy2" class="line local"/>
+  <use href="#p-core" class="line ctl"/>
+  <use href="#p-ws" class="line ctl"/>
+  <use href="#p-run1" class="line local"/>
+  <use href="#p-run2" class="line local"/>
+  <use href="#p-mesh" class="line mesh"/>
 
-  <g class="packet">
-    <circle r="4.5" fill="#7dd3fc"><animateMotion dur="2s" repeatCount="indefinite"><mpath href="#p-browser"/></animateMotion></circle>
-    <circle r="4.5" fill="#7dd3fc"><animateMotion dur="2.4s" repeatCount="indefinite"><mpath href="#p-v1"/></animateMotion></circle>
-    <circle r="4.5" fill="#7dd3fc"><animateMotion dur="3s" begin=".6s" repeatCount="indefinite"><mpath href="#p-v2"/></animateMotion></circle>
-    <circle r="4.5" fill="#c4b5fd"><animateMotion dur="1.6s" repeatCount="indefinite"><mpath href="#p-ws1"/></animateMotion></circle>
-    <circle r="4.5" fill="#c4b5fd"><animateMotion dur="3.6s" repeatCount="indefinite"><mpath href="#p-ws2"/></animateMotion></circle>
-    <circle r="5" fill="#6ee7b7"><animateMotion dur="4s" repeatCount="indefinite"><mpath href="#p-mesh"/></animateMotion></circle>
-    <circle r="5" fill="#6ee7b7"><animateMotion dur="4s" begin="2s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p-mesh"/></animateMotion></circle>
-  </g>
+  <!-- Moving traffic -->
+  <circle r="3.5" fill="#38bdf8"><animateMotion dur="2s" repeatCount="indefinite"><mpath href="#p-browser"/></animateMotion></circle>
+  <circle r="3.5" fill="#38bdf8"><animateMotion dur="4s" begin=".7s" repeatCount="indefinite"><mpath href="#p-visit1"/></animateMotion></circle>
+  <circle r="3.5" fill="#38bdf8"><animateMotion dur="4.5s" repeatCount="indefinite"><mpath href="#p-visit2"/></animateMotion></circle>
+  <circle r="3" fill="#94a3b8"><animateMotion dur="1.8s" begin="1.2s" repeatCount="indefinite"><mpath href="#p-caddy1"/></animateMotion></circle>
+  <circle r="3" fill="#94a3b8"><animateMotion dur="1.8s" begin=".4s" repeatCount="indefinite"><mpath href="#p-caddy2"/></animateMotion></circle>
+  <circle r="3.5" fill="#a78bfa"><animateMotion dur="1.8s" repeatCount="indefinite"><mpath href="#p-core"/></animateMotion></circle>
+  <circle r="3.5" fill="#a78bfa"><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#p-ws"/></animateMotion></circle>
+  <circle r="3" fill="#94a3b8"><animateMotion dur="1.6s" begin=".3s" repeatCount="indefinite"><mpath href="#p-run1"/></animateMotion></circle>
+  <circle r="3" fill="#94a3b8"><animateMotion dur="1.6s" begin="1s" repeatCount="indefinite"><mpath href="#p-run2"/></animateMotion></circle>
+  <circle r="3.5" fill="#34d399"><animateMotion dur="4s" repeatCount="indefinite"><mpath href="#p-mesh"/></animateMotion></circle>
+  <circle r="3.5" fill="#34d399"><animateMotion dur="4s" begin="2s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p-mesh"/></animateMotion></circle>
 
-  <!-- people -->
-  <rect class="pill" x="110" y="40" width="150" height="44" rx="22"/>
-  <text class="title" x="185" y="68" text-anchor="middle">Your browser</text>
-  <rect class="pill" x="545" y="40" width="160" height="44" rx="22"/>
-  <text class="title" x="625" y="68" text-anchor="middle">Visitors</text>
-  <text class="label" x="198" y="122" fill="#7dd3fc">HTTPS :4600</text>
-  <text class="label" x="625" y="112" fill="#7dd3fc" text-anchor="middle">:80 / :443</text>
+  <!-- People -->
+  <rect class="pill" x="525" y="50" width="150" height="40" rx="20"/>
+  <text class="title" x="600" y="75" text-anchor="middle">Visitors</text>
+  <rect class="pill" x="315" y="50" width="170" height="40" rx="20"/>
+  <text class="title" x="400" y="75" text-anchor="middle">Admins and users</text>
+  <text class="tag" x="182" y="128" fill="#38bdf8">:80 / :443</text>
+  <text class="tag" x="1018" y="128" fill="#38bdf8" text-anchor="end">:80 / :443</text>
+  <text class="tag" x="412" y="128" fill="#38bdf8">HTTPS :4600</text>
 
   <!-- VPS 1 -->
-  <rect class="halo" x="70" y="200" width="230" height="80" rx="12"/>
-  <rect x="70" y="200" width="230" height="80" rx="12" fill="url(#core)" stroke="#60a5fa" stroke-width="1.5"/>
-  <text class="title" x="185" y="236" text-anchor="middle">Web-Core</text>
-  <text class="sub" x="185" y="258" text-anchor="middle" style="fill:#dbeafe">panel + control database</text>
-  <rect class="box" x="340" y="200" width="210" height="80" rx="12"/>
-  <text class="title" x="445" y="236" text-anchor="middle">Caddy</text>
-  <text class="sub" x="445" y="258" text-anchor="middle">automatic HTTPS</text>
-  <rect class="box" x="70" y="330" width="230" height="80" rx="12"/>
-  <text class="title" x="185" y="366" text-anchor="middle">Web-Node</text>
-  <text class="sub" x="185" y="388" text-anchor="middle">builds and runs</text>
-  <rect class="box" x="340" y="330" width="210" height="80" rx="12"/>
-  <text class="title" x="445" y="366" text-anchor="middle">Apps + databases</text>
-  <text class="sub" x="445" y="388" text-anchor="middle">native processes</text>
+  <rect class="box" x="70" y="180" width="200" height="76" rx="10"/>
+  <text class="title" x="170" y="214" text-anchor="middle">Caddy</text>
+  <text class="sub" x="170" y="235" text-anchor="middle">automatic HTTPS</text>
+  <rect class="core" x="350" y="180" width="200" height="76" rx="10"/>
+  <text class="title" x="450" y="214" text-anchor="middle">Web-Core</text>
+  <text class="sub" x="450" y="235" text-anchor="middle" style="fill:#a5b8dc">panel + control database</text>
+  <rect class="box" x="70" y="320" width="200" height="76" rx="10"/>
+  <text class="title" x="170" y="346" text-anchor="middle">Workloads</text>
+  <rect class="cell" x="77" y="360" width="58" height="22" rx="6"/>
+  <text class="cell-text" x="106" y="375" text-anchor="middle">website</text>
+  <rect class="cell" x="141" y="360" width="58" height="22" rx="6"/>
+  <text class="cell-text" x="170" y="375" text-anchor="middle">service</text>
+  <rect class="cell" x="205" y="360" width="58" height="22" rx="6"/>
+  <text class="cell-text" x="234" y="375" text-anchor="middle">database</text>
+  <rect class="box" x="350" y="320" width="200" height="76" rx="10"/>
+  <text class="title" x="450" y="354" text-anchor="middle">Web-Node</text>
+  <text class="sub" x="450" y="375" text-anchor="middle">builds and runs</text>
 
-  <!-- VPS 2 -->
-  <rect class="box" x="910" y="200" width="210" height="80" rx="12"/>
-  <text class="title" x="1015" y="236" text-anchor="middle">Caddy</text>
-  <text class="sub" x="1015" y="258" text-anchor="middle">automatic HTTPS</text>
-  <rect class="box" x="650" y="330" width="210" height="80" rx="12"/>
-  <text class="title" x="755" y="366" text-anchor="middle">Web-Node</text>
-  <text class="sub" x="755" y="388" text-anchor="middle">no database needed</text>
-  <rect class="box" x="910" y="330" width="210" height="80" rx="12"/>
-  <text class="title" x="1015" y="366" text-anchor="middle">Apps + databases</text>
-  <text class="sub" x="1015" y="388" text-anchor="middle">native processes</text>
+  <!-- VPS 2 and more -->
+  <rect class="box" x="930" y="180" width="200" height="76" rx="10"/>
+  <text class="title" x="1030" y="214" text-anchor="middle">Caddy</text>
+  <text class="sub" x="1030" y="235" text-anchor="middle">automatic HTTPS</text>
+  <rect class="box" x="650" y="320" width="200" height="76" rx="10"/>
+  <text class="title" x="750" y="354" text-anchor="middle">Web-Node</text>
+  <text class="sub" x="750" y="375" text-anchor="middle">builds and runs</text>
+  <rect class="box" x="930" y="320" width="200" height="76" rx="10"/>
+  <text class="title" x="1030" y="346" text-anchor="middle">Workloads</text>
+  <rect class="cell" x="937" y="360" width="58" height="22" rx="6"/>
+  <text class="cell-text" x="966" y="375" text-anchor="middle">website</text>
+  <rect class="cell" x="1001" y="360" width="58" height="22" rx="6"/>
+  <text class="cell-text" x="1030" y="375" text-anchor="middle">service</text>
+  <rect class="cell" x="1065" y="360" width="58" height="22" rx="6"/>
+  <text class="cell-text" x="1094" y="375" text-anchor="middle">database</text>
 
-  <circle class="live" cx="86" cy="216" r="4.5"/>
-  <circle class="live" cx="86" cy="346" r="4.5"/>
-  <circle class="live" cx="666" cy="346" r="4.5"/>
+  <text class="tag" x="600" y="208" fill="#a78bfa" text-anchor="middle">WebSocket</text>
+  <text class="tag" x="600" y="484" fill="#34d399" text-anchor="middle">WireGuard mesh</text>
 
-  <text class="label" x="600" y="297" fill="#c4b5fd" text-anchor="middle">WebSocket</text>
-  <text class="label" x="470" y="524" fill="#6ee7b7" text-anchor="middle">WireGuard mesh and direct app transfer</text>
+  <!-- Legend -->
+  <line x1="40" y1="528" x2="64" y2="528" class="line web" style="opacity:1"/>
+  <text class="legend" x="72" y="532">Visitors and panel</text>
+  <line x1="210" y1="528" x2="234" y2="528" class="line ctl" style="opacity:1"/>
+  <text class="legend" x="242" y="532">Control channel</text>
+  <line x1="370" y1="528" x2="394" y2="528" class="line mesh" style="opacity:1"/>
+  <text class="legend" x="402" y="532">Server to server</text>
+  <rect class="cell" x="530" y="519" width="24" height="18" rx="5"/>
+  <text class="legend" x="562" y="532">Sandbox: own PID, mount, IPC and UTS namespaces, unprivileged user, sees only its own folder</text>
 </svg>

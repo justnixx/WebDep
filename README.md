@@ -219,7 +219,7 @@ One binary, two roles.
 | **Web-Node** (`--node`) | Worker: builds and runs apps, configures Caddy, streams logs and files | No | Main server and every extra server |
 
 <p align="center">
-  <img src="docs/images/architecture.svg" alt="Your browser reaches Web-Core on VPS 1. Visitors reach Caddy on each server, which forwards to apps and databases. Every Web-Node connects to Web-Core over WebSocket, and servers talk over a WireGuard mesh." width="100%">
+  <img src="docs/images/architecture.svg" alt="Admins and users sign in to the panel on Web-Core, VPS 1. Visitors reach Caddy on each server, which serves the websites and services there. Every Web-Node connects to Web-Core over WebSocket, servers talk over a WireGuard mesh, and every website, service and database runs in its own sandbox." width="100%">
 </p>
 
 **Do I need to run `--node` on the first server?** No. Installing with `both` starts Web-Core and a local Web-Node together, so that server can host apps right away. Use `--join` only on extra servers. Use `core` alone if the first server should host nothing.
