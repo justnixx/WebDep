@@ -32,7 +32,6 @@
     .cell-text { fill: #fbbf24; font-size: 10.5px; font-weight: 600; }
     .legend { fill: #94a3b8; font-size: 12px; }
     @keyframes march { to { stroke-dashoffset: -12; } }
-    @media (prefers-reduced-motion: reduce) { .cell { animation: none; } .packet { display: none; } }
   </style>
 
   <rect width="1200" height="560" rx="16" fill="#0b1120"/>

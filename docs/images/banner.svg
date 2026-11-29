@@ -58,15 +58,6 @@
     .c2 { animation-delay: 1.2s; }
     .c3 { animation-delay: 2.4s; }
     .c4 { animation-delay: 3.6s; }
-    @media (prefers-reduced-motion: reduce) {
-      .grid, .glow, .float, .led, .wire, .rise, .chip { animation: none !important; }
-      .packet, .shine, .spin2 { display: none; }
-      .word { fill: #e0f2fe !important; }
-      .bar { width: 40px !important; }
-      .tile { fill: #1e3a5f !important; }
-      .hdr { opacity: 1 !important; }
-      .spin1 { rx: 7px !important; }
-    }
     @keyframes chip { 0%, 30%, 100% { fill-opacity: .12; stroke-opacity: .5; } 12% { fill-opacity: .32; stroke-opacity: 1; } }
   </style>
 
