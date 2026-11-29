@@ -81,3 +81,119 @@
   touches the files.
 - **Audit history per app** keeps the newest 100 entries for each website, service and database (each has its own 100); older ones
   are deleted as new ones arrive. Panel-wide entries keep the days-based retention.
+
+## Reference
+
+Details that the README leaves out to stay short.
+
+### Environment variables
+
+WebDep reads `.env` from its working folder, or normal environment variables.
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `HOST` | `0.0.0.0` | Address the panel listens on |
+| `PORT` | `4600` | Panel and API port |
+| `DATA_DIR` | `./data` | Where WebDep stores everything |
+| `DATABASE_URL` | built-in PostgreSQL on `5431` | External database for Web-Core (nodes never read it) |
+| `ADMIN_USERNAME` | `admin` | Main admin username |
+| `ADMIN_PASSWORD` | generated on first start | Main admin password |
+| `ADMIN_RESET_2FA` | `false` | Set `true` temporarily to reset the main admin's 2FA |
+| `SESSION_TTL_S` | `604800` | Longest session, in seconds (7 days) |
+| `SESSION_IDLE_TIMEOUT_S` | `1800` | Sign out after inactivity (`0` disables) |
+| `FORCE_SECURE_COOKIES` | `false` | Always mark cookies `Secure` (automatic behind HTTPS) |
+| `PUBLIC_IP` | detected | Override the panel's public IP |
+| `WEBDEP_NODE_P2P_BIND` | `0.0.0.0` | Address for the node's transfer receiver |
+| `WEBDEP_NODE_P2P_PORT` | `0` (any free port) | Port for the node's transfer receiver |
+| `WEBDEP_SKIP_DB_BACKUP` | `false` | Set `1` to skip the pre-upgrade backup, only if you back up yourself |
+| `WEBDEP_MANAGE_FIREWALL` | `true` | Set `false` to stop WebDep editing UFW and iptables |
+| `WEBDEP_ISOLATE_APPS` | on | Set `0` to turn off [app isolation](../README.md#learn-more) |
+| `WEBDEP_LOG_RELAY` | on | Set `0` to start apps without the [log relay](../README.md#learn-more) |
+| `WEBDEP_APP_UID` / `WEBDEP_APP_GID` | `65534` | User and group for isolated apps |
+| `RUST_LOG` | `webdep=info` | Log level |
+
+### Command-line flags
+
+| Flag | Description |
+| :--- | :--- |
+| *(none)* | Start Web-Core with a paired local Web-Node |
+| `--core` | Web-Core only |
+| `--node` | Web-Node only |
+| `--join <URL>` | Enrol a node (with `--node` and `--token`) |
+| `--token <TOKEN>` | Single-use join token |
+| `--name <LABEL>` | Node name |
+| `--region <REGION>` | Node region |
+| `--public-ip <IP>` | Public IP or host name for the node |
+| `--wg-port <PORT>` | WireGuard UDP port (default `51820`) |
+| `--enroll-only` | Enrol, save the node settings and exit |
+| `--pair-local` | Pair the local node without starting the server |
+| `--version`, `-V` | Print the version and exit |
+
+### Where data is stored
+
+Everything lives under `DATA_DIR`.
+
+| Path | Contents |
+| :--- | :--- |
+| `control-pg/` | The panel's database, with its port and credentials in `conn.json` |
+| `master.key` | Key for the encrypted variable vault |
+| `databases/db-<id>/` | Each managed database |
+| `containers/`, `sites/`, `services/` | App data and deployed code |
+| `backups/`, `offnode-backups/` | Backups |
+| `caddy/`, `mesh/`, `keys/` | Proxy configuration, WireGuard mesh, deploy keys |
+| `node-state.json` | A node's enrolment |
+
+### Running as a non-root user (Ubuntu)
+
+Ubuntu removes a regular user's shared memory when their last SSH session ends. The control database then refuses connections (`could not open shared memory segment`). Disable this once per server:
+
+```bash
+sudo sed -i 's/^#\?RemoveIPC=.*/RemoveIPC=no/' /etc/systemd/logind.conf && sudo systemctl restart systemd-logind
+```
+
+If it already happened: run `sudo systemctl stop webdep-core`, stop the stale database with `pg_ctl -D data/control-pg/pgdata -m fast stop` as the service user, then start WebDep again. Services running as `root` are not affected.
+
+### Practise with three processes on one Windows PC
+
+Build once from the repository folder, and remember where the program is:
+
+```powershell
+cargo build --locked
+$webdep = "$PWD\target\debug\webdep.exe"
+```
+
+**Window 1, Web-Core.** Each process needs its own folder and `.env`.
+
+```powershell
+mkdir C:\tmp\webdep-core -Force | Out-Null; cd C:\tmp\webdep-core
+Set-Content .env "HOST=127.0.0.1`nPORT=4600`nDATA_DIR=C:\tmp\webdep-core\data"
+& $webdep --core
+```
+
+The generated admin password is saved in that `.env`. Sign in at `http://127.0.0.1:4600`, then create a join token under **Nodes › + Add Node** using **Use 127.0.0.1 (Local)**.
+
+**Window 2, first worker.** Set `$webdep` again and paste your token:
+
+```powershell
+mkdir C:\tmp\webdep-node1 -Force | Out-Null; cd C:\tmp\webdep-node1
+Set-Content .env "DATA_DIR=C:\tmp\webdep-node1\data`nPORT=4691"
+$env:WEBDEP_NODE_P2P_BIND="127.0.0.1"
+& $webdep --node --join http://127.0.0.1:4600 --token "PASTE_TOKEN_HERE" --name "VPS-1" --public-ip 127.0.0.1
+```
+
+**Window 3, second worker:** repeat with folder `webdep-node2`, port `4692`, name `VPS-2` and a new token.
+
+To restart an enrolled worker later, run `& $webdep --node` from its folder.
+
+### How releases are made
+
+Pushing to `main` runs the tests, a frontend syntax check and the SonarCloud quality gate. When they pass, [the release workflow](../.github/workflows/release.yml) builds Linux (`x86_64`, `aarch64`) and Windows binaries and publishes a release.
+
+| Commit message contains | Version change |
+| :--- | :--- |
+| nothing special | patch |
+| `[minor]` or `minor:` | minor |
+| `[major]`, `major:`, `BREAKING CHANGE:` or `feat!:` | major |
+| `docs:`, `[docs]`, `[skip release]` or `[skip ci]` | no release |
+
+For an exact version, run the workflow manually and fill in **version**, or push a `vX.Y.Z` tag.

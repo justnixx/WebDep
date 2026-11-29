@@ -32,6 +32,7 @@
     .cell-text { fill: #fbbf24; font-size: 10.5px; font-weight: 600; }
     .legend { fill: #94a3b8; font-size: 12px; }
     @keyframes march { to { stroke-dashoffset: -12; } }
+    @media (prefers-reduced-motion: reduce) { .cell { animation: none; } .packet { display: none; } }
   </style>
 
   <rect width="1200" height="560" rx="16" fill="#0b1120"/>
@@ -54,18 +55,20 @@
   <use href="#p-run2" class="line local"/>
   <use href="#p-mesh" class="line mesh"/>
 
-  <!-- Moving traffic -->
-  <circle r="3.5" fill="#38bdf8"><animateMotion dur="2s" repeatCount="indefinite"><mpath href="#p-browser"/></animateMotion></circle>
-  <circle r="3.5" fill="#38bdf8"><animateMotion dur="4s" begin=".7s" repeatCount="indefinite"><mpath href="#p-visit1"/></animateMotion></circle>
-  <circle r="3.5" fill="#38bdf8"><animateMotion dur="4.5s" repeatCount="indefinite"><mpath href="#p-visit2"/></animateMotion></circle>
-  <circle r="3" fill="#94a3b8"><animateMotion dur="1.8s" begin="1.2s" repeatCount="indefinite"><mpath href="#p-caddy1"/></animateMotion></circle>
-  <circle r="3" fill="#94a3b8"><animateMotion dur="1.8s" begin=".4s" repeatCount="indefinite"><mpath href="#p-caddy2"/></animateMotion></circle>
-  <circle r="3.5" fill="#a78bfa"><animateMotion dur="1.8s" repeatCount="indefinite"><mpath href="#p-core"/></animateMotion></circle>
-  <circle r="3.5" fill="#a78bfa"><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#p-ws"/></animateMotion></circle>
-  <circle r="3" fill="#94a3b8"><animateMotion dur="1.6s" begin=".3s" repeatCount="indefinite"><mpath href="#p-run1"/></animateMotion></circle>
-  <circle r="3" fill="#94a3b8"><animateMotion dur="1.6s" begin="1s" repeatCount="indefinite"><mpath href="#p-run2"/></animateMotion></circle>
-  <circle r="3.5" fill="#34d399"><animateMotion dur="4s" repeatCount="indefinite"><mpath href="#p-mesh"/></animateMotion></circle>
-  <circle r="3.5" fill="#34d399"><animateMotion dur="4s" begin="2s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p-mesh"/></animateMotion></circle>
+  <!-- Moving traffic (hidden for viewers who ask for reduced motion) -->
+  <g class="packet">
+    <circle r="3.5" fill="#38bdf8"><animateMotion dur="2s" repeatCount="indefinite"><mpath href="#p-browser"/></animateMotion></circle>
+    <circle r="3.5" fill="#38bdf8"><animateMotion dur="4s" begin=".7s" repeatCount="indefinite"><mpath href="#p-visit1"/></animateMotion></circle>
+    <circle r="3.5" fill="#38bdf8"><animateMotion dur="4.5s" repeatCount="indefinite"><mpath href="#p-visit2"/></animateMotion></circle>
+    <circle r="3" fill="#94a3b8"><animateMotion dur="1.8s" begin="1.2s" repeatCount="indefinite"><mpath href="#p-caddy1"/></animateMotion></circle>
+    <circle r="3" fill="#94a3b8"><animateMotion dur="1.8s" begin=".4s" repeatCount="indefinite"><mpath href="#p-caddy2"/></animateMotion></circle>
+    <circle r="3.5" fill="#a78bfa"><animateMotion dur="1.8s" repeatCount="indefinite"><mpath href="#p-core"/></animateMotion></circle>
+    <circle r="3.5" fill="#a78bfa"><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#p-ws"/></animateMotion></circle>
+    <circle r="3" fill="#94a3b8"><animateMotion dur="1.6s" begin=".3s" repeatCount="indefinite"><mpath href="#p-run1"/></animateMotion></circle>
+    <circle r="3" fill="#94a3b8"><animateMotion dur="1.6s" begin="1s" repeatCount="indefinite"><mpath href="#p-run2"/></animateMotion></circle>
+    <circle r="3.5" fill="#34d399"><animateMotion dur="4s" repeatCount="indefinite"><mpath href="#p-mesh"/></animateMotion></circle>
+    <circle r="3.5" fill="#34d399"><animateMotion dur="4s" begin="2s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p-mesh"/></animateMotion></circle>
+  </g>
 
   <!-- People -->
   <rect class="pill" x="525" y="50" width="150" height="40" rx="20"/>

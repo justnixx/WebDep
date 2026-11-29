@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-labelledby="t d">
+  <title id="t">Backups and restores</title>
+  <desc id="d">A backup packs the app's files and environment variables into one archive with a checksum, and it is added to the app's list of backups. A restore puts a chosen backup back in place and keeps the replaced files for 24 hours.</desc>
+  <defs>
+    <path id="p-pack" d="M300 96H520"/>
+    <path id="p-store" d="M680 96H860"/>
+    <path id="p-restore" d="M990 190V206Q990 216 980 216H200Q190 216 190 206V142"/>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .box { fill: #131d33; stroke: #263453; stroke-width: 1; }
+    .title { fill: #e2e8f0; font-size: 15px; font-weight: 600; }
+    .sub { fill: #8391a7; font-size: 12px; }
+    .dots { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 0.1 7; }
+    .chip { fill: #1a1f2e; stroke: #d97706; stroke-width: 1; stroke-dasharray: 3 3; }
+    .chip-text { fill: #fbbf24; font-size: 12px; font-weight: 600; }
+    .row { fill: #0f172a; stroke: #263453; stroke-width: 1; }
+    .row-text { fill: #cbd5e1; font-size: 12px; font-weight: 600; }
+    .ok { fill: #6ee7b7; font-size: 11px; font-weight: 600; }
+  </style>
+  <rect width="1200" height="240" rx="16" fill="#0b1120"/>
+
+  <use href="#p-pack" class="dots" stroke="#38bdf8" opacity=".6"/>
+  <use href="#p-store" class="dots" stroke="#38bdf8" opacity=".6"/>
+  <use href="#p-restore" class="dots" stroke="#34d399" opacity=".25">
+    <animate attributeName="opacity" values=".25;.25;.85;.85;.25;.25" keyTimes="0;.55;.57;.88;.9;1" dur="10s" repeatCount="indefinite"/>
+  </use>
+
+  <!-- App -->
+  <rect class="box" x="80" y="44" width="220" height="100" rx="12"/>
+  <text class="title" x="190" y="72" text-anchor="middle">Your app</text>
+  <rect class="chip" x="140" y="86" width="100" height="30" rx="7"/>
+  <text class="chip-text" x="190" y="106" text-anchor="middle">website</text>
+  <text class="ok" x="190" y="134" text-anchor="middle" opacity="0">restored · old files kept 24 h
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;.8;.82;.97;1" dur="10s" repeatCount="indefinite"/>
+  </text>
+
+  <!-- Archive being made -->
+  <rect class="box" x="520" y="54" width="160" height="84" rx="12"/>
+  <text class="title" x="600" y="82" text-anchor="middle" font-size="14">backup.tar.gz</text>
+  <text class="sub" x="600" y="102" text-anchor="middle">files + environment</text>
+  <text class="ok" x="600" y="124" text-anchor="middle" opacity="0">✓ checksum verified
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.26;.3;.5;.52;1" dur="10s" repeatCount="indefinite"/>
+  </text>
+
+  <!-- Data flowing in, then on to the list -->
+  <g opacity="0">
+    <circle r="3.5" fill="#38bdf8"><animateMotion dur="1s" repeatCount="indefinite"><mpath href="#p-pack"/></animateMotion></circle>
+    <circle r="3.5" fill="#38bdf8"><animateMotion dur="1s" begin=".5s" repeatCount="indefinite"><mpath href="#p-pack"/></animateMotion></circle>
+    <animate attributeName="opacity" values="0;1;1;0;0" keyTimes="0;.02;.26;.28;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <circle r="4.5" fill="#7dd3fc" opacity="0">
+    <animateMotion dur="10s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;.32;.44;1" calcMode="linear"><mpath href="#p-store"/></animateMotion>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.31;.32;.44;.45;1" dur="10s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Backups list -->
+  <rect class="box" x="860" y="34" width="260" height="156" rx="12"/>
+  <text class="sub" x="880" y="56" font-weight="600" letter-spacing="1.2" font-size="11">BACKUPS</text>
+  <rect class="row" x="876" y="66" width="228" height="32" rx="7">
+    <animate attributeName="stroke" values="#263453;#263453;#34d399;#34d399;#263453;#263453" keyTimes="0;.55;.57;.88;.9;1" dur="10s" repeatCount="indefinite"/>
+  </rect>
+  <text class="row-text" x="890" y="87">Before launch</text>
+  <text class="ok" x="1060" y="87" text-anchor="middle">🔒 kept</text>
+  <rect class="row" x="876" y="104" width="228" height="32" rx="7"/>
+  <text class="row-text" x="890" y="125">Nightly</text>
+  <text class="ok" x="1060" y="125" text-anchor="middle">complete</text>
+  <g opacity="0">
+    <rect class="row" x="876" y="142" width="228" height="32" rx="7" stroke="#38bdf8"/>
+    <text class="row-text" x="890" y="163">Manual backup</text>
+    <text class="ok" x="1060" y="163" text-anchor="middle">complete</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;.44;.47;.97;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Restore travels back to the app -->
+  <circle r="4.5" fill="#34d399" opacity="0">
+    <animateMotion dur="10s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;.57;.8;1" calcMode="linear"><mpath href="#p-restore"/></animateMotion>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.56;.57;.8;.81;1" dur="10s" repeatCount="indefinite"/>
+  </circle>
+  <text x="600" y="210" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="600" opacity="0">restore
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.56;.58;.86;.88;1" dur="10s" repeatCount="indefinite"/>
+  </text>
+</svg>

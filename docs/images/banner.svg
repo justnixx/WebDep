@@ -58,6 +58,15 @@
     .c2 { animation-delay: 1.2s; }
     .c3 { animation-delay: 2.4s; }
     .c4 { animation-delay: 3.6s; }
+    @media (prefers-reduced-motion: reduce) {
+      .grid, .glow, .float, .led, .wire, .rise, .chip { animation: none !important; }
+      .packet, .shine, .spin2 { display: none; }
+      .word { fill: #e0f2fe !important; }
+      .bar { width: 40px !important; }
+      .tile { fill: #1e3a5f !important; }
+      .hdr { opacity: 1 !important; }
+      .spin1 { rx: 7px !important; }
+    }
     @keyframes chip { 0%, 30%, 100% { fill-opacity: .12; stroke-opacity: .5; } 12% { fill-opacity: .32; stroke-opacity: 1; } }
   </style>
 
@@ -107,7 +116,7 @@
         <use href="#wd-mark" clip-path="url(#wd-right)" style="color:#29d0f6"/>
         <circle class="led" cx="72" cy="131" r="6" style="fill:#10b981"/>
       </g>
-      <g clip-path="url(#tile)">
+      <g class="shine" clip-path="url(#tile)">
         <rect x="-60" y="60" width="60" height="220" fill="url(#shine)" transform="skewX(-20)">
           <animate attributeName="x" values="-60;-60;330" keyTimes="0;.6;1" dur="5s" repeatCount="indefinite"/>
         </rect>
@@ -115,7 +124,7 @@
     </g>
 
     <g>
-      <text class="rise" x="290" y="152" font-size="76" font-weight="800" letter-spacing="-1" fill="url(#word)">WebDep</text>
+      <text class="rise word" x="290" y="152" font-size="76" font-weight="800" letter-spacing="-1" fill="url(#word)">WebDep</text>
       <text class="rise r2" x="293" y="196" font-size="23" font-weight="500" fill="#cbd5e1">Your own private PaaS, on your own servers.</text>
       <g class="rise r3" font-size="14" font-weight="600" fill="#bae6fd">
         <rect class="chip" x="293" y="218" width="106" height="32" rx="16" fill="#0ea5e9" fill-opacity=".12" stroke="#38bdf8" stroke-opacity=".5"/>
@@ -147,20 +156,20 @@
       <g class="float"><rect x="1080" y="140" width="70" height="60" rx="12"/></g>
     </g>
     <g class="float mid">
-      <rect x="792" y="83" width="40" height="6" rx="3" fill="#475569"/><rect x="792" y="101" width="40" height="6" rx="3" fill="#475569"><animate attributeName="width" values="40;18;32;40" dur="3s" repeatCount="indefinite"/></rect>
+      <rect x="792" y="83" width="40" height="6" rx="3" fill="#475569"/><rect class="bar" x="792" y="101" width="40" height="6" rx="3" fill="#475569"><animate attributeName="width" values="40;18;32;40" dur="3s" repeatCount="indefinite"/></rect>
       <circle class="led" cx="848" cy="86" r="4"/><circle class="led b" cx="848" cy="104" r="4"/>
     </g>
     <g class="float late">
-      <rect x="792" y="231" width="40" height="6" rx="3" fill="#475569"/><rect x="792" y="249" width="40" height="6" rx="3" fill="#475569"><animate attributeName="width" values="24;40;14;24" dur="3.6s" repeatCount="indefinite"/></rect>
+      <rect x="792" y="231" width="40" height="6" rx="3" fill="#475569"/><rect class="bar" x="792" y="249" width="40" height="6" rx="3" fill="#475569"><animate attributeName="width" values="24;40;14;24" dur="3.6s" repeatCount="indefinite"/></rect>
       <circle class="led c" cx="848" cy="234" r="4"/><circle class="led" cx="848" cy="252" r="4"/>
     </g>
-    <rect x="960" y="147" width="70" height="8" rx="4" fill="url(#blue)"><animate attributeName="opacity" values="1;.55;1" dur="2.4s" repeatCount="indefinite"/></rect>
-    <rect x="960" y="163" width="32" height="30" rx="5" fill="#1e3a5f"><animate attributeName="fill" values="#1e3a5f;#0e7490;#1e3a5f;#1e3a5f" keyTimes="0;.2;.45;1" dur="4s" repeatCount="indefinite"/></rect>
-    <rect x="998" y="163" width="32" height="30" rx="5" fill="#1e3a5f"><animate attributeName="fill" values="#1e3a5f;#1e3a5f;#047857;#1e3a5f" keyTimes="0;.5;.7;1" dur="4s" repeatCount="indefinite"/></rect>
+    <rect class="hdr" x="960" y="147" width="70" height="8" rx="4" fill="url(#blue)"><animate attributeName="opacity" values="1;.55;1" dur="2.4s" repeatCount="indefinite"/></rect>
+    <rect class="tile" x="960" y="163" width="32" height="30" rx="5" fill="#1e3a5f"><animate attributeName="fill" values="#1e3a5f;#0e7490;#1e3a5f;#1e3a5f" keyTimes="0;.2;.45;1" dur="4s" repeatCount="indefinite"/></rect>
+    <rect class="tile" x="998" y="163" width="32" height="30" rx="5" fill="#1e3a5f"><animate attributeName="fill" values="#1e3a5f;#1e3a5f;#047857;#1e3a5f" keyTimes="0;.5;.7;1" dur="4s" repeatCount="indefinite"/></rect>
     <g class="float" fill="none" stroke="#7dd3fc" stroke-width="2">
       <circle cx="1115" cy="170" r="17"/>
-      <ellipse cx="1115" cy="170" rx="7" ry="17"><animate attributeName="rx" values="17;1;17" dur="4s" repeatCount="indefinite"/></ellipse>
-      <ellipse cx="1115" cy="170" rx="7" ry="17" opacity=".5"><animate attributeName="rx" values="1;17;1" dur="4s" repeatCount="indefinite"/></ellipse>
+      <ellipse class="spin1" cx="1115" cy="170" rx="7" ry="17"><animate attributeName="rx" values="17;1;17" dur="4s" repeatCount="indefinite"/></ellipse>
+      <ellipse class="spin2" cx="1115" cy="170" rx="7" ry="17" opacity=".5"><animate attributeName="rx" values="1;17;1" dur="4s" repeatCount="indefinite"/></ellipse>
       <path d="M1098 170H1132"/>
     </g>
   </g>

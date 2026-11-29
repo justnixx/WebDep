@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-labelledby="t d">
+  <title id="t">Configuration</title>
+  <desc id="d">WebDep reads its settings from a .env file in its folder: the port, where data is kept, the main admin, and switches such as sandboxes and the log relay.</desc>
+  <defs>
+    <path id="p-read" d="M580 116H780"/>
+    <clipPath id="type0"><rect x="104" y="56" width="0" height="24"><animate attributeName="width" values="0;0;420;420;0" keyTimes="0;0.04;0.13;.97;1" dur="10s" repeatCount="indefinite"/></rect></clipPath>
+    <clipPath id="type1"><rect x="104" y="84" width="0" height="24"><animate attributeName="width" values="0;0;420;420;0" keyTimes="0;0.17;0.26;.97;1" dur="10s" repeatCount="indefinite"/></rect></clipPath>
+    <clipPath id="type2"><rect x="104" y="112" width="0" height="24"><animate attributeName="width" values="0;0;420;420;0" keyTimes="0;0.3;0.39;.97;1" dur="10s" repeatCount="indefinite"/></rect></clipPath>
+    <clipPath id="type3"><rect x="104" y="140" width="0" height="24"><animate attributeName="width" values="0;0;420;420;0" keyTimes="0;0.43;0.52;.97;1" dur="10s" repeatCount="indefinite"/></rect></clipPath>
+    <clipPath id="type4"><rect x="104" y="168" width="0" height="24"><animate attributeName="width" values="0;0;420;420;0" keyTimes="0;0.56;0.65;.97;1" dur="10s" repeatCount="indefinite"/></rect></clipPath>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .code { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 14px; }
+    .box { fill: #131d33; stroke: #263453; stroke-width: 1; }
+    .title { fill: #e2e8f0; font-size: 15px; font-weight: 600; }
+    .dots { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 0.1 7; }
+    .set { fill: #0c2a3a; stroke: #38bdf8; stroke-width: 1; }
+    .set-text { fill: #bae6fd; font-size: 12px; font-weight: 600; }
+    .cursor { animation: blink 1s steps(1) infinite; }
+    @keyframes blink { 50% { opacity: 0; } }
+  </style>
+  <rect width="1200" height="240" rx="16" fill="#0b1120"/>
+
+  <!-- the .env file -->
+  <rect class="box" x="80" y="20" width="500" height="200" rx="12"/>
+  <circle cx="102" cy="38" r="4" fill="#334155"/><circle cx="116" cy="38" r="4" fill="#334155"/><circle cx="130" cy="38" r="4" fill="#334155"/>
+  <text x="330" y="42" text-anchor="middle" fill="#64748b" font-size="12" font-weight="600">.env</text>
+  <text class="code" x="104" y="74" clip-path="url(#type0)"><tspan fill="#7dd3fc">PORT</tspan><tspan fill="#64748b">=</tspan><tspan fill="#fcd34d">4600</tspan></text>
+  <text class="code" x="104" y="102" clip-path="url(#type1)"><tspan fill="#7dd3fc">DATA_DIR</tspan><tspan fill="#64748b">=</tspan><tspan fill="#fcd34d">./data</tspan></text>
+  <text class="code" x="104" y="130" clip-path="url(#type2)"><tspan fill="#7dd3fc">ADMIN_USERNAME</tspan><tspan fill="#64748b">=</tspan><tspan fill="#fcd34d">admin</tspan></text>
+  <text class="code" x="104" y="158" clip-path="url(#type3)"><tspan fill="#7dd3fc">WEBDEP_ISOLATE_APPS</tspan><tspan fill="#64748b">=</tspan><tspan fill="#fcd34d">1</tspan></text>
+  <text class="code" x="104" y="186" clip-path="url(#type4)"><tspan fill="#7dd3fc">WEBDEP_LOG_RELAY</tspan><tspan fill="#64748b">=</tspan><tspan fill="#fcd34d">1</tspan></text>
+  <rect class="cursor" x="104" y="190" width="8" height="16" fill="#7dd3fc" opacity=".8"/>
+
+  <use href="#p-read" class="dots" stroke="#38bdf8" opacity=".6"/>
+  <circle r="3.5" fill="#38bdf8"><animateMotion dur="1.4s" repeatCount="indefinite"><mpath href="#p-read"/></animateMotion></circle>
+  <circle r="3.5" fill="#38bdf8"><animateMotion dur="1.4s" begin=".7s" repeatCount="indefinite"><mpath href="#p-read"/></animateMotion></circle>
+
+  <!-- WebDep picks the settings up -->
+  <rect class="box" x="780" y="20" width="340" height="200" rx="12"/>
+  <text class="title" x="950" y="48" text-anchor="middle">WebDep</text>
+  <g opacity="0">
+    <rect class="set" x="820" y="62" width="260" height="24" rx="12"/>
+    <text class="set-text" x="950" y="78" text-anchor="middle">panel on port 4600</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.13;0.16;.97;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <g opacity="0">
+    <rect class="set" x="820" y="92" width="260" height="24" rx="12"/>
+    <text class="set-text" x="950" y="108" text-anchor="middle">data kept in ./data</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.26;0.29;.97;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <g opacity="0">
+    <rect class="set" x="820" y="122" width="260" height="24" rx="12"/>
+    <text class="set-text" x="950" y="138" text-anchor="middle">main admin: admin</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.39;0.42;.97;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <g opacity="0">
+    <rect class="set" x="820" y="152" width="260" height="24" rx="12"/>
+    <text class="set-text" x="950" y="168" text-anchor="middle">sandboxes on</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.52;0.55;.97;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <g opacity="0">
+    <rect class="set" x="820" y="182" width="260" height="24" rx="12"/>
+    <text class="set-text" x="950" y="198" text-anchor="middle">log relay on</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.65;0.68;.97;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+</svg>
