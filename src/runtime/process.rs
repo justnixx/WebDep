@@ -132,8 +132,14 @@ pub async fn spawn_project_process_pure(
     // unprivileged user. See runtime/isolation.rs.
     #[allow(unused_mut)]
     let mut isolated = false;
+    #[allow(unused_mut)]
+    let mut app_home: Option<PathBuf> = None;
     #[cfg(target_os = "linux")]
     {
+        if super::isolation::configured().is_some() && super::isolation::unavailable_reason().is_none() {
+            // Same home folder the installs use (deployer/builder.rs), created before the hand-over.
+            app_home = Some(super::isolation::ensure_app_home(&work_dir));
+        }
         let (own, work, inner, key) = (base_dir.clone(), work_dir.clone(), final_cmd.clone(), format!("app-{}", p.id));
         if let Ok(prep) = tokio::task::spawn_blocking(move || super::isolation::prepare(&inner, &own, &work, &key)).await {
             if let Some(w) = prep.warning {
@@ -268,12 +274,30 @@ pub async fn spawn_project_process_pure(
         }
     }
 
+    // No virtualenv: the app imports its packages from its own `.python-packages` folder first,
+    // where installs put them (see deps::python_user_base).
+    if let Some(base) = crate::deps::python_user_base(&work_dir) {
+        let current_path = cmd
+            .as_std()
+            .get_envs()
+            .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+            .and_then(|(_, v)| v.map(|v| v.to_os_string()))
+            .or_else(|| std::env::var_os("PATH"))
+            .unwrap_or_default();
+        cmd.env("PATH", crate::deps::path_with_user_bin(&base, &current_path));
+        cmd.env("PYTHONUSERBASE", &base).env_remove("PYTHONNOUSERSITE");
+    }
+
     for (k, v) in &isolated_env {
         cmd.env(k, v);
     }
     if isolated {
-        // The unprivileged user has no home folder of its own; /tmp is private to the app.
-        cmd.env("HOME", "/tmp");
+        // The unprivileged user has no home folder of its own: give it one in the app's folder, where
+        // packages installed under `~` persist (falls back to the private /tmp).
+        match &app_home {
+            Some(home) => cmd.env("HOME", home),
+            None => cmd.env("HOME", "/tmp"),
+        };
     }
 
     let mut child = cmd.spawn().map_err(|e| {

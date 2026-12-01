@@ -126,8 +126,15 @@ where
     // Build scripts run user code too: same optional isolation as the running app.
     #[allow(unused_mut)]
     let mut build_isolated = false;
+    #[allow(unused_mut)]
+    let mut app_home: Option<std::path::PathBuf> = None;
     #[cfg(target_os = "linux")]
     {
+        use crate::runtime::isolation;
+        if isolation::configured().is_some() && isolation::unavailable_reason().is_none() {
+            // Created before `prepare` so it is handed to the app user with the rest of the folder.
+            app_home = Some(isolation::ensure_app_home(cwd));
+        }
         let (inner, dir) = (resolved_shell_cmd.clone(), cwd.to_path_buf());
         if let Ok(prep) = tokio::task::spawn_blocking(move || {
             crate::runtime::isolation::prepare(&inner, &dir, &dir, &format!("build-{}", dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
@@ -157,7 +164,11 @@ where
         .env("npm_config_progress", "false")
         .env("PIP_BREAK_SYSTEM_PACKAGES", "1");
     if build_isolated {
-        cmd.env("HOME", "/tmp");
+        // A home in the app's own folder: installs under `~` must outlive this process.
+        match &app_home {
+            Some(home) => cmd.env("HOME", home),
+            None => cmd.env("HOME", "/tmp"),
+        };
     }
     if std::env::var("NODE_OPTIONS").is_err() {
         cmd.env("NODE_OPTIONS", "--max-old-space-size=448");
@@ -199,6 +210,25 @@ where
             cmd.env("VIRTUAL_ENV", venv);
         }
     }
+    // Without a virtualenv, Python packages go to the app's own `.python-packages` folder (see
+    // deps::python_user_base): PIP_USER makes every pip install a user install into it, whether or
+    // not this process could write the system packages, so all apps behave the same.
+    if let Some(base) = crate::deps::python_user_base(cwd) {
+        let current_path = cmd
+            .as_std()
+            .get_envs()
+            .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+            .and_then(|(_, v)| v.map(|v| v.to_os_string()))
+            .or_else(|| std::env::var_os("PATH"))
+            .unwrap_or_default();
+        cmd.env("PATH", crate::deps::path_with_user_bin(&base, &current_path));
+        cmd.env("PYTHONUSERBASE", &base).env_remove("PYTHONNOUSERSITE");
+        let picks_own_target = ["--target", "--prefix", "--root", "-t "].iter().any(|f| cmd_str.contains(f));
+        if !picks_own_target {
+            cmd.env("PIP_USER", "1");
+        }
+    }
+
     // Stream output line by line so long installs show progress in the build logs as it happens.
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -287,7 +317,15 @@ pub async fn run_install_cmd<F>(cmd: &str, dir: &Path, log_fn: F) -> Result<(), 
 where
     F: Fn(&str, &str, &str) + Send + Sync + Clone,
 {
-    let cmd = &with_latest_versions(cmd);
+    let mut cmd = with_latest_versions(cmd);
+    // Packages go to the app's own folder (deps::python_user_base): there `--ignore-installed` is
+    // not needed (a user install never uninstalls system packages) and harmful, since pip then
+    // installs over an older version without removing its metadata, so tools report the old one.
+    let own_package_folder = crate::deps::python_user_base(dir).is_some();
+    if own_package_folder {
+        cmd = without_word(&cmd, "--ignore-installed");
+    }
+    let cmd = &cmd;
     log_fn("build", "info", &format!("Running install: {cmd}"));
     let mut result = run_shell_cmd_with_logger(cmd, dir, log_fn.clone()).await;
     if let Err(e) = &result {
@@ -298,8 +336,9 @@ where
             log_fn("build", "warn", "npm ci failed, falling back to npm install...");
             result = run_shell_cmd_with_logger("npm install", dir, log_fn.clone()).await;
         } else if cmd.contains("pip") && pip_blocked {
-            log_fn("build", "warn", "Pip hit Debian system package conflict or PEP 668. Retrying with --break-system-packages --ignore-installed...");
-            let retry = format!("{cmd} --break-system-packages --ignore-installed");
+            let flags = if own_package_folder { "--break-system-packages" } else { "--break-system-packages --ignore-installed" };
+            log_fn("build", "warn", &format!("Pip hit Debian system package conflict or PEP 668. Retrying with {flags}..."));
+            let retry = format!("{cmd} {flags}");
             result = run_shell_cmd_with_logger(&retry, dir, log_fn.clone()).await;
         }
     }
@@ -333,6 +372,26 @@ pub fn with_latest_versions(cmd: &str) -> String {
             None => break,
         }
     }
+    out
+}
+
+/// `cmd` with every standalone occurrence of `word` removed (other text left as it is).
+fn without_word(cmd: &str, word: &str) -> String {
+    let mut out = String::with_capacity(cmd.len());
+    let mut rest = cmd;
+    while let Some(i) = rest.find(word) {
+        let before_ok = i == 0 || rest[..i].ends_with(char::is_whitespace);
+        let after = &rest[i + word.len()..];
+        let after_ok = after.is_empty() || after.starts_with(char::is_whitespace);
+        if before_ok && after_ok {
+            out.push_str(rest[..i].trim_end_matches(' '));
+            rest = after;
+        } else {
+            out.push_str(&rest[..i + word.len()]);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
     out
 }
 
@@ -404,6 +463,21 @@ pub fn recorded_release_start_cmd(release_dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::with_latest_versions as latest;
+
+    #[test]
+    fn ignore_installed_is_dropped_cleanly() {
+        use super::without_word;
+        assert_eq!(
+            without_word("pip install --upgrade -r requirements.txt --break-system-packages --ignore-installed", "--ignore-installed"),
+            "pip install --upgrade -r requirements.txt --break-system-packages"
+        );
+        assert_eq!(
+            without_word("pip install --ignore-installed -r r.txt && python3 x.py", "--ignore-installed"),
+            "pip install -r r.txt && python3 x.py"
+        );
+        assert_eq!(without_word("pip install --ignore-installed-foo", "--ignore-installed"), "pip install --ignore-installed-foo");
+        assert_eq!(without_word("npm install", "--ignore-installed"), "npm install");
+    }
 
     #[test]
     fn installs_take_the_newest_allowed_versions() {

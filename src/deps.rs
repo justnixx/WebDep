@@ -33,6 +33,43 @@ pub struct DependencyReport {
     pub groups: Vec<DependencyGroup>,
 }
 
+/// Per-app Python package folder inside the app's own folder.
+pub const PY_PACKAGES_DIR: &str = ".python-packages";
+
+/// Where an app's Python packages live when it has no virtualenv of its own: `PYTHONUSERBASE`
+/// pointed at `<app folder>/.python-packages`. Installs put packages there (pip's user install)
+/// and the app imports from there, ahead of the system packages. It lives in the app's folder, so it
+/// survives the throwaway `/tmp` of an isolated install, is writable by the unprivileged app user,
+/// and is private to the app. `None` when the app has a `.venv`/`venv`, which then owns its packages.
+pub fn python_user_base(dir: &Path) -> Option<PathBuf> {
+    if [".venv", "venv"].iter().any(|v| dir.join(v).is_dir()) {
+        return None;
+    }
+    let abs = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    Some(abs.join(PY_PACKAGES_DIR))
+}
+
+/// The scripts folder pip writes for a user base (`bin` on Unix, `Scripts` on Windows; on
+/// Windows pip adds a `PythonXY` level, so both spots are listed).
+pub fn python_user_bin_dirs(base: &Path) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        let mut dirs = vec![base.join("Scripts")];
+        if let Ok(entries) = std::fs::read_dir(base) {
+            dirs.extend(entries.flatten().map(|e| e.path().join("Scripts")).filter(|p| p.is_dir()));
+        }
+        dirs
+    } else {
+        vec![base.join("bin")]
+    }
+}
+
+/// `PATH` with the user base's scripts folders in front of `current`.
+pub fn path_with_user_bin(base: &Path, current: &std::ffi::OsStr) -> std::ffi::OsString {
+    let mut parts = python_user_bin_dirs(base);
+    parts.extend(std::env::split_paths(current));
+    std::env::join_paths(parts).unwrap_or_else(|_| current.to_os_string())
+}
+
 /// Folder the app runs from: services run from `app/`, websites from the live `current` release.
 pub fn app_dir(deploy_dir: &Path, is_service: bool) -> PathBuf {
     if !is_service {
@@ -122,6 +159,7 @@ async fn pip_list(dir: &Path) -> Result<HashMap<String, String>, String> {
         None => vec![PathBuf::from("python3"), PathBuf::from("python")],
     };
     let mut last_err = String::from("Python was not found");
+    let user_base = python_user_base(dir);
     for py in candidates {
         let mut cmd = tokio::process::Command::new(&py);
         cmd.args(["-m", "pip", "list", "--format=json", "--disable-pip-version-check"])
@@ -129,6 +167,10 @@ async fn pip_list(dir: &Path) -> Result<HashMap<String, String>, String> {
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
         crate::config::Config::scrub_control_plane_env(&mut cmd);
+        // See the app's own package folder first, exactly as the app does at run time.
+        if let Some(base) = &user_base {
+            cmd.env("PYTHONUSERBASE", base).env_remove("PYTHONNOUSERSITE");
+        }
         match tokio::time::timeout(Duration::from_secs(30), cmd.output()).await {
             Err(_) => return Err("pip list timed out".into()),
             Ok(Err(e)) => last_err = format!("{}: {e}", py.display()),

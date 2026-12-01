@@ -42,6 +42,20 @@ pub fn configured() -> Option<Identity> {
     Some(Identity { uid: read("WEBDEP_APP_UID"), gid: read("WEBDEP_APP_GID") })
 }
 
+/// Home folder of an isolated app, inside its own folder. The unprivileged user has no home of its
+/// own and `/tmp` is a throwaway tmpfs, so anything installed under `~` (pip and gem user installs,
+/// Go/Maven/npm caches) would vanish when the process ends. Kept in the app's folder it persists
+/// across installs, restarts and the app's runs, and stays private to the app.
+pub const APP_HOME_DIR: &str = ".webdep-home";
+
+/// Creates the app's home folder (before `prepare` hands the folder to the app user) and returns it.
+pub fn ensure_app_home(work_dir: &Path) -> PathBuf {
+    let abs = std::path::absolute(work_dir).unwrap_or_else(|_| work_dir.to_path_buf());
+    let home = abs.join(APP_HOME_DIR);
+    let _ = std::fs::create_dir_all(&home);
+    home
+}
+
 /// Quotes text for `sh` as one word.
 pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
