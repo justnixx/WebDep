@@ -26,6 +26,7 @@ import {
   markViewStaggerPending,
   consumePendingViewStagger,
 } from './motion_ui.js';
+import { loadAppDependencies } from './dependencies.js';
 
 // Icons for the icon-only workspace action buttons (rounded 24px line icons).
 const WS_ICON_PATHS = {
@@ -232,6 +233,7 @@ function updateBreadcrumbs() {
     logs: 'Live Logs',
     env: 'Environment (.env)',
     files: 'Files',
+    dependencies: 'Dependencies',
     releases: 'Releases',
     backups: 'Backups',
     rollbacks: 'Rollbacks',
@@ -854,6 +856,7 @@ function renderCurrentView() {
     case 'uptime': if (window.loadUptimeView) void window.loadUptimeView(); break;
     case 'github': void loadGithubView(); break;
     case 'deployments': void loadDeploymentsView(); break;
+    case 'dependencies': void loadAppDependencies(getSelectedProject()); break;
     case 'releases': void loadReleasesView(); break;
     case 'backups': void loadBackupsView(); break;
     case 'rollbacks': void loadRollbacksView(); break;

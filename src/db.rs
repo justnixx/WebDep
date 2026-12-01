@@ -23,41 +23,10 @@ pub async fn open_db(
 
     let (pool, handle) = pg_control::ensure_control_pg_pool(data_dir).await?;
 
-    seed_github_token(&pool).await;
     ensure_project_deploy_dirs(&pool).await;
     purge_orphaned_project_data(&pool).await;
 
     Ok((pool, handle))
-}
-
-async fn seed_github_token(pool: &DbPool) {
-    let existing_token: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'github_token'")
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-
-    if existing_token.trim().is_empty() {
-        let mut detected_tok = std::env::var("GITHUB_TOKEN").unwrap_or_default();
-        if detected_tok.trim().is_empty() {
-            if let Ok(out) = tokio::process::Command::new("gh").args(["auth", "token"]).output().await {
-                if out.status.success() {
-                    detected_tok = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                }
-            }
-        }
-        let trimmed = detected_tok.trim();
-        if !trimmed.is_empty() {
-            let _ = sqlx::query(
-                "INSERT INTO settings(key, value) VALUES('github_token', $1)
-                 ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value",
-            )
-            .bind(trimmed)
-            .execute(pool)
-            .await;
-        }
-    }
 }
 
 async fn ensure_project_deploy_dirs(pool: &DbPool) {

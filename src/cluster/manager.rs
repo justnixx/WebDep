@@ -12,7 +12,6 @@ use tokio::sync::{mpsc, oneshot, RwLock};
 
 use crate::cache::AppCache;
 use crate::db::DbPool;
-use crate::git::Git;
 use crate::logs::Logs;
 use crate::projects::{Project, Projects};
 
@@ -1392,12 +1391,13 @@ impl ClusterManager {
     ) -> serde_json::Value {
         let env_map = projects.get_env_map(project_id).await;
         let deploy_keypair = projects.get_deploy_keypair(project_id).await;
-        let github_tokens = Git::read_github_tokens(&self.db).await;
+        // Only this app's linked token; the node uses it for one clone/fetch and never stores it.
+        let git_token = crate::git_credentials::token_for_project(&self.db, project_id).await;
         serde_json::json!({
             "env": env_map,
             "deployKeyPublic": deploy_keypair.as_ref().map(|(pub_k, _)| pub_k),
             "deployKeyPrivate": deploy_keypair.as_ref().map(|(_, priv_k)| priv_k),
-            "githubTokens": github_tokens,
+            "gitToken": git_token,
         })
     }
 

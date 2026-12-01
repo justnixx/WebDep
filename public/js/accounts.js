@@ -464,10 +464,10 @@ function chips(powers, kind) {
 function renderMyAccess() {
   const body = byId('account-access-body');
   if (!body || !state.user) return;
-  if (isAdmin()) {
-    body.innerHTML = '<p class="acct-muted" style="margin:4px 0">You are an admin, so you have full access to every app and setting.</p>';
-    return;
-  }
+  // Admins have access to everything: the card would only state the obvious.
+  const card = byId('account-access-card');
+  if (card) card.style.display = isAdmin() ? 'none' : '';
+  if (isAdmin()) return;
   const a = state.user.access || { panel: [], projects: {}, databases: {} };
   const rows = [];
   const panel = (a.panel || []).filter((p) => PANEL_ACCOUNT_POWERS.includes(p));
@@ -580,6 +580,7 @@ function loadAccountView() {
   window.loadPasskeysList?.().catch(() => {});
   renderMyAccess();
   void loadMySessions();
+  window.loadMyGitConnections?.();
 }
 
 byId('account-profile-form')?.addEventListener('submit', async (e) => {

@@ -63,122 +63,7 @@ pub fn snapshot_local_files(app_dir: &Path, destination_dir: &Path) -> Result<()
     copy_dir_all(app_dir, destination_dir, true)
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug)]
-pub struct StoredGithubToken {
-    #[serde(default)]
-    pub label: String,
-    pub token: String,
-}
-
-static GITHUB_TOKENS_CACHE: std::sync::RwLock<Vec<StoredGithubToken>> = std::sync::RwLock::new(Vec::new());
-
 impl Git {
-    fn parse_github_tokens(
-        raw_tokens_json: Option<&str>,
-        raw_single: Option<&str>,
-    ) -> Vec<StoredGithubToken> {
-        let mut list: Vec<StoredGithubToken> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-
-        if let Some(raw_json) = raw_tokens_json {
-            if let Ok(parsed) = serde_json::from_str::<Vec<StoredGithubToken>>(raw_json) {
-                for item in parsed {
-                    let t = item.token.trim().to_string();
-                    if !t.is_empty() && seen.insert(t.clone()) {
-                        list.push(StoredGithubToken {
-                            label: if item.label.trim().is_empty() {
-                                format!("Token #{}", list.len() + 1)
-                            } else {
-                                item.label.trim().to_string()
-                            },
-                            token: t,
-                        });
-                    }
-                }
-            } else if let Ok(parsed_strs) = serde_json::from_str::<Vec<String>>(raw_json) {
-                for raw_t in parsed_strs {
-                    let t = raw_t.trim().to_string();
-                    if !t.is_empty() && seen.insert(t.clone()) {
-                        list.push(StoredGithubToken {
-                            label: format!("Token #{}", list.len() + 1),
-                            token: t,
-                        });
-                    }
-                }
-            }
-        }
-
-        if let Some(raw_s) = raw_single {
-            for part in raw_s.split([',', '\n', ';']) {
-                let t = part.trim().to_string();
-                if !t.is_empty() && seen.insert(t.clone()) {
-                    list.push(StoredGithubToken {
-                        label: format!("Token #{}", list.len() + 1),
-                        token: t,
-                    });
-                }
-            }
-        }
-
-        if let Ok(env_tok) = std::env::var("GITHUB_TOKEN") {
-            for part in env_tok.split([',', '\n', ';']) {
-                let t = part.trim().to_string();
-                if !t.is_empty() && seen.insert(t.clone()) {
-                    list.push(StoredGithubToken {
-                        label: format!("Env Token #{}", list.len() + 1),
-                        token: t,
-                    });
-                }
-            }
-        }
-
-        list
-    }
-
-    pub async fn read_github_tokens(pool: &crate::db::DbPool) -> Vec<StoredGithubToken> {
-        let raw_json: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'github_tokens'")
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten();
-        let raw_single: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'github_token'")
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten();
-
-        // Encrypt any legacy plaintext rows in place (one-time migration).
-        for (key, raw) in [("github_tokens", &raw_json), ("github_token", &raw_single)] {
-            if let Some(v) = raw {
-                if !v.is_empty() && !crate::vault::Vault::is_sealed(v) {
-                    if let Ok(sealed) = crate::vault::Vault::seal_setting(v) {
-                        if crate::vault::Vault::is_sealed(&sealed) {
-                            let _ = sqlx::query("UPDATE settings SET value = $1 WHERE key = $2")
-                                .bind(&sealed)
-                                .bind(key)
-                                .execute(pool)
-                                .await;
-                        }
-                    }
-                }
-            }
-        }
-        let raw_json = raw_json.map(|v| crate::vault::Vault::open_setting(&v));
-        let raw_single = raw_single.map(|v| crate::vault::Vault::open_setting(&v));
-
-        let tokens = Self::parse_github_tokens(raw_json.as_deref(), raw_single.as_deref());
-        if let Ok(mut guard) = GITHUB_TOKENS_CACHE.write() {
-            *guard = tokens.clone();
-        }
-        tokens
-    }
-
-    pub fn set_cached_github_tokens(tokens: Vec<StoredGithubToken>) {
-        if let Ok(mut guard) = GITHUB_TOKENS_CACHE.write() {
-            *guard = tokens;
-        }
-    }
-
     pub fn write_project_deploy_key(
         data_dir: &Path,
         project_id: i64,
@@ -201,26 +86,6 @@ impl Git {
             std::fs::write(&pub_path, format!("{}\n", public_key.trim())).map_err(|e| e.to_string())?;
         }
         Ok(())
-    }
-
-    pub fn get_stored_github_tokens() -> Vec<StoredGithubToken> {
-        let mut list = GITHUB_TOKENS_CACHE
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-        let mut seen: std::collections::HashSet<String> = list.iter().map(|t| t.token.clone()).collect();
-        if let Ok(env_tok) = std::env::var("GITHUB_TOKEN") {
-            for part in env_tok.split([',', '\n', ';']) {
-                let t = part.trim().to_string();
-                if !t.is_empty() && seen.insert(t.clone()) {
-                    list.push(StoredGithubToken {
-                        label: format!("Env Token #{}", list.len() + 1),
-                        token: t,
-                    });
-                }
-            }
-        }
-        list
     }
 
     pub fn extract_github_slug(repo_url: &str) -> Option<String> {
@@ -256,33 +121,57 @@ impl Git {
         }
     }
 
-    fn sanitize_err(err: &str, tokens: &[StoredGithubToken]) -> String {
+    /// Removes the token (raw or inside the Basic auth header) from git's error output.
+    fn sanitize_err(err: &str, token: Option<&str>) -> String {
         let mut out = err.to_string();
-        for t in tokens {
-            if !t.token.is_empty() {
-                out = out.replace(&t.token, "***");
-            }
+        if let Some(t) = token.map(str::trim).filter(|t| !t.is_empty()) {
+            out = out.replace(t, "***").replace(&Self::basic_auth(t), "***");
         }
         out
     }
 
-    fn candidate_auth_urls(repo_url: &str) -> Vec<String> {
-        let tokens = Self::get_stored_github_tokens();
-        if let Some(slug) = Self::extract_github_slug(repo_url) {
-            let mut urls: Vec<String> = Vec::new();
-            for t in &tokens {
-                let tok = t.token.trim();
-                if !tok.is_empty() {
-                    urls.push(format!("https://x-access-token:{}@github.com/{}.git", tok, slug));
-                    urls.push(format!("https://{}@github.com/{}.git", tok, slug));
-                }
-            }
-            // Always keep unauthenticated HTTPS URL as final fallback for public repos
-            urls.push(format!("https://github.com/{}.git", slug));
-            urls
-        } else {
-            vec![repo_url.trim().to_string()]
+    fn basic_auth(token: &str) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{}", token.trim()))
+    }
+
+    /// True for an http(s) URL with a user or token before the host (`https://ghp_x@github.com/...`).
+    /// Such URLs are refused: anyone who can view the app would see the token.
+    pub fn url_has_credentials(repo_url: &str) -> bool {
+        let lower = repo_url.trim().to_ascii_lowercase();
+        let Some(rest) = ["https://", "http://"].iter().find_map(|s| lower.strip_prefix(s)) else {
+            return false;
+        };
+        rest.split(['/', '?', '#']).next().unwrap_or("").contains('@')
+    }
+
+    /// URL stored as `origin`: GitHub repositories always use the plain HTTPS URL, so no token is
+    /// ever written into `.git/config` (older versions put it there; this also cleans them up).
+    fn remote_url(repo_url: &str) -> String {
+        match Self::extract_github_slug(repo_url) {
+            Some(slug) => format!("https://github.com/{slug}.git"),
+            None => repo_url.trim().to_string(),
         }
+    }
+
+    /// `git` with prompts and credential helpers off. A token is passed as an HTTP header through
+    /// git's environment config (git 2.31+), scoped to github.com: it never reaches the command
+    /// line, `.git/config`, or the app's build and run environment.
+    fn git_cmd(token: Option<&str>) -> Command {
+        let mut cmd = Command::new("git");
+        cmd.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never");
+        match token.map(str::trim).filter(|t| !t.is_empty()) {
+            Some(t) => {
+                cmd.env("GIT_CONFIG_COUNT", "1")
+                    .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraheader")
+                    .env("GIT_CONFIG_VALUE_0", format!("AUTHORIZATION: basic {}", Self::basic_auth(t)));
+            }
+            None => {
+                cmd.env_remove("GIT_CONFIG_COUNT");
+            }
+        }
+        cmd.args(["-c", "credential.helper="]);
+        cmd
     }
 
     pub fn resolve_head(repo_dir: &Path) -> Result<String, String> {
@@ -336,7 +225,7 @@ impl Git {
         Ok(())
     }
 
-    pub fn fetch(repo_dir: &Path, branch: &str) -> Result<(), String> {
+    pub fn fetch(repo_dir: &Path, branch: &str, token: Option<&str>) -> Result<(), String> {
         let clean_branch = Self::validate_git_ref(branch)?;
         let target_branch = if clean_branch.is_empty() { "main" } else { &clean_branch };
         let refspec = format!(
@@ -344,36 +233,22 @@ impl Git {
             target_branch, target_branch
         );
 
-        let out = Command::new("git")
+        let out = Self::git_cmd(token)
             .current_dir(repo_dir)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .args([
-                "-c",
-                "credential.helper=",
-                "fetch",
-                "--prune",
-                "--force",
-                "origin",
-                &refspec,
-            ])
+            .args(["fetch", "--prune", "--force", "origin", &refspec])
             .output()
             .map_err(|e| format!("Failed to run git fetch: {}", e))?;
 
         if !out.status.success() {
             // Fallback: fetch all remote branches (handles repos whose default branch differs or when branch is a tag/SHA)
-            let fallback = Command::new("git")
+            let fallback = Self::git_cmd(token)
                 .current_dir(repo_dir)
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .args(["-c", "credential.helper=", "fetch", "--prune", "--force", "origin"])
+                .args(["fetch", "--prune", "--force", "origin"])
                 .output()
                 .map_err(|e| format!("Failed to run git fetch: {}", e))?;
 
             if !fallback.status.success() {
-                let tokens = Self::get_stored_github_tokens();
-                return Err(Self::sanitize_err(
-                    &String::from_utf8_lossy(&out.stderr),
-                    &tokens,
-                ));
+                return Err(Self::sanitize_err(&String::from_utf8_lossy(&out.stderr), token));
             }
         }
 
@@ -393,25 +268,19 @@ impl Git {
         Ok(())
     }
 
-    pub fn clone_or_fetch(repo_url: &str, target_dir: &Path, branch: &str) -> Result<(), String> {
+    /// Clones `repo_url` into `target_dir`, or fetches it when already cloned. `token` is the
+    /// app's linked GitHub token (src/git_credentials.rs); `None` pulls anonymously.
+    pub fn clone_or_fetch(repo_url: &str, target_dir: &Path, branch: &str, token: Option<&str>) -> Result<(), String> {
         Self::validate_git_url(repo_url)?;
         let clean_branch = Self::validate_git_ref(branch)?;
-        let tokens = Self::get_stored_github_tokens();
-        let candidates = Self::candidate_auth_urls(repo_url);
-        let mut last_err = String::from("Git operation failed");
+        let url = Self::remote_url(repo_url);
 
         if target_dir.join(".git").exists() {
-            for auth_url in &candidates {
-                let _ = Command::new("git")
-                    .current_dir(target_dir)
-                    .args(["remote", "set-url", "origin", auth_url])
-                    .output();
-                match Self::fetch(target_dir, &clean_branch) {
-                    Ok(()) => return Ok(()),
-                    Err(e) => last_err = Self::sanitize_err(&e, &tokens),
-                }
-            }
-            return Err(last_err);
+            let _ = Command::new("git")
+                .current_dir(target_dir)
+                .args(["remote", "set-url", "origin", &url])
+                .output();
+            return Self::fetch(target_dir, &clean_branch, token).map_err(|e| Self::friendly_err(&e, token));
         }
 
         // Clean any partial non-git directory before cloning
@@ -421,68 +290,51 @@ impl Git {
         if let Some(parent) = target_dir.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
+        let target = target_dir.to_str().unwrap_or(".");
 
-        for auth_url in &candidates {
+        let clone = |with_branch: bool| {
             let _ = std::fs::remove_dir_all(target_dir);
-            let out = if !clean_branch.is_empty() {
-                Command::new("git")
-                    .env("GIT_TERMINAL_PROMPT", "0")
-                    .args([
-                        "-c",
-                        "credential.helper=",
-                        "clone",
-                        "--branch",
-                        &clean_branch,
-                        "--",
-                        auth_url,
-                        target_dir.to_str().unwrap_or("."),
-                    ])
-                    .output()
-                    .map_err(|e| format!("Failed to run git clone: {}", e))?
-            } else {
-                Command::new("git")
-                    .env("GIT_TERMINAL_PROMPT", "0")
-                    .args([
-                        "-c",
-                        "credential.helper=",
-                        "clone",
-                        "--",
-                        auth_url,
-                        target_dir.to_str().unwrap_or("."),
-                    ])
-                    .output()
-                    .map_err(|e| format!("Failed to run git clone: {}", e))?
-            };
-
-            if out.status.success() {
-                return Ok(());
+            let mut cmd = Self::git_cmd(token);
+            cmd.arg("clone");
+            if with_branch && !clean_branch.is_empty() {
+                cmd.args(["--branch", &clean_branch]);
             }
+            cmd.args(["--", &url, target])
+                .output()
+                .map_err(|e| format!("Failed to run git clone: {}", e))
+        };
 
-            // If --branch failed because the repo default branch is different, try cloning default branch with this token
-            let err_str = String::from_utf8_lossy(&out.stderr).to_string();
-            if err_str.contains("Remote branch") && err_str.contains("not found") {
-                let _ = std::fs::remove_dir_all(target_dir);
-                if let Ok(out2) = Command::new("git")
-                    .env("GIT_TERMINAL_PROMPT", "0")
-                    .args([
-                        "-c",
-                        "credential.helper=",
-                        "clone",
-                        "--",
-                        auth_url,
-                        target_dir.to_str().unwrap_or("."),
-                    ])
-                    .output()
-                {
-                    if out2.status.success() {
-                        return Ok(());
-                    }
+        let out = clone(true)?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let err_str = String::from_utf8_lossy(&out.stderr).to_string();
+        // The branch may not exist (repo default branch differs): clone the default branch instead.
+        if err_str.contains("Remote branch") && err_str.contains("not found") {
+            if let Ok(out2) = clone(false) {
+                if out2.status.success() {
+                    return Ok(());
                 }
             }
-
-            last_err = Self::sanitize_err(&err_str, &tokens);
         }
-        Err(last_err)
+        Err(Self::friendly_err(&Self::sanitize_err(&err_str, token), token))
+    }
+
+    /// Adds a hint when GitHub refuses access: private repositories need a token linked to the app.
+    fn friendly_err(err: &str, token: Option<&str>) -> String {
+        let lower = err.to_ascii_lowercase();
+        let denied = lower.contains("repository not found")
+            || lower.contains("authentication failed")
+            || lower.contains("could not read username")
+            || lower.contains("403");
+        if !denied {
+            return err.to_string();
+        }
+        if token.is_some() {
+            format!("{err}\nGitHub refused the linked token: it may be expired or lack access to this repository. Its owner can add a new token under Profile > Git connections and link it in the app's settings.")
+        } else {
+            format!("{err}\nRepository not found or private: link a GitHub token to this app (Profile > Git connections, then the app's settings).")
+        }
     }
 
     pub fn checkout(repo_dir: &Path, sha: &str, destination_dir: &Path) -> Result<(), String> {
@@ -588,58 +440,78 @@ impl Git {
         list
     }
 
-    pub fn ls_remote(repo_url: &str, branch: &str) -> Result<String, String> {
+    pub fn ls_remote(repo_url: &str, branch: &str, token: Option<&str>) -> Result<String, String> {
         Self::validate_git_url(repo_url)?;
         let clean_branch = Self::validate_git_ref(branch)?;
-        let tokens = Self::get_stored_github_tokens();
-        let candidates = Self::candidate_auth_urls(repo_url);
-        let mut last_err = String::from("Failed to query remote repository");
+        let url = Self::remote_url(repo_url);
         let ref_arg = if clean_branch.is_empty() {
             "HEAD".to_string()
         } else {
             format!("refs/heads/{}", clean_branch)
         };
+        let first_sha = |out: &std::process::Output| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().next())
+                .map(str::to_string)
+        };
 
-        for auth_url in &candidates {
-            let out = Command::new("git")
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .args(["-c", "credential.helper=", "ls-remote", "--", auth_url, &ref_arg])
-                .output()
-                .map_err(|e| e.to_string())?;
-
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                if let Some(first_line) = text.lines().next() {
-                    if let Some(sha) = first_line.split_whitespace().next() {
-                        return Ok(sha.to_string());
-                    }
-                }
-                // If refs/heads/<branch> returned empty, query HEAD on this same authenticated URL
-                if let Ok(head_out) = Command::new("git")
-                    .env("GIT_TERMINAL_PROMPT", "0")
-                    .args(["-c", "credential.helper=", "ls-remote", auth_url, "HEAD"])
-                    .output()
-                {
-                    if head_out.status.success() {
-                        let htext = String::from_utf8_lossy(&head_out.stdout);
-                        if let Some(first_line) = htext.lines().next() {
-                            if let Some(sha) = first_line.split_whitespace().next() {
-                                return Ok(sha.to_string());
-                            }
-                        }
-                    }
-                }
-                return Ok(String::new());
-            }
-            last_err = Self::sanitize_err(&String::from_utf8_lossy(&out.stderr), &tokens);
+        let out = Self::git_cmd(token)
+            .args(["ls-remote", "--", &url, &ref_arg])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            let err = Self::sanitize_err(&String::from_utf8_lossy(&out.stderr), token);
+            return Err(Self::friendly_err(&err, token));
         }
-        Err(last_err)
+        if let Some(sha) = first_sha(&out) {
+            return Ok(sha);
+        }
+        // refs/heads/<branch> returned nothing: fall back to the remote HEAD.
+        if let Ok(head_out) = Self::git_cmd(token).args(["ls-remote", "--", &url, "HEAD"]).output() {
+            if head_out.status.success() {
+                if let Some(sha) = first_sha(&head_out) {
+                    return Ok(sha);
+                }
+            }
+        }
+        Ok(String::new())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tokens_never_reach_urls_argv_or_errors() {
+        // Token-in-URL is refused; the stored origin is always the plain URL.
+        assert!(Git::url_has_credentials("https://ghp_x@github.com/acme/app"));
+        assert!(Git::url_has_credentials("https://x-access-token:ghp_x@github.com/acme/app.git"));
+        assert!(!Git::url_has_credentials("https://github.com/acme/app.git"));
+        assert!(!Git::url_has_credentials("git@github.com:acme/app.git"));
+        assert!(!Git::url_has_credentials("https://github.com/acme/app?ref=a@b"));
+        assert_eq!(
+            Git::remote_url("https://x-access-token:ghp_x@github.com/acme/app"),
+            "https://github.com/acme/app.git"
+        );
+
+        // The token travels as an env-config header scoped to github.com, never as an argument.
+        let cmd = Git::git_cmd(Some("ghp_secret"));
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        assert!(args.iter().all(|a| !a.contains("ghp_secret")), "{args:?}");
+        let envs: std::collections::HashMap<String, String> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_string_lossy().to_string(), v?.to_string_lossy().to_string())))
+            .collect();
+        assert_eq!(envs["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader");
+        assert!(envs["GIT_CONFIG_VALUE_0"].contains(&Git::basic_auth("ghp_secret")));
+        assert!(!Git::git_cmd(None).get_envs().any(|(k, v)| k == "GIT_CONFIG_KEY_0" && v.is_some()));
+
+        let err = format!("fatal: auth {} failed for ghp_secret", Git::basic_auth("ghp_secret"));
+        assert_eq!(Git::sanitize_err(&err, Some("ghp_secret")), "fatal: auth *** failed for ***");
+    }
 
     #[test]
     fn repository_urls_must_be_remote() {

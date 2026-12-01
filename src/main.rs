@@ -8,6 +8,8 @@ mod databases;
 mod db;
 mod deployer;
 mod git;
+mod git_credentials;
+mod deps;
 mod logs;
 mod app_limits;
 mod backups;
@@ -202,7 +204,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     auth.start_revocation_listener();
     let projects = Arc::new(Projects::new(db.clone(), vault.clone()));
     let logs = Arc::new(Logs::new(db.clone()));
-    let _ = crate::git::Git::read_github_tokens(&db).await;
+    tokio::spawn({
+        let db = db.clone();
+        async move { crate::git_credentials::migrate_legacy(&db).await }
+    });
     tracing::info!("WebDep engine initialized (PostgreSQL control DB connected and live log stream active)");
     let monitor = Arc::new(Monitor::new());
     monitor.start_background_sampler();

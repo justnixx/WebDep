@@ -148,106 +148,43 @@ pub(crate) struct GithubRepoItem {
     default_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     token_label: Option<String>,
+    /// The caller's Git connection that can read this repository (link it to the new app).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential_id: Option<i64>,
 }
 
+/// Repositories the caller's own GitHub tokens can see. Other users' tokens are never used.
 pub(crate) async fn github_repos_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<GithubRepoItem>>, (StatusCode, String)> {
-    let _actor = verify_any_power(&state, &headers, &["projects_manage", "services_manage"], None).await?;
-    let tokens = crate::git::Git::read_github_tokens(&state.db).await;
-
-    if !tokens.is_empty() {
-        let mut combined: Vec<GithubRepoItem> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-
-        for item in &tokens {
-            let out = tokio::process::Command::new("curl")
-                .args([
-                    "-s",
-                    "--max-time",
-                    "10",
-                    "-H",
-                    &format!("Authorization: Bearer {}", item.token.trim()),
-                    "-H",
-                    "Accept: application/vnd.github+json",
-                    "-H",
-                    "User-Agent: WebDep",
-                    "https://api.github.com/user/repos?per_page=100&sort=updated",
-                ])
-                .output()
-                .await;
-
-            if let Ok(o) = out {
-                if o.status.success() {
-                    let body = String::from_utf8_lossy(&o.stdout);
-                    if let Ok(repos) = serde_json::from_str::<Vec<GithubRepoItem>>(&body) {
-                        for mut r in repos {
-                            if seen.insert(r.full_name.clone()) {
-                                if tokens.len() > 1 {
-                                    r.token_label = Some(item.label.clone());
-                                }
-                                combined.push(r);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if !combined.is_empty() {
-            return Ok(Json(combined));
-        }
+    let actor = require_current_user(&state, &headers).await?;
+    let tokens = crate::git_credentials::tokens_of_user(&state.db, actor.id).await;
+    if tokens.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "You have no GitHub token yet. Add one under Profile > Git connections.".to_string(),
+        ));
     }
-
-    // Fallback: try GitHub CLI (`gh`) if installed and authenticated on machine
-    if let Ok(out) = tokio::process::Command::new("gh")
-        .args([
-            "repo",
-            "list",
-            "--limit",
-            "100",
-            "--json",
-            "nameWithOwner,url,isPrivate,defaultBranchRef",
-        ])
-        .output()
-        .await
-    {
-        if out.status.success() {
-            let body = String::from_utf8_lossy(&out.stdout);
-            if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&body) {
-                let mut repos = Vec::new();
-                for item in arr {
-                    let full_name = item.get("nameWithOwner").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let url = item.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let private = item.get("isPrivate").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let branch = item
-                        .get("defaultBranchRef")
-                        .and_then(|b| b.get("name"))
-                        .and_then(|n| n.as_str())
-                        .map(|s| s.to_string())
-                        .or(Some("main".to_string()));
-                    if !full_name.is_empty() && !url.is_empty() {
-                        repos.push(GithubRepoItem {
-                            full_name,
-                            clone_url: format!("{}.git", url),
-                            private,
-                            default_branch: branch,
-                            token_label: None,
-                        });
-                    }
-                }
-                if !repos.is_empty() {
-                    return Ok(Json(repos));
+    let mut combined: Vec<GithubRepoItem> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (id, label, token) in &tokens {
+        let Ok(body) =
+            crate::git_credentials::github_api(token, "https://api.github.com/user/repos?per_page=100&sort=updated").await
+        else {
+            continue;
+        };
+        if let Ok(repos) = serde_json::from_str::<Vec<GithubRepoItem>>(&body) {
+            for mut r in repos {
+                if seen.insert(r.full_name.clone()) {
+                    r.token_label = (tokens.len() > 1).then(|| label.clone());
+                    r.credential_id = Some(*id);
+                    combined.push(r);
                 }
             }
         }
     }
-
-    Err((
-        StatusCode::BAD_REQUEST,
-        "No GitHub token configured. Go to Settings -> GitHub Personal Access Token to save your token.".to_string(),
-    ))
+    Ok(Json(combined))
 }
 
 

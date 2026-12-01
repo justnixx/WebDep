@@ -123,7 +123,10 @@ impl Deployer {
                 "info",
                 "No Git repository configured: deploying the files uploaded in the Files tab",
             );
-        } else if let Err(e) = Git::clone_or_fetch(&p.repo_url, &repo_dir, &p.branch) {
+        } else if let Err(e) = {
+            let token = crate::git_credentials::token_for_project(&self.db, p.id).await;
+            Git::clone_or_fetch(&p.repo_url, &repo_dir, &p.branch, token.as_deref())
+        } {
             self.logs.add(Some(p.id), Some(dep_id), "github", "error", &format!("Git fetch failed: {}", e));
             self.finish_deployment(dep_id, "failed", Some(&e)).await;
             return;
@@ -242,36 +245,18 @@ impl Deployer {
         }
 
         // Stage 3: Installing dependencies
-        let has_pkg_json = release_dir.join("package.json").exists();
-        let effective_install_cmd = if !p.install_cmd.trim().is_empty() {
-            p.install_cmd.clone()
-        } else if has_pkg_json {
-            "npm install".to_string()
-        } else {
-            String::new()
-        };
-
-        if !effective_install_cmd.trim().is_empty() {
-            self.update_stage(dep_id, "installing").await;
-            self.logs.add(Some(p.id), Some(dep_id), "build", "info", &format!("Running install: {}", effective_install_cmd));
-            if let Err(e) = run_shell_cmd(&effective_install_cmd, &release_dir, &self.logs, p.id, dep_id).await {
-                if effective_install_cmd.contains("npm ci") && has_pkg_json {
-                    self.logs.add(Some(p.id), Some(dep_id), "build", "warn", "npm ci failed, falling back to npm install...");
-                    if let Err(e2) = run_shell_cmd("npm install", &release_dir, &self.logs, p.id, dep_id).await {
-                        self.logs.add(Some(p.id), Some(dep_id), "build", "error", &format!("Install failed: {}", e2));
-                        self.finish_deployment(dep_id, "failed", Some(&e2)).await;
-                        return;
-                    }
-                } else if effective_install_cmd.contains("pip") && (e.contains("externally-managed-environment") || e.contains("break-system-packages") || e.contains("uninstall-no-record-file") || e.contains("RECORD")) {
-                    self.logs.add(Some(p.id), Some(dep_id), "build", "warn", "Pip hit Debian system package conflict or PEP 668. Retrying with --break-system-packages --ignore-installed...");
-                    let retry_cmd = format!("{} --break-system-packages --ignore-installed", effective_install_cmd);
-                    if let Err(e2) = run_shell_cmd(&retry_cmd, &release_dir, &self.logs, p.id, dep_id).await {
-                        self.logs.add(Some(p.id), Some(dep_id), "build", "error", &format!("Install failed: {}", e2));
-                        self.finish_deployment(dep_id, "failed", Some(&e2)).await;
-                        return;
-                    }
-                } else {
-                    self.logs.add(Some(p.id), Some(dep_id), "build", "error", &format!("Install failed: {}", e));
+        match super::builder::effective_install_cmd(&release_dir, &p.install_cmd) {
+            None => {
+                self.logs.add(Some(p.id), Some(dep_id), "build", "info", super::builder::NO_INSTALL_MSG);
+            }
+            Some(cmd) => {
+                self.update_stage(dep_id, "installing").await;
+                let logs = self.logs.clone();
+                let pid = p.id;
+                let log_fn = move |ch: &str, lvl: &str, line: &str| {
+                    logs.add(Some(pid), Some(dep_id), ch, lvl, line);
+                };
+                if let Err(e) = super::builder::run_install_cmd(&cmd, &release_dir, log_fn).await {
                     self.finish_deployment(dep_id, "failed", Some(&e)).await;
                     return;
                 }

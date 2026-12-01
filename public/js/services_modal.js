@@ -6,6 +6,7 @@
 import { state, escapeHtml, openModal, closeModal } from './state.js';
 import { readLimitFields, setLimitFieldsVisible, resetLimitFields } from './limits_fields.js';
 import { api, toast } from './api.js';
+import { initCredentialSelect, credentialForCreate, saveCredentialChoice, selectCredentialForRepo } from './git_connections.js';
 
 export function setServiceSourceMode(mode) {
   const hiddenInput = document.getElementById('service-source-mode');
@@ -91,6 +92,7 @@ export function openAddServiceModal() {
     window.populateTargetNodeSelect('service-node-id', 'service-node-group', null, false);
   }
   void window.refreshSuggestedPort?.('service-port', 'service-node-id', 8000);
+  void initCredentialSelect('service-git-credential');
   openModal('modal-service');
 }
 
@@ -218,6 +220,7 @@ export function openEditServiceModal(id) {
   if (window.populateTargetNodeSelect) {
     window.populateTargetNodeSelect('service-node-id', 'service-node-group', p.node_id, true);
   }
+  void initCredentialSelect('service-git-credential', p.id);
   openModal('modal-service');
 }
 
@@ -247,7 +250,7 @@ document.getElementById('service-browse-github-repos-btn')?.addEventListener('cl
     toast('Fetching visible GitHub repositories', 'info');
     const repos = await api('/api/github/repos');
     if (!repos.length) {
-      toast('No repositories found for configured token.', 'info');
+      toast("Your GitHub tokens can't see any repositories.", 'info');
       return;
     }
     sel.innerHTML = '<option value="">-- Choose a repository --</option>' +
@@ -261,6 +264,7 @@ document.getElementById('service-browse-github-repos-btn')?.addEventListener('cl
         input.value = sel.value;
         const selected = repos.find((r) => r.clone_url === sel.value);
         if (selected) {
+          selectCredentialForRepo('service-git-credential', selected.credential_id);
           const brEl = document.getElementById('service-branch');
           if (brEl && brEl.dataset.touched !== '1') brEl.value = selected.default_branch || 'main';
           const nameEl = document.getElementById('service-name');
@@ -273,7 +277,7 @@ document.getElementById('service-browse-github-repos-btn')?.addEventListener('cl
       }
     };
   } catch (err) {
-    toast(`Could not load repos: ${err.message}. Configure your GitHub token in Settings.`, 'warning');
+    toast(`Could not load repos: ${err.message}`, 'warning');
   }
 });
 
@@ -348,6 +352,7 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
     payload.node_id = Number(selectedNodeVal);
   }
   if (!id) {
+    payload.git_credential_id = isManual ? null : credentialForCreate('service-git-credential');
     const l = readLimitFields('service');
     Object.assign(payload, { cpu_limit: l.cpu, memory_limit_mb: l.memoryMb, disk_limit_mb: l.diskMb, backup_limit: l.backups });
   }
@@ -355,8 +360,11 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
   try {
     let targetId = id;
     if (id) {
-      await api(`/api/projects/${id}`, { method: 'PUT', body: payload });
-      toast('Service updated.', 'success');
+      const saved = await api(`/api/projects/${id}`, { method: 'PUT', body: payload });
+      if (!isManual) await saveCredentialChoice(id, 'service-git-credential');
+      toast(saved?.git_credential_id == null && document.getElementById('service-git-credential')?.dataset.initial === 'other'
+        ? "Service updated. The repository changed, so the other user's token was unlinked."
+        : 'Service updated.', 'success');
     } else {
       const res = await api('/api/projects', { method: 'POST', body: payload });
       targetId = res.project ? res.project.id : res.id;

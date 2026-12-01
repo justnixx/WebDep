@@ -282,6 +282,7 @@ mod tests {
             memory_limit_mb: 0,
             disk_limit_mb: 0,
             backup_limit: 0,
+            git_credential_id: None,
         }
     }
 

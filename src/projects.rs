@@ -120,8 +120,8 @@ impl Projects {
                 app_status, domains, ssl_email,
                 created_at, updated_at, project_kind, access_mode, allowed_ips,
                 node_id, placement_version, assigned_port,
-                cpu_limit, memory_limit_mb, disk_limit_mb, backup_limit
-            ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
+                cpu_limit, memory_limit_mb, disk_limit_mb, backup_limit, git_credential_id
+            ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)
             RETURNING id",
         )
         .bind(&p.name)
@@ -155,6 +155,7 @@ impl Projects {
         .bind(p.memory_limit_mb)
         .bind(p.disk_limit_mb)
         .bind(p.backup_limit)
+        .bind(p.git_credential_id)
         .fetch_one(&self.db)
         .await?;
 

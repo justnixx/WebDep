@@ -446,6 +446,8 @@ pub(crate) async fn delete_user_handler(
         return Err(forbidden("Only the main admin can delete an admin."));
     }
 
+    // Their GitHub tokens go with them (FK cascade); apps linked to those tokens lose the link.
+    let lost_access = crate::git_credentials::projects_using_user_tokens(&state.db, id).await;
     state.auth.revoke_all_user_sessions(id, "User account deleted").await;
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(id)
@@ -453,9 +455,14 @@ pub(crate) async fn delete_user_handler(
         .await
         .map_err(db_error)?;
 
-    log_audit(&state, &actor.username, "user.delete", Some(&target.username), Some("Deleted user account")).await;
+    let detail = if lost_access.is_empty() {
+        "Deleted user account".to_string()
+    } else {
+        format!("Deleted user account; apps that lost repository access: {}", lost_access.join(", "))
+    };
+    log_audit(&state, &actor.username, "user.delete", Some(&target.username), Some(&detail)).await;
     state.cache.invalidate_all();
-    Ok(Json(serde_json::json!({ "ok": true })))
+    Ok(Json(serde_json::json!({ "ok": true, "lostRepoAccess": lost_access })))
 }
 
 pub(crate) async fn admin_reset_user_2fa_handler(

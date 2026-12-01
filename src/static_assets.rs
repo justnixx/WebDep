@@ -330,6 +330,7 @@ fn is_spa_route_path(raw: &str) -> bool {
             | "logs"
             | "env"
             | "files"
+            | "dependencies"
             | "releases"
             | "backups"
             | "rollbacks"

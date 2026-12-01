@@ -33,7 +33,7 @@ use crate::cluster::mesh::detect_capabilities_with_p2p;
 use crate::deployer::builder::{
     merge_copy_dir, record_release_start_cmd, recorded_release_start_cmd, run_shell_cmd_with_logger, switch_current,
 };
-use crate::git::{CommitInfo, Git, StoredGithubToken};
+use crate::git::{CommitInfo, Git};
 use crate::monitor::{get_path_disk_size, Monitor};
 use crate::projects::Project;
 use crate::runtime::container::{
@@ -57,8 +57,9 @@ pub struct RemoteContextPayload {
     pub deploy_key_public: Option<String>,
     #[serde(default)]
     pub deploy_key_private: Option<String>,
+    /// The app's linked GitHub token, if any. Used for this request only, never stored.
     #[serde(default)]
-    pub github_tokens: Vec<StoredGithubToken>,
+    pub git_token: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -310,9 +311,6 @@ fn send_log(
 }
 
 fn apply_remote_context(data_dir: &Path, project_id: i64, ctx: &RemoteContextPayload) {
-    if !ctx.github_tokens.is_empty() {
-        Git::set_cached_github_tokens(ctx.github_tokens.clone());
-    }
     if ctx.deploy_key_public.is_some() || ctx.deploy_key_private.is_some() {
         let _ = Git::write_project_deploy_key(
             data_dir,
@@ -612,7 +610,8 @@ async fn run_remote_deploy_task(
             let url = p.repo_url.clone();
             let rd = repo_dir.clone();
             let br = p.branch.clone();
-            move || Git::clone_or_fetch(&url, &rd, &br)
+            let tok = ctx.git_token.clone();
+            move || Git::clone_or_fetch(&url, &rd, &br, tok.as_deref())
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
@@ -732,43 +731,27 @@ async fn run_remote_deploy_task(
         crate::runtime::container::write_app_dotenv(&release_dir.join(".env"), dotenv_body).await;
     }
 
-    let has_pkg_json = release_dir.join("package.json").exists();
-    let effective_install = if !p.install_cmd.trim().is_empty() {
-        p.install_cmd.clone()
-    } else if has_pkg_json {
-        "npm install".to_string()
-    } else {
-        String::new()
-    };
-
     let tx_build = ws_tx.clone();
     let proj_id = p.id;
     let build_logger = move |ch: &str, lvl: &str, line: &str| {
         send_log(&tx_build, Some(proj_id), Some(dep_id), ch, lvl, line);
     };
 
-    if !effective_install.trim().is_empty() {
-        emit_state(DeployStateUpdate {
-            deployment_id: dep_id,
-            project_id: p.id,
-            stage: Some("installing".to_string()),
-            ..Default::default()
-        });
-        send_log(&ws_tx, Some(p.id), Some(dep_id), "build", "info", &format!("Running install: {effective_install}"));
-        if let Err(e) = run_shell_cmd_with_logger(&effective_install, &release_dir, build_logger.clone()).await {
-            let fallback_res = if effective_install.contains("npm ci") && has_pkg_json {
-                send_log(&ws_tx, Some(p.id), Some(dep_id), "build", "warn", "npm ci failed, falling back to npm install...");
-                run_shell_cmd_with_logger("npm install", &release_dir, build_logger.clone()).await
-            } else {
-                Err(e)
-            };
-            if let Err(e2) = fallback_res {
-                send_log(&ws_tx, Some(p.id), Some(dep_id), "build", "error", &format!("Install failed: {e2}"));
+    match crate::deployer::builder::effective_install_cmd(&release_dir, &p.install_cmd) {
+        None => send_log(&ws_tx, Some(p.id), Some(dep_id), "build", "info", crate::deployer::builder::NO_INSTALL_MSG),
+        Some(cmd) => {
+            emit_state(DeployStateUpdate {
+                deployment_id: dep_id,
+                project_id: p.id,
+                stage: Some("installing".to_string()),
+                ..Default::default()
+            });
+            if let Err(e) = crate::deployer::builder::run_install_cmd(&cmd, &release_dir, build_logger.clone()).await {
                 emit_state(DeployStateUpdate {
                     deployment_id: dep_id,
                     project_id: p.id,
                     status: Some("failed".to_string()),
-                    error: Some(e2),
+                    error: Some(e),
                     ..Default::default()
                 });
                 return;
@@ -1457,9 +1440,10 @@ pub async fn execute_rpc(
             let repo_dir = PathBuf::from(&p.deploy_dir).join("repo");
             let branch = p.branch.clone();
             let repo_url = p.repo_url.clone();
+            let tok = ctx.git_token.clone();
             let commits = tokio::task::spawn_blocking(move || {
                 if !repo_dir.join(".git").exists() || pull {
-                    let _ = Git::clone_or_fetch(&repo_url, &repo_dir, &branch);
+                    let _ = Git::clone_or_fetch(&repo_url, &repo_dir, &branch, tok.as_deref());
                 }
                 Git::list_commits(&repo_dir, &branch, limit)
             })
@@ -1476,8 +1460,9 @@ pub async fn execute_rpc(
             let repo_dir = PathBuf::from(&p.deploy_dir).join("repo");
             let branch = p.branch.clone();
             let repo_url = p.repo_url.clone();
+            let tok = ctx.git_token.clone();
             let head_res = tokio::task::spawn_blocking(move || {
-                Git::clone_or_fetch(&repo_url, &repo_dir, &branch)?;
+                Git::clone_or_fetch(&repo_url, &repo_dir, &branch, tok.as_deref())?;
                 Git::resolve_head(&repo_dir)
             })
             .await
@@ -1487,6 +1472,27 @@ pub async fn execute_rpc(
                 Ok(head) => ok_resp(req_id, json!({ "head": head })),
                 Err(e) => err_resp(req_id, 500, e),
             }
+        }
+        "project.install" => {
+            // Sent before a user Start/Restart: re-run the install step where the app runs.
+            let Ok(p) = serde_json::from_value::<Project>(params["project"].clone()) else {
+                return err_resp(req_id, 400, "Invalid project payload");
+            };
+            let dir = crate::deps::app_dir(std::path::Path::new(&p.deploy_dir), p.project_kind == "service");
+            let tx = ws_tx.clone();
+            let proj_id = p.id;
+            let log_fn = move |ch: &str, lvl: &str, line: &str| send_log(&tx, Some(proj_id), None, ch, lvl, line);
+            match crate::deployer::builder::install_before_start(&dir, &p.install_cmd, log_fn).await {
+                Ok(()) => ok_resp(req_id, json!({ "ok": true })),
+                Err(e) => err_resp(req_id, 500, e),
+            }
+        }
+        "project.deps" => {
+            let Ok(p) = serde_json::from_value::<Project>(params["project"].clone()) else {
+                return err_resp(req_id, 400, "Invalid project payload");
+            };
+            let dir = crate::deps::app_dir(std::path::Path::new(&p.deploy_dir), p.project_kind == "service");
+            ok_resp(req_id, json!(crate::deps::report(&dir).await))
         }
         "git.detect" => {
             let Ok(p) = serde_json::from_value::<Project>(params["project"].clone()) else {
@@ -1499,7 +1505,8 @@ pub async fn execute_rpc(
                 let u = p.repo_url.clone();
                 let rd = repo_dir.clone();
                 let b = p.branch.clone();
-                let _ = tokio::task::spawn_blocking(move || Git::clone_or_fetch(&u, &rd, &b)).await;
+                let tok = ctx.git_token.clone();
+                let _ = tokio::task::spawn_blocking(move || Git::clone_or_fetch(&u, &rd, &b, tok.as_deref())).await;
             }
             let pkg_json = repo_dir.join("package.json");
             if pkg_json.exists() {
@@ -3174,6 +3181,7 @@ mod tests {
             memory_limit_mb: 0,
             disk_limit_mb: 0,
             backup_limit: 0,
+            git_credential_id: None,
         }
     }
 

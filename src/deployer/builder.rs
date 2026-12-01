@@ -199,31 +199,133 @@ where
             cmd.env("VIRTUAL_ENV", venv);
         }
     }
-    let out = cmd.output().await.map_err(|e| e.to_string())?;
+    // Stream output line by line so long installs show progress in the build logs as it happens.
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let log_ref = &log_fn;
 
-    let stdout_str = String::from_utf8_lossy(&out.stdout);
-    for line in stdout_str.lines() {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            log_fn("build", "info", trimmed);
+    let out_task = async {
+        if let Some(s) = stdout {
+            stream_lines(s, |line| log_ref("build", "info", line)).await;
         }
-    }
-
-    let stderr_str = String::from_utf8_lossy(&out.stderr);
-    for line in stderr_str.lines() {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            let lvl = if out.status.success() { "info" } else { "error" };
-            log_fn("build", lvl, trimmed);
+    };
+    // stderr is kept (last lines only) as the error message when the command fails.
+    let err_task = async {
+        let mut tail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+        if let Some(s) = stderr {
+            stream_lines(s, |line| {
+                log_ref("build", "info", line);
+                if tail.len() == STDERR_TAIL_LINES {
+                    tail.pop_front();
+                }
+                tail.push_back(line.to_string());
+            })
+            .await;
         }
-    }
+        tail.into_iter().collect::<Vec<_>>().join("\n")
+    };
+    let (_, stderr_tail, status) = tokio::join!(out_task, err_task, child.wait());
+    let status = status.map_err(|e| e.to_string())?;
 
-    if out.status.success() {
+    if status.success() {
         Ok(())
+    } else if stderr_tail.is_empty() {
+        Err(format!("command exited with {status}"))
     } else {
-        Err(stderr_str.to_string())
+        Err(stderr_tail)
     }
 }
+
+const STDERR_TAIL_LINES: usize = 200;
+
+/// Calls `on_line` for each non-empty, trimmed line (invalid UTF-8 is replaced, not fatal).
+async fn stream_lines<R, F>(reader: R, mut on_line: F)
+where
+    R: tokio::io::AsyncRead + Unpin,
+    F: FnMut(&str),
+{
+    use tokio::io::AsyncBufReadExt;
+    let mut reader = tokio::io::BufReader::new(reader);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf);
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    on_line(trimmed);
+                }
+            }
+        }
+    }
+}
+
+/// Install command for a deploy: the app's own setting, else one picked from the files present
+/// (`package.json` -> npm, `requirements.txt` -> pip). `None` means there is nothing to install.
+pub fn effective_install_cmd(dir: &Path, configured: &str) -> Option<String> {
+    if !configured.trim().is_empty() {
+        Some(configured.to_string())
+    } else if dir.join("package.json").exists() {
+        Some("npm install".to_string())
+    } else if dir.join("requirements.txt").exists() {
+        Some("pip install -r requirements.txt".to_string())
+    } else {
+        None
+    }
+}
+
+/// Runs an install command, with the known retries: `npm ci` falls back to `npm install`, and pip
+/// blocked by PEP 668 / Debian-managed packages retries with `--break-system-packages --ignore-installed`.
+/// The failure is logged; the returned error is the command's stderr.
+pub async fn run_install_cmd<F>(cmd: &str, dir: &Path, log_fn: F) -> Result<(), String>
+where
+    F: Fn(&str, &str, &str) + Send + Sync + Clone,
+{
+    log_fn("build", "info", &format!("Running install: {cmd}"));
+    let mut result = run_shell_cmd_with_logger(cmd, dir, log_fn.clone()).await;
+    if let Err(e) = &result {
+        let pip_blocked = ["externally-managed-environment", "break-system-packages", "uninstall-no-record-file", "RECORD"]
+            .iter()
+            .any(|s| e.contains(s));
+        if cmd.contains("npm ci") && dir.join("package.json").exists() {
+            log_fn("build", "warn", "npm ci failed, falling back to npm install...");
+            result = run_shell_cmd_with_logger("npm install", dir, log_fn.clone()).await;
+        } else if cmd.contains("pip") && pip_blocked {
+            log_fn("build", "warn", "Pip hit Debian system package conflict or PEP 668. Retrying with --break-system-packages --ignore-installed...");
+            let retry = format!("{cmd} --break-system-packages --ignore-installed");
+            result = run_shell_cmd_with_logger(&retry, dir, log_fn.clone()).await;
+        }
+    }
+    if let Err(e) = &result {
+        log_fn("build", "error", &format!("Install failed: {e}"));
+    }
+    result
+}
+
+/// Re-runs the app's install step in the folder it runs from, before a user Start/Restart, so
+/// changed requirements are picked up. Nothing to install (or not deployed yet) is not an error.
+pub async fn install_before_start<F>(dir: &Path, configured: &str, log_fn: F) -> Result<(), String>
+where
+    F: Fn(&str, &str, &str) + Send + Sync + Clone,
+{
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let Some(cmd) = effective_install_cmd(dir, configured) else { return Ok(()) };
+    // Logged on the `app` channel: that is what the app's Logs tab shows (deploy logs use `build`).
+    let app_log = move |_channel: &str, level: &str, line: &str| log_fn("app", level, line);
+    app_log("app", "info", "Reinstalling dependencies before start");
+    run_install_cmd(&cmd, dir, app_log).await
+}
+
+pub const NO_INSTALL_MSG: &str =
+    "No install command set and no package.json or requirements.txt found: skipping dependency install";
 
 
 

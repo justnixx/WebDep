@@ -198,6 +198,15 @@ pub(crate) async fn create_project_handler(
     if p.repo_url.trim().is_empty() {
         p.repo_url = "local".to_string();
     }
+    if crate::git::Git::url_has_credentials(&p.repo_url) {
+        return Err((StatusCode::BAD_REQUEST, crate::git_credentials::TOKEN_IN_URL_MSG.into()));
+    }
+    // Only the creator's own token can be linked (admins included).
+    p.git_credential_id = if crate::git::is_local_source(&p.repo_url) {
+        None
+    } else {
+        crate::git_credentials::resolve_link(&state.db, actor.id, Some(p.git_credential_id), None, true).await?
+    };
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     if p.deploy_dir.trim().is_empty()
         || p.deploy_dir.starts_with("./")
@@ -424,6 +433,17 @@ pub(crate) async fn update_project_handler(
     }
     p.domains = sanitize_domains(p.domains);
     ensure_domains_free(&state, id, &p.domains).await?;
+    if crate::git::Git::url_has_credentials(&p.repo_url) {
+        return Err((StatusCode::BAD_REQUEST, crate::git_credentials::TOKEN_IN_URL_MSG.into()));
+    }
+    // The token link changes only through PUT /api/projects/:id/git-access, except that a
+    // repository change by anyone but the token's owner drops it.
+    let current_link = prev.as_ref().and_then(|o| o.git_credential_id);
+    let repo_changed = prev
+        .as_ref()
+        .is_some_and(|o| !crate::git_credentials::same_repo(&o.repo_url, &p.repo_url));
+    let new_link =
+        crate::git_credentials::resolve_link(&state.db, actor.id, None, current_link, repo_changed).await?;
 
     // Ensure non-conflicting, valid port allocation across all workloads
     if let Some(port) = p.port {
@@ -448,6 +468,20 @@ pub(crate) async fn update_project_handler(
         .update(id, &p)
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    if new_link != current_link {
+        crate::git_credentials::set_project_link(&state.db, id, new_link)
+            .await
+            .map_err(|e| crate::api::common::internal_err(&e))?;
+        log_audit_project(
+            &state,
+            Some(id),
+            &actor.username,
+            "git.unlink",
+            Some(&p.name),
+            Some("Repository changed by someone other than the token's owner: the linked GitHub token was removed"),
+        )
+        .await;
+    }
 
     log_audit_project(
         &state,
@@ -680,12 +714,43 @@ pub(crate) async fn start_project_with_audit(
     Ok(pid)
 }
 
+/// Before a user Start/Restart: re-run the app's install step (requirements.txt, package.json or its
+/// install command) where it runs. On failure nothing is stopped or started.
+async fn reinstall_dependencies(state: &AppState, p: &crate::projects::Project) -> Result<(), (StatusCode, String)> {
+    const FAILED: &str = "Installing dependencies failed, so the app was not started or restarted. See its Logs for details.";
+    if let Some(node_id) = resolve_remote_node(state, p.node_id).await? {
+        return match state
+            .cluster
+            .call_node(node_id, "project.install", serde_json::json!({ "project": p }), std::time::Duration::from_secs(900))
+            .await
+        {
+            Ok(_) => Ok(()),
+            // Older Web-Node: start as before, without reinstalling.
+            Err((StatusCode::CONFLICT, msg)) if msg.contains("project.install") => {
+                state.logs.add(Some(p.id), None, "build", "warn", "This Web-Node runs an older WebDep, so dependencies were not reinstalled. Update it with Update Fleet.");
+                Ok(())
+            }
+            Err(_) => Err((StatusCode::BAD_REQUEST, FAILED.to_string())),
+        };
+    }
+    let dir = crate::deps::app_dir(std::path::Path::new(&p.deploy_dir), p.project_kind == "service");
+    let logs = state.logs.clone();
+    let pid = p.id;
+    let log_fn = move |ch: &str, lvl: &str, line: &str| {
+        logs.add(Some(pid), None, ch, lvl, line);
+    };
+    crate::deployer::builder::install_before_start(&dir, &p.install_cmd, log_fn)
+        .await
+        .map_err(|_| (StatusCode::BAD_REQUEST, FAILED.to_string()))
+}
+
 pub(crate) async fn start_project_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     AxPath(id): AxPath<i64>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let (actor, p) = get_authorized_project(&state, &headers, "process", id).await?;
+    reinstall_dependencies(&state, &p).await?;
     let pid = start_project_with_audit(&state, &actor, &p, "container.start", "Started").await?;
     Ok(Json(serde_json::json!({
         "started": true,
@@ -748,6 +813,7 @@ pub(crate) async fn restart_project_handler(
     AxPath(id): AxPath<i64>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let (actor, p) = get_authorized_project(&state, &headers, "process", id).await?;
+    reinstall_dependencies(&state, &p).await?;
     let pid = restart_project_internal(&state, &actor, &p).await?;
     Ok(Json(serde_json::json!({ "started": true, "pid": pid })))
 }

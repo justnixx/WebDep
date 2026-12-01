@@ -234,24 +234,6 @@ pub(crate) async fn cache_clear_handler(
     })))
 }
 
-/// Spawning `gh auth token` on every settings load is wasteful when no token exists, so the
-/// auto-detection runs at most once every few minutes.
-fn gh_detection_due() -> bool {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static LAST_ATTEMPT_S: AtomicU64 = AtomicU64::new(0);
-    const RETRY_AFTER_S: u64 = 300;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let last = LAST_ATTEMPT_S.load(Ordering::Relaxed);
-    if last != 0 && now.saturating_sub(last) < RETRY_AFTER_S {
-        return false;
-    }
-    LAST_ATTEMPT_S.store(now, Ordering::Relaxed);
-    true
-}
-
 pub(crate) async fn get_settings_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -262,98 +244,13 @@ pub(crate) async fn get_settings_handler(
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string()))?;
 
+    // GitHub tokens are per user now (Profile > Git connections); old rows are never shown.
     let mut map: HashMap<String, String> = rows
         .into_iter()
-        .map(|(k, v)| {
-            let v = if k == "github_token" || k == "github_tokens" { crate::vault::Vault::open_setting(&v) } else { v };
-            (k, v)
-        })
+        .filter(|(k, _)| k != "github_token" && k != "github_tokens")
         .collect();
-    let current_tok = map.get("github_token").cloned().unwrap_or_default();
-
-    // If github_token is not yet saved in DB, try auto-detecting from gh CLI once and persisting it
-    if current_tok.trim().is_empty() && gh_detection_due() {
-        if let Ok(out) = tokio::process::Command::new("gh").args(["auth", "token"]).output().await {
-            if out.status.success() {
-                let detected = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !detected.is_empty() {
-                    let _ = sqlx::query(
-                        "INSERT INTO settings(key, value) VALUES('github_token', $1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                    )
-                    .bind(crate::vault::Vault::seal_setting(&detected).unwrap_or_default())
-                    .execute(&state.db)
-                    .await;
-                    let _ = crate::git::Git::read_github_tokens(&state.db).await;
-                    map.insert("github_token".to_string(), detected);
-                }
-            }
-        }
-    }
-
-    // Build unified list of configured GitHub tokens
-    let mut tok_list: Vec<crate::git::StoredGithubToken> = map
-        .get("github_tokens")
-        .and_then(|raw| serde_json::from_str::<Vec<crate::git::StoredGithubToken>>(raw).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|t| !t.token.trim().is_empty())
-        .collect();
-
-    if tok_list.is_empty() {
-        for part in current_tok.split([',', '\n', ';']) {
-            let trimmed = part.trim();
-            if !trimmed.is_empty() {
-                tok_list.push(crate::git::StoredGithubToken {
-                    label: format!("Account #{}", tok_list.len() + 1),
-                    token: trimmed.to_string(),
-                });
-            }
-        }
-    }
-
-    if !tok_list.is_empty() {
-        // Never send token values to the browser: only a label, a masked tail and an opaque reference.
-        let redacted: Vec<serde_json::Value> = tok_list
-            .iter()
-            .map(|t| {
-                let tok = t.token.trim();
-                let tail = if tok.len() >= 4 { &tok[tok.len() - 4..] } else { "" };
-                serde_json::json!({
-                    "label": t.label,
-                    "token": "",
-                    "masked": format!("••••••••{tail}"),
-                    "ref": token_ref(tok),
-                })
-            })
-            .collect();
-        if let Ok(serialized) = serde_json::to_string(&redacted) {
-            map.insert("github_tokens".to_string(), serialized);
-        }
-        let first_tok = tok_list[0].token.trim();
-        let suffix = if first_tok.len() >= 4 { &first_tok[first_tok.len() - 4..] } else { "****" };
-        map.insert("github_token_configured".to_string(), "true".to_string());
-        map.insert("github_token_count".to_string(), tok_list.len().to_string());
-        map.insert(
-            "github_token_masked".to_string(),
-            if tok_list.len() > 1 {
-                format!("{} tokens configured (••••••••{})", tok_list.len(), suffix)
-            } else {
-                format!("••••••••{}", suffix)
-            },
-        );
-    }
-
-    // The legacy single-token field would carry the raw value; the redacted list above replaces it.
-    map.remove("github_token");
     redact_sensitive_settings(&mut map);
     Ok(Json(map))
-}
-
-/// Opaque, non-reversible handle the UI echoes back to keep an already-saved token without ever seeing it.
-fn token_ref(token: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(format!("webdep-token-ref:{token}").as_bytes());
-    hex::encode(&digest[..8])
 }
 
 /// Last-line defence for `GET /api/settings`: nothing secret-looking is ever returned verbatim.
@@ -361,7 +258,7 @@ fn redact_sensitive_settings(map: &mut HashMap<String, String>) {
     let keys: Vec<String> = map.keys().cloned().collect();
     for k in keys {
         let lk = k.to_ascii_lowercase();
-        if k == "github_tokens" || lk.ends_with("_configured") || lk.ends_with("_masked") || lk.ends_with("_count") {
+        if lk.ends_with("_configured") || lk.ends_with("_masked") || lk.ends_with("_count") {
             continue;
         }
         if lk == crate::maintenance::WEBHOOK_SETTING {
@@ -438,7 +335,6 @@ pub(crate) async fn update_settings_handler(
     let actor = verify_power(&state, &headers, "settings_manage", None).await?;
     let only_theme = payload.len() == 1 && payload.contains_key("panel_theme");
     let mut saved_theme: Option<&'static str> = None;
-    let mut touched_tokens = false;
 
     if let Some(v) = payload.get(crate::auth::policy::REQUIRE_2FA_SETTING) {
         let raw = v.as_str().unwrap_or("");
@@ -474,51 +370,8 @@ pub(crate) async fn update_settings_handler(
     }
 
     for (k, v) in payload {
-        if k == "github_tokens" {
-            let existing = crate::git::Git::read_github_tokens(&state.db).await;
-            let items: Vec<serde_json::Value> = if let Some(arr) = v.as_array() {
-                arr.clone()
-            } else if let Some(s) = v.as_str() {
-                serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            let mut tokens_vec: Vec<crate::git::StoredGithubToken> = Vec::new();
-            for item in items {
-                let label = item.get("label").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-                let mut token = item.get("token").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-                if token.is_empty() || token.contains('•') {
-                    // Placeholder from the UI: keep the saved token this reference points to.
-                    let r = item.get("ref").and_then(|x| x.as_str()).unwrap_or("");
-                    token = existing
-                        .iter()
-                        .find(|t| !r.is_empty() && token_ref(t.token.trim()) == r)
-                        .map(|t| t.token.clone())
-                        .unwrap_or_default();
-                }
-                if !token.is_empty() {
-                    tokens_vec.push(crate::git::StoredGithubToken { label, token });
-                }
-            }
-
-            let json_str = serde_json::to_string(&tokens_vec).unwrap_or_else(|_| "[]".to_string());
-            let sealed = crate::vault::Vault::seal_setting(&json_str)
-                .map_err(|e| crate::api::common::internal_err(e))?;
-            let _ = sqlx::query(
-                "INSERT INTO settings(key, value) VALUES('github_tokens', $1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            )
-            .bind(&sealed)
-            .execute(&state.db)
-            .await;
-
-            let primary = tokens_vec.first().map(|t| t.token.trim().to_string()).unwrap_or_default();
-            let _ = sqlx::query(
-                "INSERT INTO settings(key, value) VALUES('github_token', $1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            )
-            .bind(crate::vault::Vault::seal_setting(&primary).map_err(|e| crate::api::common::internal_err(e))?)
-            .execute(&state.db)
-            .await;
-            touched_tokens = true;
+        if k == "github_tokens" || k == "github_token" {
+            // Global tokens were replaced by per-user Git connections.
             continue;
         }
 
@@ -528,15 +381,7 @@ pub(crate) async fn update_settings_handler(
             serde_json::Value::Bool(b) => b.to_string(),
             _ => v.to_string(),
         };
-        if k == "github_token" && val_str.is_empty() {
-            continue;
-        }
-        if k.eq_ignore_ascii_case("github_token") {
-            touched_tokens = true;
-        }
-        let final_val = if k == "github_token" {
-            crate::vault::Vault::seal_setting(&val_str).map_err(|e| crate::api::common::internal_err(e))?
-        } else if k == "panel_theme" {
+        let final_val = if k == "panel_theme" {
             let normalized = normalize_theme_id(&val_str);
             saved_theme = Some(normalized);
             normalized.to_string()
@@ -550,9 +395,6 @@ pub(crate) async fn update_settings_handler(
         .bind(&final_val)
         .execute(&state.db)
         .await;
-    }
-    if touched_tokens {
-        let _ = crate::git::Git::read_github_tokens(&state.db).await;
     }
     if touches_policy {
         crate::auth::policy::reload(&state.db).await;
@@ -640,13 +482,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gh_token_detection_runs_once_then_waits() {
-        assert!(gh_detection_due(), "the first settings load may detect a token");
-        assert!(!gh_detection_due(), "loads right after it must not spawn gh again");
-        assert!(!gh_detection_due());
-    }
-
-    #[test]
     fn test_normalize_theme_id_and_asset_parity() {
         assert_eq!(ALLOWED_THEME_IDS.len(), 15);
         assert_eq!(normalize_theme_id("nordic-frost"), "nordic-frost");
@@ -697,11 +532,4 @@ mod redaction_tests {
         assert_eq!(m["smtp_password_configured"], "true");
     }
 
-    #[test]
-    fn token_ref_is_stable_and_does_not_contain_the_token() {
-        let r = token_ref("ghp_exampletoken1234");
-        assert_eq!(r, token_ref("ghp_exampletoken1234"));
-        assert_ne!(r, token_ref("ghp_exampletoken5678"));
-        assert!(!r.contains("exampletoken"));
-    }
 }

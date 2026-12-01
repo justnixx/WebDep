@@ -108,6 +108,10 @@ pub struct Project {
     /// Backups the app may hold at a time; 0 = no limit.
     #[serde(default)]
     pub backup_limit: i32,
+    /// GitHub token (git_credentials row) the app pulls with; None = anonymous (public repos).
+    /// Set only through src/git_credentials.rs, which checks the caller owns the token.
+    #[serde(default)]
+    pub git_credential_id: Option<i64>,
 }
 
 pub fn default_placement_version() -> i64 { 1 }
@@ -134,7 +138,7 @@ pub const SELECT_PROJECT_FIELDS: &str = "\
     current_release_id, deployed_sha, last_poll_at, app_status, \
     app_pid, app_started_at, domains, ssl_email, \
     created_at, updated_at, project_kind, access_mode, allowed_ips, \
-    node_id, placement_version, assigned_port, bind_ip, cpu_limit, memory_limit_mb, disk_limit_mb, backup_limit";
+    node_id, placement_version, assigned_port, bind_ip, cpu_limit, memory_limit_mb, disk_limit_mb, backup_limit, git_credential_id";
 
 pub fn pg_row_to_project(r: &sqlx::postgres::PgRow) -> Result<Project, sqlx::Error> {
     use sqlx::Row;
@@ -180,6 +184,7 @@ pub fn pg_row_to_project(r: &sqlx::postgres::PgRow) -> Result<Project, sqlx::Err
         memory_limit_mb: r.try_get::<Option<i32>, _>(35)?.unwrap_or(0),
         disk_limit_mb: r.try_get::<Option<i64>, _>(36)?.unwrap_or(0),
         backup_limit: r.try_get::<Option<i32>, _>(37)?.unwrap_or(0),
+        git_credential_id: r.try_get(38)?,
     })
 }
 

@@ -269,17 +269,12 @@ async fn resolve_repo_slug_from_db(db: Option<&DbPool>) -> String {
     env!("WEBDEP_DEFAULT_REPO").to_string()
 }
 
+/// Token for reading WebDep releases: env `GITHUB_TOKEN`, else the main admin's first Git connection.
 async fn resolve_github_token_from_db(db: Option<&DbPool>) -> Option<String> {
-    if let Some(pool) = db {
-        if let Some(first) = Git::read_github_tokens(pool).await.into_iter().next() {
-            return Some(first.token);
-        }
-        return None;
+    match db {
+        Some(pool) => crate::git_credentials::updater_token(pool).await,
+        None => crate::git_credentials::env_token(),
     }
-    Git::get_stored_github_tokens()
-        .into_iter()
-        .next()
-        .map(|t| t.token)
 }
 
 fn curl_get_text(url: &str, token: Option<&str>, accept: &str, timeout_secs: u64) -> Result<(u16, String), String> {

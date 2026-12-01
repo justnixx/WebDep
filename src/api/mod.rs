@@ -15,6 +15,7 @@ pub mod ports;
 pub mod limits;
 pub mod limit_watch;
 pub mod uptime;
+pub mod git_credentials;
 pub mod db_backups;
 pub mod db_move;
 
@@ -100,6 +101,7 @@ pub fn create_router(state: AppState) -> Router {
                 .delete(delete_project_handler),
         )
         .route("/api/projects/:id/detect", post(detect_project_handler))
+        .route("/api/projects/:id/dependencies", get(project_dependencies_handler))
         .route("/api/projects/:id/commits", get(project_commits_handler))
         .route("/api/projects/:id/check", post(project_check_handler))
         .route("/api/projects/:id/fetch", post(project_fetch_handler))
@@ -155,6 +157,15 @@ pub fn create_router(state: AppState) -> Router {
         )
         // GitHub & Caddy Status
         .route("/api/github/repos", get(github_repos_handler))
+        .route(
+            "/api/git-credentials",
+            get(git_credentials::list_my_credentials_handler).post(git_credentials::create_credential_handler),
+        )
+        .route("/api/git-credentials/:id", delete(git_credentials::delete_credential_handler))
+        .route(
+            "/api/projects/:id/git-access",
+            get(git_credentials::project_git_access_handler).put(git_credentials::set_project_git_access_handler),
+        )
         .route("/api/nginx/status", get(caddy_status_handler))
         .route("/api/caddy/status", get(caddy_status_handler))
         // Deployments & Releases

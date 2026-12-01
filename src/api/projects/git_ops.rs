@@ -157,8 +157,9 @@ pub(crate) async fn project_check_handler(
     let repo_dir = std::path::Path::new(&p.deploy_dir).join("repo");
     let repo_url = p.repo_url.clone();
     let branch = p.branch.clone();
+    let token = crate::git_credentials::token_for_project(&state.db, p.id).await;
     let (remote_sha, local_head) = tokio::task::spawn_blocking(move || -> Result<(String, String), String> {
-        let remote = crate::git::Git::ls_remote(&repo_url, &branch)?;
+        let remote = crate::git::Git::ls_remote(&repo_url, &branch, token.as_deref())?;
         let local = crate::git::Git::resolve_head(&repo_dir).unwrap_or_default();
         Ok((remote, local))
     })
@@ -204,10 +205,11 @@ pub(crate) async fn project_fetch_handler(
         let repo_url = p.repo_url.clone();
         let branch = p.branch.clone();
         let repo_dir_clone = repo_dir.clone();
+        let token = crate::git_credentials::token_for_project(&state.db, p.id).await;
 
         tokio::task::spawn_blocking(move || -> Result<(String, bool), String> {
             let before_sha = crate::git::Git::resolve_head(&repo_dir_clone).unwrap_or_default();
-            crate::git::Git::clone_or_fetch(&repo_url, &repo_dir_clone, &branch)?;
+            crate::git::Git::clone_or_fetch(&repo_url, &repo_dir_clone, &branch, token.as_deref())?;
             let after_sha = crate::git::Git::resolve_head(&repo_dir_clone).unwrap_or_default();
             let has_new = !after_sha.is_empty() && (before_sha.is_empty() || before_sha != after_sha);
             Ok((after_sha, has_new))
@@ -287,7 +289,8 @@ pub(crate) async fn detect_project_handler(
 
     let repo_dir = std::path::Path::new(&p.deploy_dir).join("repo");
     if !repo_dir.exists() {
-        let _ = crate::git::Git::clone_or_fetch(&p.repo_url, &repo_dir, &p.branch);
+        let token = crate::git_credentials::token_for_project(&state.db, p.id).await;
+        let _ = crate::git::Git::clone_or_fetch(&p.repo_url, &repo_dir, &p.branch, token.as_deref());
     }
 
     let pkg_json = repo_dir.join("package.json");
@@ -318,6 +321,22 @@ pub(crate) async fn detect_project_handler(
         build: p.build_cmd,
         start: p.start_cmd,
     }))
+}
+
+/// Packages the app's manifests ask for, with the versions installed in the folder it runs from.
+pub(crate) async fn project_dependencies_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxPath(id): AxPath<i64>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    verify_project_access(&state, &headers, id).await?;
+    let p = fetch_project(&state.projects, id).await?;
+    if let Some(res) = proxy_git_op(&state, &p, "project.deps", 60).await? {
+        return Ok(Json(res));
+    }
+    let dir = crate::deps::app_dir(std::path::Path::new(&p.deploy_dir), p.project_kind == "service");
+    let report = crate::deps::report(&dir).await;
+    Ok(Json(serde_json::to_value(report).map_err(|e| internal_err(e.to_string()))?))
 }
 
 #[derive(Serialize)]

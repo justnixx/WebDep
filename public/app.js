@@ -35,6 +35,7 @@ import { startLimitAlerts } from './js/limit_alerts.js';
 import './js/sidebar.js';
 import './js/table_cards.js';
 import './js/accounts.js';
+import './js/git_connections.js';
 
 // ============================================================================
 // Global Polling & Live Updates (Low Resource & Page Visibility Aware)

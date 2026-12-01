@@ -44,6 +44,13 @@ fn build_migrator() -> sqlx::migrate::Migrator {
                 lf(include_str!("../migrations/0002_uptime.sql")),
                 false,
             ),
+            Migration::new(
+                3,
+                Cow::Borrowed("git_credentials"),
+                MigrationType::Simple,
+                lf(include_str!("../migrations/0003_git_credentials.sql")),
+                false,
+            ),
         ]),
         // A database already migrated by a newer WebDep keeps working when an older build is
         // started on it (rollback): unknown newer migrations are tolerated, not fatal.
