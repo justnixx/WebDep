@@ -287,6 +287,7 @@ pub async fn run_install_cmd<F>(cmd: &str, dir: &Path, log_fn: F) -> Result<(), 
 where
     F: Fn(&str, &str, &str) + Send + Sync + Clone,
 {
+    let cmd = &with_latest_versions(cmd);
     log_fn("build", "info", &format!("Running install: {cmd}"));
     let mut result = run_shell_cmd_with_logger(cmd, dir, log_fn.clone()).await;
     if let Err(e) = &result {
@@ -306,6 +307,62 @@ where
         log_fn("build", "error", &format!("Install failed: {e}"));
     }
     result
+}
+
+/// Every install (deploy, Start, Restart) takes the newest version the manifest allows, not just
+/// whatever is already installed: `pip install` gets `--upgrade` (pinned `==` versions stay as
+/// pinned), and a plain `npm install` is followed by `npm update` (newest within the semver
+/// ranges). `npm ci` is left alone: it installs exactly what the lockfile says, by design.
+pub fn with_latest_versions(cmd: &str) -> String {
+    let mut out = String::with_capacity(cmd.len() + 32);
+    let mut rest = cmd;
+    loop {
+        // Split on shell separators, keeping them, so each command is rewritten on its own.
+        let cut = ["&&", "||", ";", "|"]
+            .iter()
+            .filter_map(|sep| rest.find(sep).map(|i| (i, sep.len())))
+            .min_by_key(|(i, _)| *i);
+        let (segment, sep) = match cut {
+            Some((i, len)) => (&rest[..i], &rest[i..i + len]),
+            None => (rest, ""),
+        };
+        out.push_str(&upgrade_segment(segment));
+        out.push_str(sep);
+        match cut {
+            Some((i, len)) => rest = &rest[i + len..],
+            None => break,
+        }
+    }
+    out
+}
+
+fn upgrade_segment(segment: &str) -> String {
+    let words: Vec<&str> = segment.split_whitespace().collect();
+    let Some(install_at) = words.windows(2).position(|w| {
+        let tool = w[0].rsplit(['/', '\\']).next().unwrap_or(w[0]).trim_end_matches(".exe");
+        matches!(tool, "pip" | "pip3" | "npm") && w[1] == "install"
+    }) else {
+        return segment.to_string();
+    };
+    let tool = words[install_at].rsplit(['/', '\\']).next().unwrap_or("").trim_end_matches(".exe");
+    let args = &words[install_at + 2..];
+    if tool == "npm" {
+        // Only a whole-project install: `npm install express` installs a named package.
+        if args.iter().all(|a| a.starts_with('-')) {
+            return format!("{} && npm update ", segment.trim_end());
+        }
+        return segment.to_string();
+    }
+    if args.iter().any(|a| *a == "-U" || *a == "--upgrade") {
+        return segment.to_string();
+    }
+    // Insert right after the `install` word, keeping the rest of the segment byte for byte.
+    let mut search_from = 0;
+    for w in &words[..=install_at] {
+        search_from = segment[search_from..].find(w).map(|i| search_from + i + w.len()).unwrap_or(search_from);
+    }
+    let install_end = segment[search_from..].find("install").map(|i| search_from + i + "install".len()).unwrap_or(segment.len());
+    format!("{} --upgrade{}", &segment[..install_end], &segment[install_end..])
 }
 
 /// Re-runs the app's install step in the folder it runs from, before a user Start/Restart, so
@@ -342,4 +399,33 @@ pub fn recorded_release_start_cmd(release_dir: &Path) -> Option<String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_latest_versions as latest;
+
+    #[test]
+    fn installs_take_the_newest_allowed_versions() {
+        assert_eq!(latest("pip install -r requirements.txt"), "pip install --upgrade -r requirements.txt");
+        assert_eq!(
+            latest("pip install -r requirements.txt --break-system-packages --ignore-installed"),
+            "pip install --upgrade -r requirements.txt --break-system-packages --ignore-installed"
+        );
+        assert_eq!(
+            latest(r"(if not exist .venv\Scripts\python.exe python -m venv .venv) && .venv\Scripts\python -m pip install -r requirements.txt"),
+            r"(if not exist .venv\Scripts\python.exe python -m venv .venv) && .venv\Scripts\python -m pip install --upgrade -r requirements.txt"
+        );
+        assert_eq!(latest("venv/bin/pip3 install -r req.txt"), "venv/bin/pip3 install --upgrade -r req.txt");
+        // Already upgrading, or not an install: unchanged.
+        assert_eq!(latest("pip install -U -r requirements.txt"), "pip install -U -r requirements.txt");
+        assert_eq!(latest("pip install --upgrade -r r.txt"), "pip install --upgrade -r r.txt");
+        assert_eq!(latest("make deps"), "make deps");
+        // npm: a whole-project install is followed by `npm update`; ci and named installs are not.
+        assert_eq!(latest("npm install"), "npm install && npm update ");
+        assert_eq!(latest("npm install --omit=dev"), "npm install --omit=dev && npm update ");
+        assert_eq!(latest("npm ci"), "npm ci");
+        assert_eq!(latest("npm install express"), "npm install express");
+        assert_eq!(latest("npm install && npm run build"), "npm install && npm update && npm run build");
+    }
 }
