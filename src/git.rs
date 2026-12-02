@@ -160,14 +160,18 @@ impl Git {
     fn git_cmd(token: Option<&str>) -> Command {
         let mut cmd = Command::new("git");
         cmd.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never");
+        // Slot 0 always carries `safe.directory=*` (also set process-wide in main.rs): isolated apps
+        // own their folders, including the clone, so without it git refuses with "detected dubious
+        // ownership". The token, when there is one, goes in slot 1 so it never replaces it.
+        cmd.env("GIT_CONFIG_KEY_0", "safe.directory").env("GIT_CONFIG_VALUE_0", "*");
         match token.map(str::trim).filter(|t| !t.is_empty()) {
             Some(t) => {
-                cmd.env("GIT_CONFIG_COUNT", "1")
-                    .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraheader")
-                    .env("GIT_CONFIG_VALUE_0", format!("AUTHORIZATION: basic {}", Self::basic_auth(t)));
+                cmd.env("GIT_CONFIG_COUNT", "2")
+                    .env("GIT_CONFIG_KEY_1", "http.https://github.com/.extraheader")
+                    .env("GIT_CONFIG_VALUE_1", format!("AUTHORIZATION: basic {}", Self::basic_auth(t)));
             }
             None => {
-                cmd.env_remove("GIT_CONFIG_COUNT");
+                cmd.env("GIT_CONFIG_COUNT", "1");
             }
         }
         cmd.args(["-c", "credential.helper="]);
@@ -505,9 +509,25 @@ mod tests {
             .get_envs()
             .filter_map(|(k, v)| Some((k.to_string_lossy().to_string(), v?.to_string_lossy().to_string())))
             .collect();
-        assert_eq!(envs["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader");
-        assert!(envs["GIT_CONFIG_VALUE_0"].contains(&Git::basic_auth("ghp_secret")));
-        assert!(!Git::git_cmd(None).get_envs().any(|(k, v)| k == "GIT_CONFIG_KEY_0" && v.is_some()));
+        assert_eq!(envs["GIT_CONFIG_KEY_1"], "http.https://github.com/.extraheader");
+        assert!(envs["GIT_CONFIG_VALUE_1"].contains(&Git::basic_auth("ghp_secret")));
+        assert_eq!(envs["GIT_CONFIG_COUNT"], "2");
+
+        // safe.directory is kept with and without a token: isolated apps own their clones, and
+        // dropping it makes every fetch fail with "detected dubious ownership" (regression in 3.6.1).
+        for c in [Git::git_cmd(Some("ghp_secret")), Git::git_cmd(None)] {
+            let e: std::collections::HashMap<String, String> = c
+                .get_envs()
+                .filter_map(|(k, v)| Some((k.to_string_lossy().to_string(), v?.to_string_lossy().to_string())))
+                .collect();
+            assert_eq!(e["GIT_CONFIG_KEY_0"], "safe.directory");
+            assert_eq!(e["GIT_CONFIG_VALUE_0"], "*");
+        }
+        let plain: std::collections::HashMap<String, String> = Git::git_cmd(None)
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_string_lossy().to_string(), v?.to_string_lossy().to_string())))
+            .collect();
+        assert_eq!(plain["GIT_CONFIG_COUNT"], "1");
 
         let err = format!("fatal: auth {} failed for ghp_secret", Git::basic_auth("ghp_secret"));
         assert_eq!(Git::sanitize_err(&err, Some("ghp_secret")), "fatal: auth *** failed for ***");
