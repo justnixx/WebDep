@@ -115,7 +115,8 @@ export async function refreshNodeModules(nodeId, nodeName = '') {
   setInstallBusy(busyKey, true);
   renderModulesView();
   try {
-    await api(`/api/cluster/nodes/${nodeId}/modules/refresh`, { method: 'POST', timeoutMs: 60000 });
+    // Rescan also refreshes the node's package index (up to ~2 minutes) to find updates.
+    await api(`/api/cluster/nodes/${nodeId}/modules/refresh`, { method: 'POST', timeoutMs: 180000 });
     await loadModulesView(true);
     toast(`Refreshed modules for ${nodeName || `node #${nodeId}`}`, 'success');
   } catch (err) {
@@ -192,6 +193,42 @@ export async function uninstallNodeModules(nodeId, moduleId, moduleName = '', no
   }
 }
 
+export async function updateNodeModule(nodeId, moduleId, moduleName = '', nodeName = '', version = '') {
+  const key = `update:${nodeId}:${moduleId}`;
+  if (activeInstalls.has(key)) return;
+  const targetLabel = moduleName || moduleId;
+  const hostLabel = nodeName || `Node #${nodeId}`;
+  const ok = await showConfirmDialog({
+    title: `Update ${targetLabel}?`,
+    message: `Update ${targetLabel} on ${hostLabel} to ${version || 'the newest version'} with the system package manager? Running apps keep the old version until they restart, and database engines restart during the update.`,
+    confirmText: 'Update',
+  });
+  if (!ok) return;
+
+  setInstallBusy(key, true);
+  renderModulesView();
+  try {
+    const res = await api(`/api/cluster/nodes/${nodeId}/modules/update`, {
+      method: 'POST',
+      body: { moduleIds: [moduleId] },
+      timeoutMs: 600000,
+    });
+    appendInstallLog(`Update ${targetLabel} on ${hostLabel}`, res);
+    await loadModulesView(true);
+    if (res?.ok) {
+      toast(res.results?.[0]?.message || `${targetLabel} updated on ${res.nodeName || hostLabel}`, 'success');
+    } else {
+      toast(`Could not update ${targetLabel} on ${res?.nodeName || hostLabel}. Check the output log.`, 'warning');
+    }
+  } catch (err) {
+    appendInstallLog(`Update error on ${hostLabel}`, { nodes: [{ nodeId, error: err.message }] });
+    toast(`Update failed: ${err.message}`, 'error');
+  } finally {
+    setInstallBusy(key, false);
+    renderModulesView();
+  }
+}
+
 export function renderModulesView() {
   const data = modulesData;
   const wrap = document.getElementById('modules-matrix-container');
@@ -244,6 +281,16 @@ export function renderModulesView() {
             action = '<span class="modules-not-installed">Not installed</span>';
           }
           const isCustom = entry.category === 'custom';
+          // A newer version in the node's package index: admins get a one-click update.
+          const updating = activeInstalls.has(`update:${n.nodeId}:${entry.id}`);
+          const update = st.installed && st.updateAvailable
+            ? (isMainAdmin && isReachable
+              ? `<button type="button" class="modules-update-btn" ${updating ? 'disabled' : ''}
+                  title="Update available: ${escapeHtml(st.package || entry.name)} ${escapeHtml(st.updateAvailable)}"
+                  onclick="window.updateNodeModule(${n.nodeId}, '${entry.id}', '${escapeHtml(entry.name)}', '${escapeHtml(label)}', '${escapeHtml(st.updateAvailable)}')">
+                  ${updating ? 'Updating…' : `Update to ${escapeHtml(st.updateAvailable)}`}</button>`
+              : `<span class="modules-update-btn is-static" title="Update available: ${escapeHtml(st.updateAvailable)}">Update available</span>`)
+            : '';
           // Database engines keep their full name ("MariaDB / MySQL"); other modules show their first word.
           const tileName = isCustom
             ? entry.name
@@ -254,6 +301,7 @@ export function renderModulesView() {
             <div class="modules-tile${st.installed ? ' is-installed' : ''}" title="${escapeHtml(entry.description || entry.name)}">
               <div class="modules-tile-top">
                 <span class="modules-tile-name">${escapeHtml(tileName)}</span>
+                ${update}
                 ${isCustom ? `<span class="modules-custom-tag">Custom</span>${isMainAdmin ? `<button type="button" class="modules-edit-btn" title="Edit ${escapeHtml(entry.name)}" aria-label="Edit ${escapeHtml(entry.name)}" onclick="window.openCustomModuleEditor('${escapeHtml(entry.id)}')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>` : ''}` : ''}
               </div>
               <div class="modules-tile-status">${action}</div>
@@ -379,3 +427,4 @@ window.loadModulesView = loadModulesView;
 window.refreshNodeModules = refreshNodeModules;
 window.installNodeModules = installNodeModules;
 window.uninstallNodeModules = uninstallNodeModules;
+window.updateNodeModule = updateNodeModule;

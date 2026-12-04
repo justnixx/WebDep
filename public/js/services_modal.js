@@ -7,7 +7,8 @@ import { state, escapeHtml, openModal, closeModal } from './state.js';
 import { readLimitFields, setLimitFieldsVisible, resetLimitFields } from './limits_fields.js';
 import { api, toast } from './api.js';
 import { initCredentialSelect, credentialForCreate, saveCredentialChoice, selectCredentialForRepo } from './git_connections.js';
-import { showGamePicker, hideGamePicker, suggestedPortBase } from './game_picker.js';
+import { showGamePicker, hideGamePicker, suggestedPortBase, selectedGame } from './game_picker.js';
+import { gameTypeFor } from './games.js';
 
 export function setServiceSourceMode(mode) {
   const hiddenInput = document.getElementById('service-source-mode');
@@ -356,7 +357,9 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
   const scLower = startCmd.toLowerCase();
   // Game mode covers creating from the catalog and editing an existing game server: both stay games.
   if (document.getElementById('modal-service')?.classList.contains('is-game-mode')) {
-    projectType = 'game';
+    // `game:<catalog id>` remembers which game it is (icon, name); editing keeps the stored type.
+    const existing = id ? state.projects.find((x) => String(x.id) === String(id))?.project_type : '';
+    projectType = existing?.startsWith('game') ? existing : (selectedGame() ? gameTypeFor(selectedGame()) : 'game');
   } else if (scLower.includes('lavalink') || scLower.includes('.jar')) {
     projectType = 'lavalink';
   } else if (scLower.includes('python') || scLower.includes('.py')) {

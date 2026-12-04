@@ -197,6 +197,28 @@ select.form-control {
   background: var(--danger-bg, rgba(239, 68, 68, 0.12));
 }
 
+/* "Update to x.y" pill next to a module's name */
+.modules-update-btn {
+  flex-shrink: 1;
+  min-width: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--info-border, rgba(59, 130, 246, 0.4));
+  background: var(--info-bg, rgba(59, 130, 246, 0.12));
+  color: var(--info-light, #93c5fd);
+  font: 600 10.5px/1.6 var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+.modules-update-btn:hover:not(:disabled):not(.is-static) {
+  background: var(--info-border, rgba(59, 130, 246, 0.25));
+}
+.modules-update-btn:disabled { opacity: 0.6; cursor: progress; }
+.modules-update-btn.is-static { cursor: default; font-family: inherit; }
+
 @media (max-width: 640px) {
   .modules-node-card { padding: 12px 14px; }
   .modules-node-grid { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 8px; }

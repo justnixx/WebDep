@@ -5,6 +5,7 @@
 
 import { icon } from './icons.js';
 import { engineMeta } from './db_engines.js';
+import { gameForType, gameIconName } from './games.js';
 import {
   state,
   setHtmlIfChanged,
@@ -328,8 +329,9 @@ function getWorkloadIconInfo(r) {
   const isService = r.kind === 'service' || p.project_kind === 'service';
 
   if (isService) {
-    if (pt === 'game') {
-      return { name: 'gamepad', color: 'var(--text-main)', typeName: 'Game Server' };
+    if (pt === 'game' || pt.startsWith('game:')) {
+      const game = gameForType(pt);
+      return { name: gameIconName(game), color: 'var(--text-main)', typeName: game ? game.name : 'Game Server' };
     }
     if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java') || name.includes('lavalink')) {
       return { name: 'java', color: 'var(--text-main)', typeName: 'Java Daemon' };

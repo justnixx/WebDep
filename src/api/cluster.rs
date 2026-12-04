@@ -848,6 +848,7 @@ fn align_node_modules(
                     version: String::new(),
                     binary_path: String::new(),
                     details: "Not yet scanned on node".to_string(),
+                    ..Default::default()
                 })
         })
         .collect()
@@ -989,14 +990,23 @@ pub(crate) async fn delete_custom_module_handler(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+/// Re-detects a node's modules. `refresh_index` first refreshes its package index (Rescan), so
+/// newly published versions show up as updates.
 async fn refresh_single_node_caps(
     state: &AppState,
     node: &ClusterNode,
+    refresh_index: bool,
 ) -> Result<crate::cluster::models::NodeCapabilities, (StatusCode, String)> {
     let custom = load_custom_modules(state).await;
     let updated_caps = if node.is_local {
         let p2p_port = node.capabilities.p2p_port;
         tokio::task::spawn_blocking(move || {
+            if refresh_index {
+                let pm = crate::cluster::modules::detect_package_manager();
+                if let Err(e) = crate::cluster::module_updates::refresh_package_index(&pm, false) {
+                    tracing::warn!("Package index refresh failed: {e}");
+                }
+            }
             let mut c = crate::cluster::mesh::detect_capabilities_with_p2p(p2p_port);
             crate::cluster::modules::merge_custom_statuses(&mut c.modules, &custom);
             c
@@ -1009,8 +1019,9 @@ async fn refresh_single_node_caps(
             .call_node(
                 node.id,
                 "modules.status",
-                serde_json::json!({ "customModules": custom }),
-                std::time::Duration::from_secs(20),
+                serde_json::json!({ "customModules": custom, "refreshIndex": refresh_index }),
+                // A package index refresh can take a minute on a slow mirror.
+                std::time::Duration::from_secs(if refresh_index { 150 } else { 20 }),
             )
             .await?;
         serde_json::from_value::<crate::cluster::models::NodeCapabilities>(
@@ -1040,6 +1051,7 @@ async fn refresh_single_node_caps(
 enum ModuleAction {
     Install,
     Uninstall,
+    Update,
 }
 
 impl ModuleAction {
@@ -1047,6 +1059,7 @@ impl ModuleAction {
         match self {
             ModuleAction::Install => "install",
             ModuleAction::Uninstall => "uninstall",
+            ModuleAction::Update => "update",
         }
     }
 
@@ -1054,6 +1067,7 @@ impl ModuleAction {
         match self {
             ModuleAction::Install => "modules.install",
             ModuleAction::Uninstall => "modules.uninstall",
+            ModuleAction::Update => "modules.update",
         }
     }
 
@@ -1072,13 +1086,17 @@ impl ModuleAction {
             match self {
                 ModuleAction::Install => crate::cluster::modules::install_node_modules_sync(&builtin_ids).0,
                 ModuleAction::Uninstall => crate::cluster::modules::uninstall_node_modules_sync(&builtin_ids).0,
+                ModuleAction::Update => crate::cluster::module_updates::update_node_modules_sync(&builtin_ids),
             }
         };
-        results.extend(crate::cluster::modules::apply_custom_modules_sync(
-            custom,
-            &custom_ids,
-            matches!(self, ModuleAction::Install),
-        ));
+        // Custom modules have no update path of their own: their package lines are the admin's.
+        if !matches!(self, ModuleAction::Update) {
+            results.extend(crate::cluster::modules::apply_custom_modules_sync(
+                custom,
+                &custom_ids,
+                matches!(self, ModuleAction::Install),
+            ));
+        }
         results
     }
 }
@@ -1229,7 +1247,7 @@ pub(crate) async fn list_cluster_modules_handler(
             crate::cluster::modules::merge_custom_statuses(&mut n.capabilities.modules, &custom);
         }
         if n.is_local && n.capabilities.modules.is_empty() {
-            if let Ok(caps) = refresh_single_node_caps(&state, n).await {
+            if let Ok(caps) = refresh_single_node_caps(&state, n, false).await {
                 n.capabilities = caps;
             }
         }
@@ -1259,7 +1277,7 @@ pub(crate) async fn refresh_node_modules_handler(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
         .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Node #{node_id} not found")))?;
-    let caps = refresh_single_node_caps(&state, &node).await?;
+    let caps = refresh_single_node_caps(&state, &node, true).await?;
     node.capabilities = caps;
     let catalog = full_module_catalog(&state).await;
     Ok(Json(serde_json::json!({
@@ -1331,6 +1349,28 @@ pub(crate) async fn uninstall_node_modules_handler(
     let res =
         run_uninstall_on_single_node(&state, &actor.username, &node, &catalog, &input.module_ids)
             .await?;
+    Ok(Json(res))
+}
+
+pub(crate) async fn update_node_modules_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxPath(node_id): AxPath<i64>,
+    Json(input): Json<InstallModulesInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = verify_admin(&state, &headers).await?;
+    let node = reachable_node(&state, node_id).await?;
+    let catalog = full_module_catalog(&state).await;
+    let target_ids: Vec<String> = input
+        .module_ids
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && !s.starts_with(crate::cluster::modules::CUSTOM_MODULE_PREFIX))
+        .collect();
+    if target_ids.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "No moduleIds specified for update".to_string()));
+    }
+    let res = apply_modules_action(&state, &actor.username, &node, &catalog, &target_ids, ModuleAction::Update).await?;
     Ok(Json(res))
 }
 

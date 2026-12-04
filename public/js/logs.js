@@ -3,7 +3,8 @@
  * SSE stream receiver, level filters, live autoscroll, and log exporter
  */
 
-import { state, escapeHtml, copyTextToClipboard, getSelectedProject, getSelectedDatabase } from './state.js';
+import { state, escapeHtml, copyTextToClipboard, getSelectedProject, getSelectedDatabase, isGameServer } from './state.js';
+import { gameForType } from './games.js';
 import { api, toast } from './api.js';
 import { engineMeta } from './db_engines.js';
 
@@ -54,6 +55,58 @@ async function fetchDatabaseLogLines(db) {
 // ============================================================================
 // View 7: Real-Time Live Logs
 // ============================================================================
+// ============================================================================
+// Console: send a line to the running app's stdin (POST /api/projects/:id/console)
+// ============================================================================
+const consoleHistory = [];
+let historyPos = -1;
+
+/** Shows the command box for apps the user may control; explains when the app has no console. */
+function syncConsoleBox(p) {
+  const form = document.getElementById('log-console-form');
+  const note = document.getElementById('log-console-note');
+  if (!form || !note) return;
+  const allowed = p && p.project_kind === 'service' && (window.hasPower ? window.hasPower('process', { projectId: p.id }) : true);
+  const game = p && isGameServer(p) ? gameForType(p.project_type) : null;
+  form.hidden = !allowed || Boolean(game?.noConsole);
+  note.hidden = !(allowed && game?.noConsole);
+  note.textContent = game?.noConsole || '';
+  form.dataset.projectId = p ? String(p.id) : '';
+}
+
+document.getElementById('log-console-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const input = document.getElementById('log-console-command');
+  const btn = document.getElementById('log-console-send');
+  const command = (input?.value || '').trim();
+  if (!command || !form.dataset.projectId) return;
+  if (btn) btn.disabled = true;
+  try {
+    await api(`/api/projects/${form.dataset.projectId}/console`, { method: 'POST', body: { command } });
+    if (consoleHistory[consoleHistory.length - 1] !== command) consoleHistory.push(command);
+    if (consoleHistory.length > 50) consoleHistory.shift();
+    historyPos = -1;
+    input.value = '';
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+    input?.focus();
+  }
+});
+
+// Up/Down recall earlier commands, as in a terminal.
+document.getElementById('log-console-command')?.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  if (!consoleHistory.length) return;
+  e.preventDefault();
+  if (e.key === 'ArrowUp') historyPos = historyPos < 0 ? consoleHistory.length - 1 : Math.max(0, historyPos - 1);
+  else historyPos = historyPos < 0 ? -1 : historyPos + 1;
+  if (historyPos >= consoleHistory.length) historyPos = -1;
+  e.target.value = historyPos < 0 ? '' : consoleHistory[historyPos];
+});
+
 async function loadLogsView() {
   const terminal = document.getElementById('log-terminal-output');
   const titleEl = document.getElementById('logs-view-title');
@@ -61,6 +114,7 @@ async function loadLogsView() {
   state.logLines = [];
 
   if (state.selectedEntityKind === 'database') {
+    syncConsoleBox(null);
     if (state.logEventSource) {
       state.logEventSource.close();
       state.logEventSource = null;
@@ -121,6 +175,7 @@ async function loadLogsView() {
   if (descEl) descEl.textContent = 'Live application console output (stdout & stderr)';
 
   const p = getSelectedProject();
+  syncConsoleBox(p);
   if (!p) {
     if (state.logEventSource) {
       state.logEventSource.close();

@@ -861,6 +861,43 @@ pub(crate) async fn restart_project_internal(
     start_project_with_audit(state, actor, p, "container.restart", "Restarted").await
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ConsolePayload {
+    command: String,
+}
+
+/// Sends a line to the running app's console (its stdin), like typing into its terminal.
+/// Same permission as start/stop, since a console command can do anything the app can.
+pub(crate) async fn console_command_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxPath(id): AxPath<i64>,
+    Json(body): Json<ConsolePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let (actor, p) = get_authorized_project(&state, &headers, "process", id).await?;
+    let command = crate::runtime::console::clean_command(&body.command).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+
+    if let Some(node_id) = resolve_remote_node(&state, p.node_id).await? {
+        state
+            .cluster
+            .call_node(
+                node_id,
+                "project.console",
+                serde_json::json!({ "project": &p, "command": &command }),
+                std::time::Duration::from_secs(10),
+            )
+            .await?;
+    } else {
+        let container = state.runtime.ensure_container(&p).await;
+        crate::runtime::console::send(&container.run_dir, &command).map_err(|e| (StatusCode::CONFLICT, e))?;
+    }
+
+    // Shown in the app's log next to its reply, and recorded in the audit log.
+    state.logs.add(Some(p.id), None, "app", "info", &format!("> {command}"));
+    log_audit_project(&state, Some(p.id), &actor.username, "app.console", Some(&p.name), Some(&command)).await;
+    Ok(Json(serde_json::json!({ "sent": true })))
+}
+
 #[derive(Deserialize, Default)]
 pub(crate) struct MaintenancePayload {
     enabled: Option<bool>,

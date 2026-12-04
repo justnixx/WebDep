@@ -1341,6 +1341,16 @@
               <div class="log-line log-empty-placeholder"><span class="log-ts">--:--:--</span><span
                   class="log-lvl-info">Connecting to app log stream</span></div>
             </div>
+            <!-- Console: a line typed here goes to the app's stdin (runtime/console.rs) -->
+            <form class="log-console-input" id="log-console-form" autocomplete="off" hidden>
+              <div class="log-console-box">
+                <span class="log-console-prompt" aria-hidden="true">&gt;</span>
+                <input type="text" id="log-console-command" class="log-console-field" maxlength="1024"
+                  placeholder="Console command" aria-label="Console command" spellcheck="false">
+                <button type="submit" class="log-console-send press" id="log-console-send">Send</button>
+              </div>
+            </form>
+            <div class="log-console-note" id="log-console-note" hidden></div>
           </div>
         </section>
 

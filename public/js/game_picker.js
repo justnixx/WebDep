@@ -5,7 +5,8 @@
  */
 
 import { state, escapeHtml } from './state.js';
-import { GAMES, GAME_CATEGORIES, buildGame, supportsArch } from './games.js';
+import { GAMES, GAME_CATEGORIES, buildGame, supportsArch, gameIconName, gameMarkHtml } from './games.js';
+import { icon } from './icons.js';
 
 const byId = (id) => document.getElementById(id);
 let category = 'All';
@@ -25,11 +26,10 @@ function cardHtml(g) {
   const fits = supportsArch(g, arch);
   return `<button type="button" class="game-card${current?.id === g.id ? ' active' : ''}${fits ? '' : ' unsupported'}" role="option"
       aria-selected="${current?.id === g.id}" data-game="${escapeHtml(g.id)}">
-    <span class="game-card-name">${escapeHtml(g.name)}</span>
+    <span class="game-card-head"><span class="game-card-icon">${gameMarkHtml(g, 26)}</span><span class="game-card-name">${escapeHtml(g.name)}</span></span>
     <span class="game-card-blurb">${escapeHtml(g.blurb)}</span>
     <span class="game-card-tags">
       <span>${escapeHtml(g.protocol)} ${g.port}</span>
-      <span>${g.ramMb >= 1024 ? `${g.ramMb / 1024} GB` : `${g.ramMb} MB`} RAM</span>
       ${fits ? '' : '<span class="game-tag-warn">Not for this CPU</span>'}
     </span>
   </button>`;
@@ -67,7 +67,7 @@ function readVars() {
   return out;
 }
 
-/** Rebuilds the install/start commands and memory limit from the current settings. */
+/** Rebuilds the install/start commands from the current settings. */
 function rebuild() {
   if (!current) return;
   const built = buildGame(current, readVars());
@@ -75,8 +75,6 @@ function rebuild() {
   const start = byId('service-start-cmd');
   if (install) install.value = built.install;
   if (start) start.value = built.start;
-  const mem = byId('service-limit-memory');
-  if (mem && !mem.dataset.touched) mem.value = String(built.memoryLimitMb);
 }
 
 function checkArch() {
@@ -114,13 +112,18 @@ function selectGame(id) {
   }
 
   byId('service-game-panel').style.display = '';
-  byId('service-game-title').textContent = game.name;
+  byId('service-game-title').innerHTML = `${gameMarkHtml(game, 22)} <span>${escapeHtml(game.name)}</span>`;
   byId('service-game-meta').textContent = `${game.protocol} port ${game.port} · ${game.runtime} · ${game.ramMb >= 1024 ? `${game.ramMb / 1024} GB` : `${game.ramMb} MB`} RAM recommended`;
   byId('service-game-note').textContent = game.note || '';
   byId('service-game-vars').innerHTML = game.vars.map((v) => varField(v)).join('');
   rebuild();
   checkArch();
   renderGrid();
+}
+
+/** The catalog entry picked in the dialog, or null. */
+export function selectedGame() {
+  return current;
 }
 
 /** Base for the suggested port: the picked game's usual port, else the services default. */
@@ -154,8 +157,6 @@ export function hideGamePicker() {
   if (panel) panel.style.display = 'none';
   const vars = byId('service-game-vars');
   if (vars) vars.innerHTML = '';
-  const mem = byId('service-limit-memory');
-  if (mem) delete mem.dataset.touched;
 }
 
 byId('service-game-grid')?.addEventListener('click', (e) => {
@@ -174,8 +175,4 @@ byId('service-game-vars')?.addEventListener('change', rebuild);
 byId('service-node-id')?.addEventListener('change', () => {
   checkArch();
   if (byId('service-game-picker')?.style.display !== 'none') renderGrid();
-});
-// A memory limit typed by hand is kept when settings change (the field is rendered into this slot).
-byId('service-limits-slot')?.addEventListener('input', (e) => {
-  if (e.target.id === 'service-limit-memory') e.target.dataset.touched = '1';
 });

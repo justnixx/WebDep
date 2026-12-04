@@ -182,7 +182,9 @@ pub async fn spawn_project_process_pure(
     };
 
     cmd.current_dir(&work_dir);
-    cmd.stdin(Stdio::null());
+    // The console (console.rs) writes to the app's stdin: through the relay when there is one
+    // (the relay keeps the app's stdin), otherwise straight into this pipe.
+    cmd.stdin(if relay_socket.is_some() { Stdio::null() } else { Stdio::piped() });
     if relay_socket.is_some() {
         // The relay owns the app's pipes; nothing ties it to this process.
         cmd.stdout(Stdio::null());
@@ -327,7 +329,16 @@ pub async fn spawn_project_process_pure(
     #[cfg(unix)]
     if let Some(ref socket) = relay_socket {
         let attached = match super::relay::connect(socket, Duration::from_secs(5)).await {
-            Ok(stream) => super::relay::attach(stream, log_cb.clone(), pid_noter(&container.run_dir), exit_slot.clone()).await,
+            Ok(stream) => {
+                let (read_half, write_half) = stream.into_split();
+                let res = super::relay::attach(read_half, log_cb.clone(), pid_noter(&container.run_dir), exit_slot.clone()).await;
+                if let Ok((_, version)) = res {
+                    if version >= super::relay::CONSOLE_PROTOCOL {
+                        super::console::attach(&container.run_dir, write_half, super::console::Wire::Relay);
+                    }
+                }
+                res
+            }
             Err(e) => Err(e),
         };
         if let Err(e) = attached {
@@ -338,6 +349,10 @@ pub async fn spawn_project_process_pure(
                 "Could not read the app's output through its log relay ({e}). Set WEBDEP_LOG_RELAY=0 in .env to start apps without it."
             ));
         }
+    }
+
+    if let Some(stdin) = child.stdin.take() {
+        super::console::attach(&container.run_dir, stdin, super::console::Wire::Stdin);
     }
 
     if let Some(stdout) = child.stdout.take() {
@@ -432,8 +447,12 @@ pub async fn reattach_app(
             return None;
         }
         let stream = super::relay::connect(&socket, Duration::from_millis(500)).await.ok()?;
+        let (read_half, write_half) = stream.into_split();
         let exit: super::relay::ExitSlot = Arc::default();
-        let relay_pid = super::relay::attach(stream, log_cb, pid_noter(&container.run_dir), exit.clone()).await.ok()?;
+        let (relay_pid, version) = super::relay::attach(read_half, log_cb, pid_noter(&container.run_dir), exit.clone()).await.ok()?;
+        if version >= super::relay::CONSOLE_PROTOCOL {
+            super::console::attach(&container.run_dir, write_half, super::console::Wire::Relay);
+        }
         Some(AppProcess::reattached(relay_pid, exit))
     }
     #[cfg(not(unix))]

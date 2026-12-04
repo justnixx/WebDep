@@ -28,6 +28,7 @@ import {
   consumePendingViewStagger,
 } from './motion_ui.js';
 import { loadAppDependencies } from './dependencies.js';
+import { gameForType, gameIconName } from './games.js';
 
 // Icons for the icon-only workspace action buttons (rounded 24px line icons).
 const WS_ICON_PATHS = {
@@ -561,7 +562,10 @@ function renderWebsiteWorkspaceHeader() {
         let typeLabel = `${icon('server', { size: 14 })} Backend Service`;
         const pt = (p.project_type || '').toLowerCase();
         const sc = (p.start_cmd || '').toLowerCase();
-        if (pt === 'game') typeLabel = `${icon('gamepad', { size: 14 })} Game Server`;
+        if (isGameServer(p)) {
+          const game = gameForType(p.project_type);
+          typeLabel = `${icon(gameIconName(game), { size: 14 })} ${escapeHtml(game ? game.name : 'Game Server')}`;
+        }
         else if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java')) typeLabel = `${icon('java', { size: 14 })} Java Audio Server`;
         else if (pt.includes('python') || sc.includes('python') || sc.includes('.py')) typeLabel = `${icon('python', { size: 14 })} Python Daemon`;
         else if (pt.includes('rust') || sc.includes('cargo') || sc.includes('.rs')) typeLabel = `${icon('rust', { size: 14 })} Rust Daemon`;

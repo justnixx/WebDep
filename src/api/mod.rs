@@ -136,6 +136,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/projects/:id/start", post(start_project_handler))
         .route("/api/projects/:id/stop", post(stop_project_handler))
         .route("/api/projects/:id/restart", post(restart_project_handler))
+        .route("/api/projects/:id/console", post(console_command_handler))
         .route("/api/projects/:id/maintenance", post(toggle_maintenance_handler))
         .route("/api/projects/:id/releases", get(list_releases_handler).post(create_release_handler))
         .route("/api/projects/:id/releases/:release_id", delete(delete_release_handler))
@@ -266,6 +267,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/cluster/nodes/:id/modules/uninstall",
             post(uninstall_node_modules_handler),
+        )
+        .route(
+            "/api/cluster/nodes/:id/modules/update",
+            post(update_node_modules_handler),
         )
         .route("/api/cluster/fleet-update", post(fleet_update_handler))
         // Live App Shifting (`Move to Node`)

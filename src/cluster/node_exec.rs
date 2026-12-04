@@ -1473,6 +1473,21 @@ pub async fn execute_rpc(
                 Err(e) => err_resp(req_id, 500, e),
             }
         }
+        "project.console" => {
+            // A console line for an app on this node: written to its stdin (runtime/console.rs).
+            let Ok(p) = serde_json::from_value::<Project>(params["project"].clone()) else {
+                return err_resp(req_id, 400, "Invalid project payload");
+            };
+            let command = match crate::runtime::console::clean_command(params["command"].as_str().unwrap_or_default()) {
+                Ok(c) => c,
+                Err(e) => return err_resp(req_id, 400, e),
+            };
+            let container = ensure_container_in_data_dir(&exec.data_dir, &p, p.port.unwrap_or(3000));
+            match crate::runtime::console::send(&container.run_dir, &command) {
+                Ok(()) => ok_resp(req_id, json!({ "sent": true })),
+                Err(e) => err_resp(req_id, 409, e),
+            }
+        }
         "project.install" => {
             // Sent before a user Start/Restart: re-run the install step where the app runs.
             let Ok(p) = serde_json::from_value::<Project>(params["project"].clone()) else {
@@ -2266,7 +2281,14 @@ pub async fn execute_rpc(
             let p2p_port = exec.p2p_port.load(Ordering::Relaxed);
             let port_opt = if p2p_port > 0 { Some(p2p_port) } else { None };
             let custom = crate::cluster::modules::custom_modules_from_params(&params);
+            let refresh_index = params["refreshIndex"].as_bool().unwrap_or(false);
             let caps = tokio::task::spawn_blocking(move || {
+                if refresh_index {
+                    let pm = crate::cluster::modules::detect_package_manager();
+                    if let Err(e) = crate::cluster::module_updates::refresh_package_index(&pm, false) {
+                        tracing::warn!("Package index refresh failed: {e}");
+                    }
+                }
                 let mut c = detect_capabilities_with_p2p(port_opt);
                 crate::cluster::modules::merge_custom_statuses(&mut c.modules, &custom);
                 c
@@ -2348,7 +2370,10 @@ pub async fn execute_rpc(
                 Err(e) => err_resp(req_id, 500, format!("Module install worker panicked: {e}")),
             }
         }
-        "modules.uninstall" => {
+        // Uninstall and update share their shape: built-in ids go to the package manager, then
+        // the node re-detects its modules. Custom modules have no update path.
+        "modules.uninstall" | "modules.update" => {
+            let updating = op == "modules.update";
             let module_ids: Vec<String> = params["moduleIds"]
                 .as_array()
                 .map(|arr| {
@@ -2366,7 +2391,7 @@ pub async fn execute_rpc(
                 None,
                 "system",
                 "info",
-                &format!("Uninstalling VPS modules [{ids_log}]..."),
+                &format!("{} VPS modules [{ids_log}]...", if updating { "Updating" } else { "Uninstalling" }),
             );
             let custom = crate::cluster::modules::custom_modules_from_params(&params);
             let res = tokio::task::spawn_blocking(move || {
@@ -2375,10 +2400,14 @@ pub async fn execute_rpc(
                     .partition(|id| id.starts_with(crate::cluster::modules::CUSTOM_MODULE_PREFIX));
                 let mut results = if builtin_ids.is_empty() {
                     Vec::new()
+                } else if updating {
+                    crate::cluster::module_updates::update_node_modules_sync(&builtin_ids)
                 } else {
                     crate::cluster::modules::uninstall_node_modules_sync(&builtin_ids).0
                 };
-                results.extend(crate::cluster::modules::apply_custom_modules_sync(&custom, &custom_ids, false));
+                if !updating {
+                    results.extend(crate::cluster::modules::apply_custom_modules_sync(&custom, &custom_ids, false));
+                }
                 let mut caps = detect_capabilities_with_p2p(port_opt);
                 crate::cluster::modules::merge_custom_statuses(&mut caps.modules, &custom);
                 (results, caps)
@@ -2398,7 +2427,7 @@ pub async fn execute_rpc(
                         }),
                     )
                 }
-                Err(e) => err_resp(req_id, 500, format!("Module uninstall worker panicked: {e}")),
+                Err(e) => err_resp(req_id, 500, format!("Module {} worker panicked: {e}", if updating { "update" } else { "uninstall" })),
             }
         }
         other => err_resp(req_id, 404, format!("Unknown remote RPC op '{other}'")),

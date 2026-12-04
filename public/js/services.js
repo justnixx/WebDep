@@ -5,6 +5,7 @@
 
 import { icon } from './icons.js';
 import { state, escapeHtml, formatRelativeTime, setHtmlIfChanged, matchesNodeFilter, appNodeBadgeHtml, isGameServer } from './state.js';
+import { gameForType, gameIconName, gameMarkHtml } from './games.js';
 import { loadProjects } from './websites.js';
 import { openWebsiteWorkspace } from './workspace.js';
 import { consumePendingViewStagger, staggerElements } from './motion_ui.js';
@@ -201,9 +202,10 @@ function renderServiceCards(list) {
     let typeName = 'Backend Service';
     let iconColor = 'var(--text-main)';
 
-    if (pt === 'game') {
-      typeIconName = 'gamepad';
-      typeName = 'Game Server';
+    if (isGameServer(p)) {
+      const game = gameForType(p.project_type);
+      typeIconName = gameIconName(game);
+      typeName = game ? game.name : 'Game Server';
     } else if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java')) {
       typeIconName = 'java';
       typeName = 'Java Daemon';
@@ -250,7 +252,7 @@ function renderServiceCards(list) {
         <div class="project-card-header" style="min-height: 40px; display: flex; justify-content: space-between; align-items: center;">
           <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
             <div class="project-card-icon" style="color: ${iconColor};">
-              ${icon(typeIconName, { size: 28 })}
+              ${isGameServer(p) ? gameMarkHtml(gameForType(p.project_type), 28) : icon(typeIconName, { size: 28 })}
             </div>
             <div style="min-width: 0;">
               <div class="project-info-title" style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">

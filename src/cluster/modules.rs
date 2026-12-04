@@ -24,6 +24,12 @@ pub struct NodeModuleStatus {
     pub binary_path: String,
     #[serde(default)]
     pub details: String,
+    /// OS package that owns the binary (empty when it was not installed by a package manager).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub package: String,
+    /// Newer version the package manager offers for `package` (empty when up to date or unknown).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub update_available: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -303,6 +309,7 @@ impl NodeModuleStatus {
             version,
             binary_path: path.to_string_lossy().to_string(),
             details,
+            ..Default::default()
         }
     }
 
@@ -317,7 +324,7 @@ impl NodeModuleStatus {
     }
 }
 
-fn check_single_module(id: &str) -> NodeModuleStatus {
+pub(super) fn check_single_module(id: &str) -> NodeModuleStatus {
     match id {
         "unrar" => {
             if let Some(p) = find_command_path("unrar") {
@@ -352,6 +359,7 @@ fn check_single_module(id: &str) -> NodeModuleStatus {
                     version: String::new(),
                     binary_path: String::new(),
                     details: "Neither unrar nor unar found".to_string(),
+                    ..Default::default()
                 }
             }
         }
@@ -438,6 +446,7 @@ fn check_single_module(id: &str) -> NodeModuleStatus {
                     } else {
                         format!("Python installed, missing {}", missing.join(" & "))
                     },
+                    ..Default::default()
                 }
             } else {
                 NodeModuleStatus::missing(id, "python3 / pip / venv not found".to_string())
@@ -558,10 +567,11 @@ fn check_single_module(id: &str) -> NodeModuleStatus {
 
 pub fn detect_node_modules_sync() -> NodeModulesSnapshot {
     let pm = detect_package_manager();
-    let modules = module_catalog()
+    let mut modules: Vec<NodeModuleStatus> = module_catalog()
         .into_iter()
         .map(|entry| check_single_module(&entry.id))
         .collect();
+    super::module_updates::fill_updates(&pm, &mut modules);
     NodeModulesSnapshot {
         package_manager: pm,
         modules,
@@ -569,7 +579,7 @@ pub fn detect_node_modules_sync() -> NodeModulesSnapshot {
 }
 
 #[cfg(unix)]
-fn is_effective_root() -> bool {
+pub(super) fn is_effective_root() -> bool {
     Command::new("id")
         .arg("-u")
         .stdin(Stdio::null())
@@ -581,7 +591,7 @@ fn is_effective_root() -> bool {
 }
 
 #[cfg(unix)]
-fn run_pkg_cmd(
+pub(super) fn run_pkg_cmd(
     use_sudo: bool,
     program: &str,
     args: &[&str],

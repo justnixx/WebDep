@@ -886,7 +886,8 @@ window.copyIpChip = copyIpChip;
 
 /** A game server: a service created from the Game Server catalog. Listed under Games, not Services. */
 function isGameServer(p) {
-  return p?.project_kind === 'service' && p?.project_type === 'game';
+  const t = p?.project_type || '';
+  return p?.project_kind === 'service' && (t === 'game' || t.startsWith('game:'));
 }
 
 export {

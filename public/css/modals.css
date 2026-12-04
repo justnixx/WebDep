@@ -201,3 +201,13 @@
   cursor: pointer;
 }
 .game-cmds-toggle:hover { text-decoration: underline; }
+
+/* Game icons (games.js: original glyph tiles registered with the panel's coloured icons) */
+.game-card-head { display: flex; align-items: center; gap: 8px; }
+.game-card-icon { flex-shrink: 0; border-radius: 7px; }
+#service-game-title { display: inline-flex; align-items: center; gap: 8px; }
+#service-game-title svg { border-radius: 6px; }
+
+/* Official game logos (games.js) as the square mark */
+.game-card-icon { display: inline-flex; flex-shrink: 0; }
+.game-mark-img { border-radius: 6px; object-fit: contain; background: var(--ink-2); }

@@ -112,3 +112,30 @@ fn a_new_reader_replaces_the_old_one() {
     assert_eq!(next(&mut second)["t"], "exit");
     assert_eq!(wait_exit(&mut relay).code(), Some(0));
 }
+
+#[test]
+fn console_lines_reach_the_app_and_survive_a_reconnect() {
+    use std::io::Write;
+    let sock = socket("console");
+    // The app echoes every stdin line back, then exits on "quit".
+    let mut relay = start(&sock, r#"while read l; do echo "got $l"; [ "$l" = quit ] && exit 0; done"#);
+
+    let mut r = connect(&sock);
+    let hello = next(&mut r);
+    assert_eq!(hello["t"], "hello");
+    assert!(hello["v"].as_u64().unwrap() >= 2, "relay protocol with console input");
+    writeln!(r.get_mut(), r#"{{"t":"in","l":"say hi"}}"#).unwrap();
+    let line = next(&mut r);
+    assert_eq!((line["t"].as_str(), line["l"].as_str()), (Some("out"), Some("got say hi")));
+
+    // A new panel connection (after a panel restart) can still type into the same app.
+    drop(r);
+    let mut r = connect(&sock);
+    assert_eq!(next(&mut r)["t"], "hello");
+    writeln!(r.get_mut(), r#"{{"t":"in","l":"quit"}}"#).unwrap();
+    let line = next(&mut r);
+    assert_eq!(line["l"], "got quit");
+    assert_eq!(next(&mut r)["t"], "exit");
+    assert!(wait_exit(&mut relay).success());
+    let _ = std::fs::remove_file(&sock);
+}

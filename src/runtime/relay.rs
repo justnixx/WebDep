@@ -13,6 +13,8 @@
 //!
 //! Wire format, relay to panel, one JSON object per line (see [`Msg`]):
 //! `hello` once per connection, then `out`/`err` lines, `dropped` counts and finally `exit`.
+//! Panel to relay (protocol 2+): `in` lines, written to the app's stdin (the console, see
+//! console.rs). Relays from protocol 1 never read the connection, so the panel only sends to 2+.
 //!
 //! `WEBDEP_LOG_RELAY=0` turns it off (apps are then piped straight into the panel, as before).
 //! Windows always pipes straight into the panel.
@@ -38,7 +40,9 @@ pub const QUEUE_LINES: usize = 1000;
 pub const MAX_LINE_BYTES: usize = 16 * 1024;
 /// How long a relay waits after its app exited for the panel to collect the end of the output.
 pub const LINGER_AFTER_EXIT: Duration = Duration::from_secs(120);
-const PROTOCOL_VERSION: u32 = 1;
+const PROTOCOL_VERSION: u32 = 2;
+/// First protocol version whose relays pass `in` lines to the app's stdin.
+pub const CONSOLE_PROTOCOL: u32 = 2;
 /// Unix socket paths are limited to about 108 bytes; stay well under it.
 const MAX_SOCKET_PATH: usize = 100;
 
@@ -52,6 +56,8 @@ pub enum Msg {
     /// This many lines were dropped because the panel was away and the queue was full.
     Dropped { n: u64 },
     Exit { code: Option<i32>, signal: Option<i32> },
+    /// Panel to relay: a console line for the app's stdin.
+    In { l: String },
 }
 
 /// Whether apps should be started through the relay. Never in unit tests: the relay is this
@@ -273,10 +279,10 @@ impl AppProcess {
 /// Called for each line: (channel, level, message), as the panel's log callback.
 pub type LogCb = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 
-/// Reads a relay connection: waits for `hello` (returning the relay's pid), then passes every
-/// line to `log_cb` in a background task and records the exit in `exit`. `on_out` sees each
-/// stdout line too (the panel uses it to notice child pids the app prints).
-pub async fn attach<R>(reader: R, log_cb: LogCb, on_out: Arc<dyn Fn(&str) + Send + Sync>, exit: ExitSlot) -> std::io::Result<u32>
+/// Reads a relay connection: waits for `hello` (returning the relay's pid and protocol version),
+/// then passes every line to `log_cb` in a background task and records the exit in `exit`.
+/// `on_out` sees each stdout line too (the panel uses it to notice child pids the app prints).
+pub async fn attach<R>(reader: R, log_cb: LogCb, on_out: Arc<dyn Fn(&str) + Send + Sync>, exit: ExitSlot) -> std::io::Result<(u32, u32)>
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
@@ -285,8 +291,8 @@ where
         .await
         .map_err(|_| std::io::Error::other("the log relay did not answer"))??
         .ok_or_else(|| std::io::Error::other("the log relay closed the connection"))?;
-    let relay_pid = match serde_json::from_str::<Msg>(&first) {
-        Ok(Msg::Hello { relay_pid, .. }) => relay_pid,
+    let (relay_pid, version) = match serde_json::from_str::<Msg>(&first) {
+        Ok(Msg::Hello { relay_pid, v, .. }) => (relay_pid, v),
         _ => return Err(std::io::Error::other("unexpected first message from the log relay")),
     };
     tokio::spawn(async move {
@@ -306,11 +312,11 @@ where
                     *exit.lock().unwrap_or_else(|e| e.into_inner()) = Some(exit_status(code, signal));
                     break;
                 }
-                Ok(Msg::Hello { .. }) | Err(_) => {}
+                Ok(Msg::Hello { .. }) | Ok(Msg::In { .. }) | Err(_) => {}
             }
         }
     });
-    Ok(relay_pid)
+    Ok((relay_pid, version))
 }
 
 #[cfg(unix)]
@@ -321,6 +327,14 @@ mod unix {
     use super::*;
     use tokio::net::{UnixListener, UnixStream};
     use tokio::sync::Notify;
+
+    /// Stops the console reader of a connection when the connection task ends or is replaced.
+    struct AbortOnDrop(tokio::task::JoinHandle<()>);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
 
     /// Connects to a relay, retrying for up to `wait` while it starts.
     pub async fn connect(socket: &Path, wait: Duration) -> std::io::Result<UnixStream> {
@@ -374,8 +388,9 @@ mod unix {
         }
 
         let mut cmd = tokio::process::Command::new(&program[0]);
+        // stdin stays open for the console: the relay writes the panel's `in` lines into it.
         cmd.args(&program[1..])
-            .stdin(std::process::Stdio::null())
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(false);
@@ -399,6 +414,19 @@ mod unix {
         };
         let app_pid = child.id().unwrap_or(0);
         let relay_pid = std::process::id();
+
+        // Console: lines from any panel connection go to the app's stdin, in order.
+        let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        if let Some(mut stdin) = child.stdin.take() {
+            tokio::spawn(async move {
+                while let Some(line) = stdin_rx.recv().await {
+                    let data = format!("{line}\n");
+                    if stdin.write_all(data.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
 
         let queue = Arc::new(Mutex::new(Queue::default()));
         let wake = Arc::new(Notify::new());
@@ -441,6 +469,7 @@ mod unix {
         // One panel connection at a time; a new one replaces the old.
         let accept = {
             let (queue, wake, delivered) = (queue.clone(), wake.clone(), delivered.clone());
+            let stdin_tx = stdin_tx.clone();
             tokio::spawn(async move {
                 let mut current: Option<tokio::task::JoinHandle<()>> = None;
                 while let Ok((stream, _)) = listener.accept().await {
@@ -448,9 +477,20 @@ mod unix {
                         old.abort();
                     }
                     let (queue, conn_wake, delivered) = (queue.clone(), wake.clone(), delivered.clone());
+                    let stdin_tx = stdin_tx.clone();
                     current = Some(tokio::spawn(async move {
                         let wake = conn_wake;
-                        let mut stream = stream;
+                        let (read_half, mut stream) = stream.into_split();
+                        // Console lines from the panel, for as long as this connection lasts.
+                        let console = tokio::spawn(async move {
+                            let mut lines = BufReader::new(read_half).lines();
+                            while let Ok(Some(line)) = lines.next_line().await {
+                                if let Ok(Msg::In { l }) = serde_json::from_str::<Msg>(&line) {
+                                    let _ = stdin_tx.send(l);
+                                }
+                            }
+                        });
+                        let _console = AbortOnDrop(console);
                         let hello = Msg::Hello { v: PROTOCOL_VERSION, relay_pid, app_pid };
                         let line = format!("{}\n", serde_json::to_string(&hello).unwrap_or_default());
                         if stream.write_all(line.as_bytes()).await.is_err() {
@@ -595,7 +635,9 @@ mod tests {
         let log_cb: LogCb = Arc::new(move |ch, lvl, msg| s2.lock().unwrap().push(format!("{ch}/{lvl}/{msg}")));
         let on_out = Arc::new(move |l: &str| o2.lock().unwrap().push(l.to_string()));
         let exit: ExitSlot = Arc::default();
-        assert_eq!(attach(b, log_cb, on_out, exit.clone()).await.unwrap(), 4242);
+        let (relay_pid, version) = attach(b, log_cb, on_out, exit.clone()).await.unwrap();
+        assert_eq!(relay_pid, 4242);
+        assert_eq!(version, 1, "an old relay: the panel must not send it console lines");
         for _ in 0..50 {
             if exit.lock().unwrap().is_some() {
                 break;

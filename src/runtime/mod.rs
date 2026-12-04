@@ -11,6 +11,7 @@ pub mod limits;
 pub mod port;
 pub mod process;
 pub mod relay;
+pub mod console;
 pub mod tree;
 pub mod maintenance;
 pub mod supervisor;
