@@ -44,7 +44,31 @@ export function setServiceSourceMode(mode) {
   }
 }
 
+const SUBTITLES = {
+  service: '24/7 background daemon with automatic process supervision and environment secrets',
+  game: 'Pick a game. WebDep downloads it, keeps it updated and runs it 24/7.',
+};
+
+/**
+ * The dialog serves both services and game servers. Game mode hides everything that is about
+ * services (presets, Git source, domain) and keeps the generated commands behind a toggle.
+ */
+function setDialogMode(mode, { showCommands = false } = {}) {
+  const modal = document.getElementById('modal-service');
+  if (!modal) return;
+  modal.classList.toggle('is-game-mode', mode === 'game');
+  modal.classList.toggle('show-game-cmds', mode === 'game' && showCommands);
+  const sub = document.getElementById('modal-service-subtitle');
+  if (sub) sub.textContent = SUBTITLES[mode] || SUBTITLES.service;
+  const toggle = document.getElementById('service-game-cmds-toggle');
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', String(showCommands));
+    toggle.textContent = showCommands ? 'Hide install & start commands' : 'Show install & start commands';
+  }
+}
+
 export function openAddServiceModal() {
+  setDialogMode('service');
   const form = document.getElementById('service-form');
   if (form) form.reset();
   resetLimitFields('service');
@@ -100,6 +124,8 @@ export function openAddServiceModal() {
 /** New Service dialog opened straight on the game catalog (Games page). */
 export function openAddGameModal() {
   openAddServiceModal();
+  setDialogMode('game');
+  setServiceSourceMode('manual');
   applyServicePreset('game');
   const titleEl = document.getElementById('modal-service-title');
   if (titleEl) titleEl.textContent = 'Add Game Server';
@@ -190,13 +216,16 @@ export function openEditServiceModal(id) {
   if (!p) return;
   setLimitFieldsVisible('service', false);
   hideGamePicker();
+  const isGame = p.project_type === 'game';
+  // Editing a game server: its commands are what there is to edit, so show them.
+  setDialogMode(isGame ? 'game' : 'service', { showCommands: isGame });
 
   const idEl = document.getElementById('service-form-id');
   if (idEl) idEl.value = p.id;
   const titleEl = document.getElementById('modal-service-title');
-  if (titleEl) titleEl.textContent = 'Edit Backend Service';
+  if (titleEl) titleEl.textContent = isGame ? 'Edit Game Server' : 'Edit Backend Service';
   const saveBtn = document.getElementById('save-service-submit-btn');
-  if (saveBtn) saveBtn.textContent = 'Update Service';
+  if (saveBtn) saveBtn.textContent = isGame ? 'Update Game Server' : 'Update Service';
 
   const nameEl = document.getElementById('service-name');
   if (nameEl) nameEl.value = p.name || '';
@@ -325,7 +354,8 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
 
   let projectType = 'custom';
   const scLower = startCmd.toLowerCase();
-  if (!id && document.getElementById('service-preset-type')?.value === 'game') {
+  // Game mode covers creating from the catalog and editing an existing game server: both stay games.
+  if (document.getElementById('modal-service')?.classList.contains('is-game-mode')) {
     projectType = 'game';
   } else if (scLower.includes('lavalink') || scLower.includes('.jar')) {
     projectType = 'lavalink';
@@ -413,6 +443,11 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
 // Bind globals for inline HTML event handlers
 window.setServiceSourceMode = setServiceSourceMode;
 window.openAddGameModal = openAddGameModal;
+
+document.getElementById('service-game-cmds-toggle')?.addEventListener('click', () => {
+  const modal = document.getElementById('modal-service');
+  setDialogMode('game', { showCommands: !modal?.classList.contains('show-game-cmds') });
+});
 window.openAddServiceModal = openAddServiceModal;
 window.applyServicePreset = applyServicePreset;
 window.openEditServiceModal = openEditServiceModal;

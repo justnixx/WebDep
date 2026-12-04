@@ -44,7 +44,7 @@ function renderGrid() {
   const q = (byId('service-game-search')?.value || '').trim().toLowerCase();
   const list = GAMES.filter((g) => (category === 'All' || g.category === category)
     && (!q || `${g.name} ${g.blurb} ${g.category}`.toLowerCase().includes(q)));
-  grid.innerHTML = list.length ? list.map(cardHtml).join('') : '<p class="game-empty">No game matches that search.</p>';
+  grid.innerHTML = list.length ? list.map((g) => cardHtml(g)).join('') : '<p class="game-empty">No game matches that search.</p>';
 }
 
 function varField(v) {
@@ -117,7 +117,7 @@ function selectGame(id) {
   byId('service-game-title').textContent = game.name;
   byId('service-game-meta').textContent = `${game.protocol} port ${game.port} · ${game.runtime} · ${game.ramMb >= 1024 ? `${game.ramMb / 1024} GB` : `${game.ramMb} MB`} RAM recommended`;
   byId('service-game-note').textContent = game.note || '';
-  byId('service-game-vars').innerHTML = game.vars.map(varField).join('');
+  byId('service-game-vars').innerHTML = game.vars.map((v) => varField(v)).join('');
   rebuild();
   checkArch();
   renderGrid();

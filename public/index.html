@@ -2818,15 +2818,15 @@
       <div class="modal-header">
         <div>
           <h3 class="modal-title" id="modal-service-title">Add Backend Service</h3>
-          <div style="font-size: 11.5px; color: var(--text-dim); margin-top: 2px;">24/7 background daemon with automatic
+          <div id="modal-service-subtitle" style="font-size: 11.5px; color: var(--text-dim); margin-top: 2px;">24/7 background daemon with automatic
             process supervision and environment secrets</div>
         </div>
         <button class="modal-close" data-close-modal>&times;</button>
       </div>
       <div class="modal-body">
 
-        <!-- Service Template Preset Selector -->
-        <div style="margin-bottom: 12px;">
+        <!-- Service Template Preset Selector (services only; games use the catalog below) -->
+        <div class="svc-only" style="margin-bottom: 12px;">
           <span class="form-label" style="display: block; margin-bottom: 6px;">Service Template Preset</span>
           <div class="preset-selector preset-selector--single-row" id="service-preset-buttons">
             <button type="button" class="preset-chip active" data-service-preset="lavalink">Lavalink (Java)</button>
@@ -2834,7 +2834,6 @@
             <button type="button" class="preset-chip" data-service-preset="python-service">Python Service</button>
             <button type="button" class="preset-chip" data-service-preset="worker-py">Queue Worker</button>
             <button type="button" class="preset-chip" data-service-preset="custom">Custom Daemon</button>
-            <button type="button" class="preset-chip" data-service-preset="game">Game Server</button>
           </div>
         </div>
 
@@ -2847,8 +2846,8 @@
           <div class="game-grid" id="service-game-grid" role="listbox" aria-label="Games"></div>
         </div>
 
-        <!-- Deployment Source Selector (Manual File Upload vs GitHub Repo) -->
-        <div style="margin-bottom: 12px;">
+        <!-- Deployment Source Selector (Manual File Upload vs GitHub Repo); games always install themselves -->
+        <div class="svc-only" style="margin-bottom: 12px;">
           <span class="form-label" style="display: block; margin-bottom: 6px;">Deployment Source</span>
           <div style="display: flex; gap: 8px;">
             <button type="button" class="btn btn-secondary btn-sm active" id="service-source-mode-manual"
@@ -2866,7 +2865,7 @@
         </div>
 
         <!-- Informative note for manual file upload -->
-        <div id="service-manual-info-box"
+        <div id="service-manual-info-box" class="svc-only"
           style="background: rgba(238, 241, 247, 0.03); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; font-size: 12px; line-height: 1.45; color: var(--text-dim);">
           <strong style="color: var(--text-main);">Manual File Upload Mode:</strong> No Git repository required. Upload
           your application files, jar files, or scripts directly in the built-in <strong>Files</strong> tab after
@@ -2886,6 +2885,7 @@
             <div class="game-panel-note" id="service-game-note"></div>
             <div class="game-panel-warn" id="service-game-warn" style="display: none;"></div>
             <div class="game-vars" id="service-game-vars"></div>
+            <button type="button" class="game-cmds-toggle" id="service-game-cmds-toggle" aria-expanded="false">Show install &amp; start commands</button>
           </div>
 
           <!-- Row 1: Name & Branch -->
@@ -2918,8 +2918,8 @@
               <div id="service-git-credential-hint" style="font-size: 11px; color: var(--text-dim); margin-top: 4px;"></div>
           </div>
 
-          <!-- Row 3: Install & Start Commands -->
-          <div class="modal-grid-2"
+          <!-- Row 3: Install & Start Commands (for games: filled in by the catalog, shown on request) -->
+          <div class="modal-grid-2 svc-cmds"
             style="display: grid; grid-template-columns: 1fr 1.2fr; gap: 12px; margin-bottom: 12px;">
             <div class="form-group" style="margin-bottom: 0;">
               <label class="form-label" for="service-install-cmd">Install Command <span
@@ -2942,7 +2942,7 @@
               <input type="number" id="service-port" class="form-control" placeholder="Port" min="1"
                 max="65535" required>
             </div>
-            <div class="form-group" style="margin-bottom: 0;">
+            <div class="form-group svc-only" style="margin-bottom: 0;">
               <label class="form-label" for="service-domain">Custom Domain <span
                   style="color:var(--text-dim); font-weight:400;">(optional)</span></label>
               <input type="text" id="service-domain" class="form-control" placeholder="Domain name">
