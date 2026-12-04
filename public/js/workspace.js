@@ -558,7 +558,8 @@ function renderWebsiteWorkspaceHeader() {
         let typeLabel = `${icon('server', { size: 14 })} Backend Service`;
         const pt = (p.project_type || '').toLowerCase();
         const sc = (p.start_cmd || '').toLowerCase();
-        if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java')) typeLabel = `${icon('java', { size: 14 })} Java Audio Server`;
+        if (pt === 'game') typeLabel = `${icon('gamepad', { size: 14 })} Game Server`;
+        else if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java')) typeLabel = `${icon('java', { size: 14 })} Java Audio Server`;
         else if (pt.includes('python') || sc.includes('python') || sc.includes('.py')) typeLabel = `${icon('python', { size: 14 })} Python Daemon`;
         else if (pt.includes('rust') || sc.includes('cargo') || sc.includes('.rs')) typeLabel = `${icon('rust', { size: 14 })} Rust Daemon`;
         else if (pt.includes('go') || sc.includes('go run') || sc.includes('.go')) typeLabel = `${icon('go', { size: 14 })} Go Daemon`;

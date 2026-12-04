@@ -163,7 +163,10 @@ export function renderServicesList() {
     let typeName = 'Backend Service';
     let iconColor = 'var(--text-main)';
 
-    if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java')) {
+    if (pt === 'game') {
+      typeIconName = 'gamepad';
+      typeName = 'Game Server';
+    } else if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java')) {
       typeIconName = 'java';
       typeName = 'Java Daemon';
     } else if (pt.includes('python') || sc.includes('python') || sc.includes('.py')) {

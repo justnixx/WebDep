@@ -2790,7 +2790,17 @@
             <button type="button" class="preset-chip" data-service-preset="python-service">Python Service</button>
             <button type="button" class="preset-chip" data-service-preset="worker-py">Queue Worker</button>
             <button type="button" class="preset-chip" data-service-preset="custom">Custom Daemon</button>
+            <button type="button" class="preset-chip" data-service-preset="game">Game Server</button>
           </div>
+        </div>
+
+        <!-- Game server catalog (public/js/games.js): shown for the "Game Server" preset -->
+        <div id="service-game-picker" class="game-picker" style="display: none;">
+          <div class="game-picker-bar">
+            <input type="search" id="service-game-search" class="form-control" placeholder="Search games" aria-label="Search games">
+            <div class="game-picker-cats" id="service-game-cats" role="tablist" aria-label="Game categories"></div>
+          </div>
+          <div class="game-grid" id="service-game-grid" role="listbox" aria-label="Games"></div>
         </div>
 
         <!-- Deployment Source Selector (Manual File Upload vs GitHub Repo) -->
@@ -2822,6 +2832,17 @@
         <form id="service-form" autocomplete="off" onsubmit="return false;">
           <input type="hidden" id="service-form-id">
           <input type="hidden" id="service-preset-type" value="custom">
+
+          <!-- Selected game: what it needs, and its settings (rebuild the commands below) -->
+          <div id="service-game-panel" class="game-panel" style="display: none;">
+            <div class="game-panel-head">
+              <strong id="service-game-title"></strong>
+              <span class="game-panel-meta" id="service-game-meta"></span>
+            </div>
+            <div class="game-panel-note" id="service-game-note"></div>
+            <div class="game-panel-warn" id="service-game-warn" style="display: none;"></div>
+            <div class="game-vars" id="service-game-vars"></div>
+          </div>
 
           <!-- Row 1: Name & Branch -->
           <div id="service-name-branch-row" class="modal-grid-2"

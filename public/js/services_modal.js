@@ -7,6 +7,7 @@ import { state, escapeHtml, openModal, closeModal } from './state.js';
 import { readLimitFields, setLimitFieldsVisible, resetLimitFields } from './limits_fields.js';
 import { api, toast } from './api.js';
 import { initCredentialSelect, credentialForCreate, saveCredentialChoice, selectCredentialForRepo } from './git_connections.js';
+import { showGamePicker, hideGamePicker } from './game_picker.js';
 
 export function setServiceSourceMode(mode) {
   const hiddenInput = document.getElementById('service-source-mode');
@@ -112,6 +113,12 @@ export function applyServicePreset(preset) {
   const currentPort = portInput ? portInput.value : '';
   const getPort = window.getNextAvailablePort || ((p) => p);
 
+  if (preset === 'game') {
+    showGamePicker();
+    return;
+  }
+  hideGamePicker();
+
   switch (preset) {
     case 'lavalink':
       setServiceSourceMode('manual');
@@ -172,6 +179,7 @@ export function openEditServiceModal(id) {
   const p = state.projects.find((x) => x.id === id);
   if (!p) return;
   setLimitFieldsVisible('service', false);
+  hideGamePicker();
 
   const idEl = document.getElementById('service-form-id');
   if (idEl) idEl.value = p.id;
@@ -307,7 +315,9 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
 
   let projectType = 'custom';
   const scLower = startCmd.toLowerCase();
-  if (scLower.includes('lavalink') || scLower.includes('.jar')) {
+  if (!id && document.getElementById('service-preset-type')?.value === 'game') {
+    projectType = 'game';
+  } else if (scLower.includes('lavalink') || scLower.includes('.jar')) {
     projectType = 'lavalink';
   } else if (scLower.includes('python') || scLower.includes('.py')) {
     projectType = 'python';

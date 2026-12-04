@@ -29,14 +29,19 @@ pub struct FirewallTools {
     pub iptables: bool,
 }
 
-/// The commands that allow `allow` ports and remove WebDep's allow rules for `deny` ports.
-/// Pure (no I/O) so it can be tested anywhere. Each iptables delete is listed once; the
-/// executor repeats it until the rule is gone.
+/// Protocols every managed port is opened and closed for. Game servers often listen on UDP
+/// only; a UDP rule on a TCP-only app's port has nothing listening behind it, so the kernel
+/// simply refuses those packets.
+pub const FIREWALL_PROTOCOLS: [&str; 2] = ["tcp", "udp"];
+
+/// The commands that allow `allow` ports and remove WebDep's allow rules for `deny` ports, for
+/// both TCP and UDP. Pure (no I/O) so it can be tested anywhere. Each iptables delete is listed
+/// once; the executor repeats it until the rule is gone.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub fn plan_firewall_commands(tools: FirewallTools, allow: &[u16], deny: &[u16]) -> Vec<Vec<String>> {
     let mut cmds = Vec::new();
-    let rule = |p: u16| format!("{p}/tcp");
-    let ipt = |op: &str, p: u16| -> Vec<String> {
+    let rule = |p: u16, proto: &str| format!("{p}/{proto}");
+    let ipt = |op: &str, p: u16, proto: &str| -> Vec<String> {
         let mut v: Vec<String> = vec!["iptables".into(), op.into()];
         if op == "-I" {
             v.extend(["INPUT".to_string(), "1".to_string()]);
@@ -44,25 +49,29 @@ pub fn plan_firewall_commands(tools: FirewallTools, allow: &[u16], deny: &[u16])
             v.push("INPUT".into());
         }
         v.extend(
-            ["-p", "tcp", "--dport", &p.to_string(), "-m", "conntrack", "--ctstate", "NEW", "-j", "ACCEPT"]
+            ["-p", proto, "--dport", &p.to_string(), "-m", "conntrack", "--ctstate", "NEW", "-j", "ACCEPT"]
                 .iter()
                 .map(|s| s.to_string()),
         );
         v
     };
     for &p in allow {
-        if tools.ufw {
-            cmds.push(vec!["ufw".into(), "allow".into(), rule(p)]);
-        } else if tools.iptables {
-            cmds.push(ipt("-I", p));
+        for proto in FIREWALL_PROTOCOLS {
+            if tools.ufw {
+                cmds.push(vec!["ufw".into(), "allow".into(), rule(p, proto)]);
+            } else if tools.iptables {
+                cmds.push(ipt("-I", p, proto));
+            }
         }
     }
     for &p in deny {
-        if tools.ufw {
-            cmds.push(vec!["ufw".into(), "delete".into(), "allow".into(), rule(p)]);
-        }
-        if tools.iptables {
-            cmds.push(ipt("-D", p));
+        for proto in FIREWALL_PROTOCOLS {
+            if tools.ufw {
+                cmds.push(vec!["ufw".into(), "delete".into(), "allow".into(), rule(p, proto)]);
+            }
+            if tools.iptables {
+                cmds.push(ipt("-D", p, proto));
+            }
         }
     }
     cmds
@@ -153,8 +162,8 @@ pub fn sync_firewall_ports(allow: &[u16], deny: &[u16]) -> Result<(), String> {
 }
 
 impl Runtime {
-    /// Automatically open `port/tcp` in UFW and iptables on Linux so newly created servers/websites
-    /// are reachable without manual firewall commands.
+    /// Automatically open `port` (TCP and UDP) in UFW and iptables on Linux so newly created
+    /// servers, websites and game servers are reachable without manual firewall commands.
     pub fn allow_firewall_port(&self, port: u16, project_id: Option<i64>) {
         if port == 0 || !firewall_management_enabled() {
             return;
@@ -170,15 +179,21 @@ impl Runtime {
             let _ = &self.logs;
             let _ = project_id;
             std::thread::spawn(move || {
-                let cmd = format!(
-                    "(sudo -n ufw allow {p}/tcp >/dev/null 2>&1 || ufw allow {p}/tcp >/dev/null 2>&1 || true) && \
-                     (sudo -n iptables -C INPUT -p tcp --dport {p} -m conntrack --ctstate NEW -j ACCEPT >/dev/null 2>&1 || \
-                      sudo -n iptables -I INPUT 1 -p tcp --dport {p} -m conntrack --ctstate NEW -j ACCEPT >/dev/null 2>&1 || true)",
-                    p = port
-                );
+                let cmd = FIREWALL_PROTOCOLS
+                    .iter()
+                    .map(|proto| {
+                        format!(
+                            "(sudo -n ufw allow {p}/{proto} >/dev/null 2>&1 || ufw allow {p}/{proto} >/dev/null 2>&1 || true) && \
+                             (sudo -n iptables -C INPUT -p {proto} --dport {p} -m conntrack --ctstate NEW -j ACCEPT >/dev/null 2>&1 || \
+                              sudo -n iptables -I INPUT 1 -p {proto} --dport {p} -m conntrack --ctstate NEW -j ACCEPT >/dev/null 2>&1 || true)",
+                            p = port
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" && ");
                 if let Ok(out) = std::process::Command::new("sh").arg("-c").arg(&cmd).output() {
                     if out.status.success() {
-                        tracing::info!("Automatically allowed TCP port {}/tcp in UFW & iptables firewall", port);
+                        tracing::info!("Automatically allowed port {port} (TCP and UDP) in UFW & iptables firewall");
                     }
                 }
             });
@@ -191,45 +206,39 @@ impl Runtime {
 
 
     /// Find all OS process IDs currently listening on `port`.
+    /// Covers TCP listeners and UDP sockets: game servers often hold only a UDP port, and a
+    /// leftover one would otherwise block the app's next start.
     pub fn find_pids_on_port(port: u16) -> Vec<u32> {
         let mut pids = HashSet::new();
         let self_pid = std::process::id();
 
         #[cfg(windows)]
         {
-            if let Ok(out) = std::process::Command::new("netstat")
-                .args(["-ano", "-p", "TCP"])
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()
-            {
+            for proto in ["TCP", "UDP"] {
+                let Ok(out) = std::process::Command::new("netstat")
+                    .args(["-ano", "-p", proto])
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                else {
+                    continue;
+                };
                 let text = String::from_utf8_lossy(&out.stdout);
-                let port_suffix = format!(":{}", port);
-                for line in text.lines() {
-                    let parts: Vec<&str> = line.split_whitespace().collect();
-                    // Proto LocalAddress ForeignAddress State PID
-                    if parts.len() >= 5 && parts[3].eq_ignore_ascii_case("LISTENING") {
-                        let local_addr = parts[1];
-                        if local_addr.ends_with(&port_suffix) {
-                            if let Ok(pid) = parts[4].parse::<u32>() {
-                                if pid > 0 && pid != self_pid {
-                                    pids.insert(pid);
-                                }
-                            }
-                        }
-                    }
-                }
+                pids.extend(windows_netstat_owners(&text, port).into_iter().filter(|&p| p != self_pid));
             }
         }
 
         #[cfg(unix)]
         {
-            if let Ok(out) = std::process::Command::new("lsof")
-                .args(["-ti", &format!("tcp:{}", port)])
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()
-            {
+            for proto in ["tcp", "udp"] {
+                let Ok(out) = std::process::Command::new("lsof")
+                    .args(["-ti", &format!("{proto}:{port}")])
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                else {
+                    continue;
+                };
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines() {
                     if let Ok(pid) = line.trim().parse::<u32>() {
@@ -283,25 +292,63 @@ impl Runtime {
 
 }
 
+/// PIDs owning `port` in `netstat -ano` output: TCP rows in LISTENING state
+/// (`Proto Local Foreign State PID`) and UDP rows, which have no state (`Proto Local Foreign PID`).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_netstat_owners(text: &str, port: u16) -> Vec<u32> {
+    let suffix = format!(":{port}");
+    text.lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            let pid = match parts.as_slice() {
+                [proto, local, _, state, pid] if proto.eq_ignore_ascii_case("TCP") && state.eq_ignore_ascii_case("LISTENING") && local.ends_with(&suffix) => pid,
+                [proto, local, _, pid] if proto.eq_ignore_ascii_case("UDP") && local.ends_with(&suffix) => pid,
+                _ => return None,
+            };
+            pid.parse::<u32>().ok().filter(|&p| p > 0)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod firewall_plan_tests {
     use super::*;
 
     #[test]
+    fn netstat_owners_include_udp_sockets() {
+        let text = "  Proto  Local Address          Foreign Address        State           PID
+  TCP    0.0.0.0:25565          0.0.0.0:0              LISTENING       4100
+  TCP    10.0.0.2:25565         10.0.0.9:51000         ESTABLISHED     4100
+  TCP    0.0.0.0:255650         0.0.0.0:0              LISTENING       77
+  UDP    0.0.0.0:8211           *:*                                    5200
+  UDP    [::]:8211              *:*                                    5200";
+        assert_eq!(windows_netstat_owners(text, 25565), vec![4100]);
+        assert_eq!(windows_netstat_owners(text, 8211), vec![5200, 5200]);
+        assert!(windows_netstat_owners(text, 9999).is_empty());
+    }
+
+    #[test]
     fn ufw_hosts_use_ufw_and_also_clean_iptables_on_deny() {
         let cmds = plan_firewall_commands(FirewallTools { ufw: true, iptables: true }, &[9001], &[9002]);
         assert_eq!(cmds[0], vec!["ufw", "allow", "9001/tcp"]);
-        assert_eq!(cmds[1], vec!["ufw", "delete", "allow", "9002/tcp"]);
-        assert_eq!(cmds[2][0..3], ["iptables", "-D", "INPUT"]);
-        assert!(cmds[2].contains(&"9002".to_string()));
-        assert_eq!(cmds.len(), 3);
+        assert_eq!(cmds[1], vec!["ufw", "allow", "9001/udp"]);
+        assert_eq!(cmds[2], vec!["ufw", "delete", "allow", "9002/tcp"]);
+        assert_eq!(cmds[3][0..3], ["iptables", "-D", "INPUT"]);
+        assert!(cmds[3].contains(&"9002".to_string()) && cmds[3].contains(&"tcp".to_string()));
+        assert_eq!(cmds[4], vec!["ufw", "delete", "allow", "9002/udp"]);
+        assert!(cmds[5].contains(&"udp".to_string()));
+        assert_eq!(cmds.len(), 6);
     }
 
     #[test]
     fn iptables_only_hosts_insert_at_the_top() {
         let cmds = plan_firewall_commands(FirewallTools { ufw: false, iptables: true }, &[9001], &[]);
-        assert_eq!(cmds[0][0..4], ["iptables", "-I", "INPUT", "1"]);
-        assert!(cmds[0].ends_with(&["-j".to_string(), "ACCEPT".to_string()]));
+        assert_eq!(cmds.len(), 2, "one rule per protocol");
+        for (cmd, proto) in cmds.iter().zip(["tcp", "udp"]) {
+            assert_eq!(cmd[0..4], ["iptables", "-I", "INPUT", "1"]);
+            assert!(cmd.ends_with(&["-j".to_string(), "ACCEPT".to_string()]));
+            assert!(cmd.contains(&proto.to_string()));
+        }
     }
 
     #[test]
