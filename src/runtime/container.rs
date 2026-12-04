@@ -357,14 +357,11 @@ fn app_auth_encryption_key(container: &WebsiteContainer) -> String {
 }
 
 /// Write an app's generated `.env` readable by its owner only: it holds the app's secrets.
+/// Writes the app's `.env` (owner-only). The folder belongs to the app, whose code could have put
+/// a symlink there (`.env -> /etc/cron.d/x`): it is replaced, never written through (see fs_safe).
 pub async fn write_app_dotenv(path: &std::path::Path, body: String) {
-    if tokio::fs::write(path, body).await.is_ok() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await;
-        }
-    }
+    let path = path.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || crate::fs_safe::write_file(&path, body.as_bytes(), Some(0o600))).await;
 }
 
 pub fn build_container_env_pure(

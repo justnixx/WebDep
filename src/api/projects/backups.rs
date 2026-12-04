@@ -47,9 +47,11 @@ pub(crate) struct BackupItem {
     pub format: String,
 }
 
+/// Copies app files for a backup or a restore. Both sides can be folders the app's own code
+/// controls: symlinks are skipped in the source and never followed in the destination (fs_safe).
 pub(crate) fn copy_backup_files(src: &std::path::Path, dst: &std::path::Path) -> u64 {
     let mut total_bytes = 0u64;
-    if std::fs::create_dir_all(dst).is_err() {
+    if crate::fs_safe::make_real_dir(dst).is_err() {
         return 0;
     }
     if let Ok(entries) = std::fs::read_dir(src) {
@@ -71,7 +73,7 @@ pub(crate) fn copy_backup_files(src: &std::path::Path, dst: &std::path::Path) ->
             if meta.is_dir() {
                 total_bytes += copy_backup_files(&src_path, &dst_path);
             } else if meta.is_file() {
-                if let Ok(bytes) = std::fs::copy(&src_path, &dst_path) {
+                if let Ok(bytes) = crate::fs_safe::copy_one_file(&src_path, &dst_path) {
                     total_bytes += bytes;
                 }
             }
@@ -213,14 +215,15 @@ pub(crate) async fn create_backup_handler(
     } else {
         let base_dir = std::path::PathBuf::from(&p.deploy_dir);
         let backup_dir = base_dir.join("backups").join(format!("backup-{}", ts));
-        let _ = tokio::fs::create_dir_all(&backup_dir).await;
+        // backups/ sits in the app's folder: make every level a real folder (no planted links).
+        let _ = crate::fs_safe::create_dirs_below(&base_dir, &backup_dir);
 
         let mut total_size = 0u64;
 
         // 1. Snapshot .env variables
         if let Ok(raw_env) = state.projects.export_raw_env(id).await {
             let env_path = backup_dir.join("backup.env");
-            if tokio::fs::write(&env_path, &raw_env).await.is_ok() {
+            if crate::fs_safe::write_file(&env_path, raw_env.as_bytes(), Some(0o600)).is_ok() {
                 total_size += raw_env.len() as u64;
             }
         }
@@ -234,7 +237,9 @@ pub(crate) async fn create_backup_handler(
             } else {
                 base_dir.clone()
             };
-            if src_dir.exists() {
+            // `current` is a link the app's own code can repoint: never back up what lies outside
+            // its folder (a backup is readable by the app).
+            if let Some(src_dir) = crate::fs_safe::resolve_within(&base_dir, &src_dir).ok().filter(|d| d.exists()) {
                 let dst_dir = backup_dir.join("files");
                 total_size += tokio::task::spawn_blocking(move || copy_backup_files(&src_dir, &dst_dir))
                     .await
@@ -560,7 +565,9 @@ pub(crate) async fn restore_backup_handler(
             } else {
                 PathBuf::from(&target_deploy_dir).join("current")
             };
-            let _ = tokio::fs::create_dir_all(&target_dir).await;
+            // `current` may be a link the app repointed: restore only inside its folder.
+            let target_dir = crate::fs_safe::real_dir_within(std::path::Path::new(&target_deploy_dir), &target_dir)
+                .map_err(|e| (StatusCode::FORBIDDEN, format!("Restore refused: {e}")))?;
             let src_files = if p.project_kind == "service" && tmp_unpack.join("files/app").exists() {
                 tmp_unpack.join("files/app")
             } else if tmp_unpack.join("files").exists() {

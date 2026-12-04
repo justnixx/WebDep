@@ -440,14 +440,13 @@ pub(crate) async fn write_link_env(
     if p.project_kind == "service" {
         let dotenv_path = service_dotenv_path(p);
         if dotenv_path.exists() {
-            if let Ok(content) = tokio::fs::read_to_string(&dotenv_path).await {
+            // The app's folder: never follow a symlink it planted (see fs_safe).
+            if let Ok(content) = crate::fs_safe::read_to_string(&dotenv_path) {
                 let mut lines = strip_linked_db_env_lines(&content);
                 for (key, val, _) in &entries {
                     lines.push(format!("{}={}", key, val));
                 }
-                let _ = tokio::fs::write(&dotenv_path, lines.join("
-") + "
-").await;
+                let _ = crate::fs_safe::write_file(&dotenv_path, (lines.join("\n") + "\n").as_bytes(), Some(0o600));
             }
         }
     }
@@ -508,10 +507,10 @@ pub(crate) async fn unlink_database_handler(
         if p.project_kind == "service" {
             let dotenv_path = service_dotenv_path(p);
             if dotenv_path.exists() {
-                if let Ok(content) = tokio::fs::read_to_string(&dotenv_path).await {
+                if let Ok(content) = crate::fs_safe::read_to_string(&dotenv_path) {
                     let lines = strip_linked_db_env_lines(&content);
                     let out = if lines.is_empty() { String::new() } else { lines.join("\n") + "\n" };
-                    let _ = tokio::fs::write(&dotenv_path, out).await;
+                    let _ = crate::fs_safe::write_file(&dotenv_path, out.as_bytes(), Some(0o600));
                 }
             }
         }

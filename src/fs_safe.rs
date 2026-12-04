@@ -38,6 +38,119 @@ pub fn copy_tree(src: &Path, dst: &Path, skip_git: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Writes `bytes` to the file `path` (created or replaced). A symlink or folder in its place is
+/// removed, not followed. `mode` sets the permissions (e.g. 0o600 for secrets) on Unix.
+pub fn write_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
+    use std::io::Write;
+    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
+        remove_entry(path)?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+        if let Some(m) = mode {
+            options.mode(m);
+        }
+    }
+    let mut f = options.open(path)?;
+    f.write_all(bytes)?;
+    #[cfg(unix)]
+    if let Some(m) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        // `mode` above only applies to new files: set it on the open file, never through a path.
+        f.set_permissions(fs::Permissions::from_mode(m))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    Ok(())
+}
+
+/// Reads the regular file `path` as text, refusing a symlink (which could point at any file root
+/// can read, such as `/etc/shadow` or the panel's own secrets).
+pub fn read_to_string(path: &Path) -> io::Result<String> {
+    use std::io::Read;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut f = options.open(path)?;
+    if !f.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    let mut s = String::new();
+    f.read_to_string(&mut s)?;
+    Ok(s)
+}
+
+/// Creates `target` and every folder between it and `base` as real folders: a symlink or file at
+/// any level below `base` is removed instead of followed. `base` itself must be trusted (its
+/// parents are not writable by apps). `target` must be inside `base`.
+pub fn create_dirs_below(base: &Path, target: &Path) -> io::Result<()> {
+    let rel = target
+        .strip_prefix(base)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "folder is outside its base"))?;
+    ensure_real_dir(base)?;
+    let mut cur = base.to_path_buf();
+    for part in rel.components() {
+        match part {
+            std::path::Component::Normal(p) => cur.push(p),
+            std::path::Component::CurDir => continue,
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "unexpected path part")),
+        }
+        ensure_real_dir(&cur)?;
+    }
+    Ok(())
+}
+
+/// `path` with symlinks resolved, when that real location is inside `base` (also resolved);
+/// otherwise an error. A missing `path` resolves to itself (nothing to follow yet).
+pub fn resolve_within(base: &Path, path: &Path) -> io::Result<std::path::PathBuf> {
+    let real_base = fs::canonicalize(base)?;
+    let real = match fs::canonicalize(path) {
+        Ok(r) => r,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(path.to_path_buf()),
+        Err(e) => return Err(e),
+    };
+    if real.starts_with(&real_base) {
+        Ok(real)
+    } else {
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} points outside {}", path.display(), base.display())))
+    }
+}
+
+/// The folder to read or write at `path`: when something exists there (a folder, or a link such
+/// as the panel's own `current -> releases/rel-N`), its real location, but only if that is inside
+/// `base`; when nothing does, `path` created as real folders below `base`.
+pub fn real_dir_within(base: &Path, path: &Path) -> io::Result<std::path::PathBuf> {
+    if fs::symlink_metadata(path).is_ok() {
+        let real = resolve_within(base, path)?;
+        if !fs::metadata(&real)?.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a folder", path.display())));
+        }
+        Ok(real)
+    } else {
+        create_dirs_below(base, path)?;
+        Ok(path.to_path_buf())
+    }
+}
+
+/// Copies one regular file to `to`, replacing (not following) a symlink there.
+pub fn copy_one_file(from: &Path, to: &Path) -> io::Result<u64> {
+    copy_file(from, to)?;
+    fs::metadata(to).map(|m| m.len())
+}
+
+/// Makes `p` a real folder (see `ensure_real_dir`), for callers that walk trees themselves.
+pub fn make_real_dir(p: &Path) -> io::Result<()> {
+    ensure_real_dir(p)
+}
+
 /// Removes whatever sits at `p` without following it (a symlink is removed, not its target).
 fn remove_entry(p: &Path) -> io::Result<()> {
     match fs::symlink_metadata(p) {
@@ -144,5 +257,36 @@ mod tests {
         assert_eq!(fs::read_to_string(dst.join("index.js")).unwrap(), "deployed");
         assert!(fs::symlink_metadata(dst.join("lib")).unwrap().is_dir(), "the folder link was replaced by a real folder");
         assert!(fs::symlink_metadata(dst.join("leak")).unwrap().file_type().is_symlink(), "links are copied as links, not read");
+    }
+
+    #[test]
+    fn writes_reads_and_creates_folders_below_a_base() {
+        let base = tmp("base3");
+        create_dirs_below(&base, &base.join("a/b")).unwrap();
+        write_file(&base.join("a/b/.env"), b"K=1\n", Some(0o600)).unwrap();
+        assert_eq!(read_to_string(&base.join("a/b/.env")).unwrap(), "K=1\n");
+        assert!(create_dirs_below(&base, &std::env::temp_dir()).is_err(), "outside the base");
+        assert_eq!(resolve_within(&base, &base.join("a")).unwrap(), fs::canonicalize(base.join("a")).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_planted_by_an_app_are_not_followed() {
+        use std::os::unix::fs::symlink;
+        let (base, outside) = (tmp("base4"), tmp("outside4"));
+        fs::write(outside.join("shadow"), "root:secret").unwrap();
+        // .env -> a file outside: writing replaces the link, reading refuses it.
+        symlink(outside.join("shadow"), base.join(".env")).unwrap();
+        assert!(read_to_string(&base.join(".env")).is_err());
+        write_file(&base.join(".env"), b"PORT=1\n", Some(0o600)).unwrap();
+        assert_eq!(fs::read_to_string(outside.join("shadow")).unwrap(), "root:secret");
+        // backups -> a folder outside: folders are made real instead of followed.
+        symlink(&outside, base.join("backups")).unwrap();
+        create_dirs_below(&base, &base.join("backups/backup-1")).unwrap();
+        assert!(fs::symlink_metadata(base.join("backups")).unwrap().is_dir());
+        assert!(!outside.join("backup-1").exists());
+        // current -> outside: not a place to restore into.
+        symlink(&outside, base.join("current")).unwrap();
+        assert!(resolve_within(&base, &base.join("current")).is_err());
     }
 }

@@ -1224,9 +1224,10 @@ pub async fn execute_rpc(
             let ts = now_secs();
             let base_dir = PathBuf::from(&p.deploy_dir);
             let backup_dir = base_dir.join("backups").join(format!("backup-{ts}"));
-            let _ = tokio::fs::create_dir_all(&backup_dir).await;
+            // backups/ sits in the app's folder: real folders only, never through a planted link.
+            let _ = crate::fs_safe::create_dirs_below(&base_dir, &backup_dir);
             let mut total_size = 0u64;
-            if !raw_env.is_empty() && tokio::fs::write(backup_dir.join("backup.env"), raw_env).await.is_ok() {
+            if !raw_env.is_empty() && crate::fs_safe::write_file(&backup_dir.join("backup.env"), raw_env.as_bytes(), Some(0o600)).is_ok() {
                 total_size += raw_env.len() as u64;
             }
             if kind != "env-only" {
@@ -1237,7 +1238,9 @@ pub async fn execute_rpc(
                 } else {
                     base_dir.clone()
                 };
-                if src_dir.exists() {
+                // `current` is a link the app's own code can repoint: never back up what lies outside
+                // its folder (a backup is readable by the app).
+                if let Some(src_dir) = crate::fs_safe::resolve_within(&base_dir, &src_dir).ok().filter(|d| d.exists()) {
                     let dst_dir = backup_dir.join("files");
                     total_size += tokio::task::spawn_blocking(move || copy_backup_files(&src_dir, &dst_dir))
                         .await
@@ -1268,11 +1271,13 @@ pub async fn execute_rpc(
             };
             let backup_path = params["backupPath"].as_str().unwrap_or("");
             let b_dir = PathBuf::from(backup_path);
-            let raw_env = tokio::fs::read_to_string(b_dir.join("backup.env"))
-                .await
-                .unwrap_or_default();
+            let raw_env = crate::fs_safe::read_to_string(&b_dir.join("backup.env")).unwrap_or_default();
             let files_dir = b_dir.join("files");
-            let target_current = PathBuf::from(&p.deploy_dir).join("current");
+            // `current` may be a link the app repointed: restore only inside its folder.
+            let target_current = match crate::fs_safe::resolve_within(Path::new(&p.deploy_dir), &PathBuf::from(&p.deploy_dir).join("current")) {
+                Ok(t) => t,
+                Err(e) => return err_resp(req_id, 403, format!("Restore refused: {e}")),
+            };
             if files_dir.exists() && target_current.exists() {
                 let f_c = files_dir.clone();
                 let t_c = target_current.clone();
@@ -2156,7 +2161,10 @@ pub async fn execute_rpc(
             } else {
                 deploy_dir.join("current")
             };
-            let _ = tokio::fs::create_dir_all(&target_dir).await;
+            let target_dir = match crate::fs_safe::real_dir_within(&deploy_dir, &target_dir) {
+                Ok(t) => t,
+                Err(e) => return err_resp(req_id, 403, format!("Restore refused: {e}")),
+            };
             let src_files = if p.project_kind == "service" && tmp_dir.join("files/app").exists() {
                 tmp_dir.join("files/app")
             } else if tmp_dir.join("files").exists() {
@@ -2507,7 +2515,8 @@ async fn handle_files_write(req_id: String, params: Value) -> ClusterWsMessage {
     if let Some(parent) = file.parent() {
         let _ = tokio::fs::create_dir_all(parent).await;
     }
-    match tokio::fs::write(&file, content.as_bytes()).await {
+    // Never write through a symlink the app swapped in after the check (see fs_safe).
+    match crate::fs_safe::write_file(&file, content.as_bytes(), None) {
         Ok(()) => ok_resp(req_id, json!({ "ok": true })),
         Err(e) => err_resp(req_id, 500, e.to_string()),
     }
@@ -2683,7 +2692,7 @@ async fn handle_files_upload(req_id: String, params: Value) -> ClusterWsMessage 
                 Ok(b) => b,
                 Err(e) => return err_resp(req_id, 400, format!("Invalid base64 upload: {e}")),
             };
-            if let Err(e) = tokio::fs::write(&target_file, &bytes).await {
+            if let Err(e) = crate::fs_safe::write_file(&target_file, &bytes, None) {
                 return err_resp(req_id, 500, e.to_string());
             }
             uploaded.push(normalized);

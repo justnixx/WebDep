@@ -242,8 +242,8 @@ pub(crate) async fn write_file_in_root(
     if let Some(parent) = file.parent() {
         let _ = tokio::fs::create_dir_all(parent).await;
     }
-    tokio::fs::write(&file, payload.content.as_bytes())
-        .await
+    // The check above can race with the app's own code swapping in a symlink: never follow one.
+    crate::fs_safe::write_file(&file, payload.content.as_bytes(), None)
         .map_err(|e| crate::api::common::internal_err(&e))?;
     log_audit_project(
         state,
@@ -353,8 +353,7 @@ pub(crate) async fn upload_in_root(
             .bytes()
             .await
             .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-        tokio::fs::write(&target_file, &bytes)
-            .await
+        crate::fs_safe::write_file(&target_file, &bytes, None)
             .map_err(|e| crate::api::common::internal_err(&e))?;
         uploaded.push(normalized);
     }

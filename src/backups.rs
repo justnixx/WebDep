@@ -235,6 +235,8 @@ pub fn stage_archive(archive: &Path, work_dir: &Path, backup_id: i64, expected_f
     cleanup();
 
     let result = (|| {
+        // Under the app's folder: make the staging levels real folders before unpacking into them.
+        crate::fs_safe::create_dirs_below(work_dir, &extract).map_err(|e| format!("Couldn't prepare the restored files: {e}"))?;
         crate::cluster::archive::unpack_tar_gz_safe(archive, &extract)?;
         let files = extract.join("files");
         std::fs::create_dir_all(&files).map_err(|e| format!("Couldn't prepare the restored files: {e}"))?;
@@ -242,7 +244,7 @@ pub fn stage_archive(archive: &Path, work_dir: &Path, backup_id: i64, expected_f
         if found != expected_files {
             return Err(format!("The backup holds {found} file(s) but {expected_files} were recorded, so it can't be trusted."));
         }
-        let env = std::fs::read_to_string(extract.join("backup.env")).ok();
+        let env = crate::fs_safe::read_to_string(&extract.join("backup.env")).ok();
         std::fs::rename(&files, &new_root).map_err(|e| format!("Couldn't prepare the restored files: {e}"))?;
         Ok(Staged { new_root: new_root.clone(), env })
     })();
@@ -265,8 +267,12 @@ pub fn discard_staged(staged: &Staged) {
 /// Replaces `real_root` with the staged files. The old files are kept in `.pre-restore/` for
 /// undo; returns where. If the swap fails, the old files are put back.
 pub fn swap_in(real_root: &Path, new_root: &Path, work_dir: &Path, label: &str) -> Result<Option<PathBuf>, String> {
+    // `real_root` comes from following `current`, a link the app's own code can repoint
+    // (`current -> /etc`). Only ever move folders that really are inside the app's folder.
+    crate::fs_safe::resolve_within(work_dir, real_root)
+        .map_err(|e| format!("Restore refused: {e}. Nothing was changed."))?;
     let undo_dir = work_dir.join(UNDO_DIR);
-    std::fs::create_dir_all(&undo_dir).map_err(|e| format!("Couldn't prepare the undo folder: {e}"))?;
+    crate::fs_safe::create_dirs_below(work_dir, &undo_dir).map_err(|e| format!("Couldn't prepare the undo folder: {e}"))?;
     let ts = unix_secs();
     let mut undo = undo_dir.join(format!("{label}-{ts}"));
     let mut n = 0;
@@ -408,13 +414,14 @@ fn read_env_only(src: &RestoreSource, work: &Path, backup_id: i64) -> Result<Opt
             verify_archive(path, sha256)?;
             let extract = work.join(STAGE_DIR).join(format!("env-{backup_id}"));
             let _ = std::fs::remove_dir_all(&extract);
+            crate::fs_safe::create_dirs_below(work, &extract).map_err(|e| format!("Couldn't prepare the restore: {e}. Nothing was changed."))?;
             let env = crate::cluster::archive::unpack_tar_gz_safe(path, &extract)
-                .map(|_| std::fs::read_to_string(extract.join("backup.env")).ok())
+                .map(|_| crate::fs_safe::read_to_string(&extract.join("backup.env")).ok())
                 .map_err(|e| format!("{e} Nothing was changed."));
             let _ = std::fs::remove_dir_all(&extract);
             env
         }
-        RestoreSource::Dir { path } => Ok(std::fs::read_to_string(path.join("backup.env")).ok()),
+        RestoreSource::Dir { path } => Ok(crate::fs_safe::read_to_string(&path.join("backup.env")).ok()),
     }
 }
 
@@ -423,14 +430,16 @@ pub fn stage_dir(backup_dir: &Path, work: &Path, backup_id: i64) -> Result<Stage
     let files_dir = backup_dir.join("files");
     let new_root = work.join(STAGE_DIR).join(format!("new-{backup_id}"));
     let _ = std::fs::remove_dir_all(&new_root);
-    std::fs::create_dir_all(&new_root).map_err(|e| format!("Couldn't prepare the restored files: {e}. Nothing was changed."))?;
+    // Staging lives in the app's folder: no level of it may be a link the app planted.
+    crate::fs_safe::create_dirs_below(work, &new_root).map_err(|e| format!("Couldn't prepare the restored files: {e}. Nothing was changed."))?;
     crate::api::projects::backups::copy_backup_files(&files_dir, &new_root);
     let (expected, copied) = (count_files(&files_dir), count_files(&new_root));
     if expected != copied {
         let _ = std::fs::remove_dir_all(&new_root);
         return Err(format!("Only {copied} of the backup's {expected} files could be copied, so it can't be restored. Nothing was changed."));
     }
-    Ok(Staged { new_root, env: std::fs::read_to_string(backup_dir.join("backup.env")).ok() })
+    // A folder backup can sit in the app's folder too: a backup.env link must not be read as root.
+    Ok(Staged { new_root, env: crate::fs_safe::read_to_string(&backup_dir.join("backup.env")).ok() })
 }
 
 /// Restores an app's files from a backup: replaces them, never merges. The backup is proven good
