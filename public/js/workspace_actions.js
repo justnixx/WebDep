@@ -27,6 +27,7 @@ function renderLifecycleViewsNow() {
   state.lastWsBannerSig = null;
   if (state.currentView === 'projects' && window.renderProjectsList) window.renderProjectsList();
   if (state.currentView === 'services' && window.renderServicesList) window.renderServicesList();
+  if (state.currentView === 'games' && window.renderGamesList) window.renderGamesList();
   if (state.currentView === 'databases' && window.renderDatabasesList) window.renderDatabasesList();
   const wsTabs = window.WEBSITE_WORKSPACE_TABS || new Set(['overview', 'deployments', 'releases', 'env', 'files', 'domains', 'backups', 'logs', 'audit', 'settings']);
   if (wsTabs.has(state.currentView) && window.renderWebsiteWorkspaceHeader) {

@@ -323,6 +323,7 @@ fn is_spa_route_path(raw: &str) -> bool {
         "overview"
             | "projects"
             | "services"
+            | "games"
             | "databases"
             | "uptime"
             | "deployments"

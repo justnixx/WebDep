@@ -21,6 +21,7 @@ import {
   PRESETS,
   nodeLabel,
   appNodeBadgeHtml,
+  isGameServer,
 } from './state.js';
 import { api, toast } from './api.js';
 import { cleanDomainList } from './settings.js';
@@ -56,13 +57,16 @@ async function loadProjects(force = false) {
     }
 
     const websites = (state.projects || []).filter((p) => p.project_kind !== 'service');
-    const services = (state.projects || []).filter((p) => p.project_kind === 'service');
+    const services = (state.projects || []).filter((p) => p.project_kind === 'service' && !isGameServer(p));
+    const games = (state.projects || []).filter(isGameServer);
 
     const badgeEl = document.getElementById('badge-projects-count');
     if (badgeEl) badgeEl.textContent = websites.length;
 
     const badgeServicesEl = document.getElementById('badge-services-count');
     if (badgeServicesEl) badgeServicesEl.textContent = services.length;
+    const badgeGamesEl = document.getElementById('badge-games-count');
+    if (badgeGamesEl) badgeGamesEl.textContent = games.length;
 
     if (state.projects.length > 0 && !state.selectedProjectId) {
       state.selectedProjectId = state.projects[0].id;
@@ -724,7 +728,7 @@ async function deleteProject(id) {
     toast(`${delNounCap} "${name}" deleted.`, 'success');
     if (state.selectedProjectId === id) state.selectedProjectId = null;
     await loadProjects();
-    navigateTo(delIsService ? 'services' : 'projects');
+    navigateTo(isGameServer(delProj) ? 'games' : delIsService ? 'services' : 'projects');
   } catch (err) {
     toast(`Delete failed: ${err.message}`, 'error');
   }

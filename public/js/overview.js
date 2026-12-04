@@ -411,6 +411,7 @@ function getOverviewDomEls() {
   const els = {
     badgeWeb: document.getElementById('badge-projects-count'),
     badgeSvc: document.getElementById('badge-services-count'),
+    badgeGames: document.getElementById('badge-games-count'),
     badgeDb: document.getElementById('badge-databases-count'),
     cpuBar: document.getElementById('stat-cpu-bar'),
     cpuMeta: document.getElementById('stat-cpu-meta'),
@@ -701,17 +702,20 @@ async function loadOverview() {
     const m = data.monitor || {};
     let webCount = 0;
     let svcCount = 0;
+    let gameCount = 0;
     const dataProjects = Array.isArray(data.projects) ? data.projects : [];
     for (let i = 0; i < dataProjects.length; i++) {
       const p = dataProjects[i]?.project;
       if (!p) continue;
-      if (p.project_kind === 'service') svcCount++;
+      if (p.project_kind === 'service' && p.project_type === 'game') gameCount++;
+      else if (p.project_kind === 'service') svcCount++;
       else webCount++;
     }
 
     // Keep navigation sidebar counts updated immediately without extra network calls
     setElText(els.badgeWeb, String(webCount));
     setElText(els.badgeSvc, String(svcCount));
+    setElText(els.badgeGames, String(gameCount));
     if (els.badgeDb) {
       let dbCountFromResources = 0;
       if (Array.isArray(data.resources)) {
@@ -797,7 +801,7 @@ async function loadOverview() {
     }
 
     // Keep service pipelines synchronized with live telemetry & deployments
-    if (state.currentView === 'services') {
+    if (state.currentView === 'services' || state.currentView === 'games') {
       (state.projects || []).filter((p) => p.project_kind === 'service').forEach((p) => {
         if (typeof syncServiceCardPipeline === 'function') syncServiceCardPipeline(p);
       });

@@ -104,9 +104,9 @@ function selectGame(id) {
     nameEl.dispatchEvent(new Event('input'));
   }
   window.setServiceSourceMode?.('manual');
-  const editing = Boolean(byId('service-form-id')?.value);
-  const port = byId('service-port');
-  if (port && !editing) port.value = (window.getNextAvailablePort || ((p) => p))(game.port);
+  // Ask the panel, like every other preset: a free port from the node's port pool when it has
+  // one, otherwise the game's usual port (or the next free one after it).
+  if (!byId('service-form-id')?.value) void window.refreshSuggestedPort?.('service-port', 'service-node-id', game.port);
   const access = byId('service-access-mode');
   if (access) {
     access.value = 'public';
@@ -121,6 +121,11 @@ function selectGame(id) {
   rebuild();
   checkArch();
   renderGrid();
+}
+
+/** Base for the suggested port: the picked game's usual port, else the services default. */
+export function suggestedPortBase() {
+  return current ? current.port : 8000;
 }
 
 export function showGamePicker() {

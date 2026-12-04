@@ -7,7 +7,7 @@ import { state, escapeHtml, openModal, closeModal } from './state.js';
 import { readLimitFields, setLimitFieldsVisible, resetLimitFields } from './limits_fields.js';
 import { api, toast } from './api.js';
 import { initCredentialSelect, credentialForCreate, saveCredentialChoice, selectCredentialForRepo } from './git_connections.js';
-import { showGamePicker, hideGamePicker } from './game_picker.js';
+import { showGamePicker, hideGamePicker, suggestedPortBase } from './game_picker.js';
 
 export function setServiceSourceMode(mode) {
   const hiddenInput = document.getElementById('service-source-mode');
@@ -95,6 +95,16 @@ export function openAddServiceModal() {
   void window.refreshSuggestedPort?.('service-port', 'service-node-id', 8000);
   void initCredentialSelect('service-git-credential');
   openModal('modal-service');
+}
+
+/** New Service dialog opened straight on the game catalog (Games page). */
+export function openAddGameModal() {
+  openAddServiceModal();
+  applyServicePreset('game');
+  const titleEl = document.getElementById('modal-service-title');
+  if (titleEl) titleEl.textContent = 'Add Game Server';
+  const saveBtn = document.getElementById('save-service-submit-btn');
+  if (saveBtn) saveBtn.textContent = 'Create Game Server';
 }
 
 export function applyServicePreset(preset) {
@@ -378,7 +388,7 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
     } else {
       const res = await api('/api/projects', { method: 'POST', body: payload });
       targetId = res.project ? res.project.id : res.id;
-      toast(`Service "${payload.name}" created.`, 'success');
+      toast(`${projectType === 'game' ? 'Game server' : 'Service'} "${payload.name}" created.`, 'success');
       state.selectedProjectId = targetId;
     }
     closeModal('modal-service');
@@ -402,11 +412,12 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
 
 // Bind globals for inline HTML event handlers
 window.setServiceSourceMode = setServiceSourceMode;
+window.openAddGameModal = openAddGameModal;
 window.openAddServiceModal = openAddServiceModal;
 window.applyServicePreset = applyServicePreset;
 window.openEditServiceModal = openEditServiceModal;
 
 
 document.getElementById('service-node-id')?.addEventListener('change', () => {
-  if (!document.getElementById('service-form-id')?.value) void window.refreshSuggestedPort?.('service-port', 'service-node-id', 8000);
+  if (!document.getElementById('service-form-id')?.value) void window.refreshSuggestedPort?.('service-port', 'service-node-id', suggestedPortBase());
 });

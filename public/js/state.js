@@ -884,7 +884,13 @@ function renderPublicIpPill(ip, opts = {}) {
 
 window.copyIpChip = copyIpChip;
 
+/** A game server: a service created from the Game Server catalog. Listed under Games, not Services. */
+function isGameServer(p) {
+  return p?.project_kind === 'service' && p?.project_type === 'game';
+}
+
 export {
+  isGameServer,
   PAGE_SIZE,
   state,
   setHtmlIfChanged,

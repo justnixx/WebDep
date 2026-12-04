@@ -291,6 +291,17 @@
           <span>Services</span>
           <span class="nav-badge" id="badge-services-count">0</span>
         </a>
+        <a class="nav-item" data-view="games">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <line x1="6" x2="10" y1="12" y2="12"></line>
+            <line x1="8" x2="8" y1="10" y2="14"></line>
+            <line x1="15" x2="15.01" y1="13" y2="13"></line>
+            <line x1="18" x2="18.01" y1="11" y2="11"></line>
+            <rect width="20" height="12" x="2" y="6" rx="2"></rect>
+          </svg>
+          <span>Games</span>
+          <span class="nav-badge" id="badge-games-count">0</span>
+        </a>
         <a class="nav-item" data-view="databases">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
             <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
@@ -804,6 +815,39 @@
 
           <div class="projects-grid" id="services-cards-container">
             <!-- Dynamic service cards injected via JS -->
+          </div>
+        </section>
+
+        <!-- ==================== GAMES VIEW (game servers from the catalog) ==================== -->
+        <section id="view-games" class="view-section">
+          <div class="view-header">
+            <div class="view-title-group">
+              <h1>Game Servers</h1>
+              <p>Minecraft, Palworld, Valheim, Counter-Strike 2 and more, from a one-click catalog</p>
+            </div>
+            <div class="view-actions">
+              <div class="filter-pills" id="games-status-filters">
+                <button class="pill active" data-filter="all">All (<span
+                    id="games-filter-count-all">0</span>)</button>
+                <button class="pill" data-filter="running">Running (<span
+                    id="games-filter-count-running">0</span>)</button>
+                <button class="pill" data-filter="stopped">Stopped (<span
+                    id="games-filter-count-stopped">0</span>)</button>
+              </div>
+              <input type="text" id="games-search-input" class="form-control"
+                placeholder="Search game servers" style="width: 220px;" aria-label="Search game servers">
+              <button class="btn btn-primary" id="add-game-header-btn" onclick="openAddGameModal()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+                <span>New Game Server</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="projects-grid" id="games-cards-container">
+            <!-- Dynamic game server cards injected via JS -->
           </div>
         </section>
 

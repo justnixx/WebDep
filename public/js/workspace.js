@@ -14,6 +14,7 @@ import {
   escapeHtml,
   getSelectedProject,
   getSelectedDatabase,
+  isGameServer,
   isProjectOnline,
   isProjectMaintenance,
   isDatabaseRunning,
@@ -252,8 +253,8 @@ function updateBreadcrumbs() {
 
   const p = getSelectedProject();
   if (isInsideCard && p) {
-    const parentView = p.project_kind === 'service' ? 'services' : 'projects';
-    const parentLabel = p.project_kind === 'service' ? 'Services' : 'Websites';
+    const parentView = isGameServer(p) ? 'games' : p.project_kind === 'service' ? 'services' : 'projects';
+    const parentLabel = isGameServer(p) ? 'Games' : p.project_kind === 'service' ? 'Services' : 'Websites';
     secEl.innerHTML = `<span style="cursor:pointer; color:var(--text-muted);" onclick="navigateTo('${parentView}')">${parentLabel}</span> &rsaquo; <strong style="color:var(--text-main);">${escapeHtml(p.name)}</strong> &rsaquo; <span style="color:var(--accent-light);">${escapeHtml(tabLabels[state.currentView] || state.currentView)}</span>`;
   } else if (state.currentView === 'overview' && state.overviewInspectNodeId) {
     const nodeList = Array.isArray(state.overview?.nodes) && state.overview.nodes.length ? state.overview.nodes : (state.nodes || []);
@@ -265,6 +266,7 @@ function updateBreadcrumbs() {
       overview: 'System Overview',
       projects: 'Hosted Websites',
       services: 'Backend Services',
+      games: 'Game Servers',
       databases: 'Managed Databases',
       uptime: 'Uptime',
       nodes: 'Cluster Nodes',
@@ -518,10 +520,11 @@ function renderWebsiteWorkspaceHeader() {
   const backCrumb = document.querySelector('.ws-back-crumb');
   if (backCrumb) {
     if (isService) {
-      backCrumb.setAttribute('onclick', "navigateTo('services')");
-      backCrumb.setAttribute('title', 'Back to Backend Services');
+      const game = isGameServer(p);
+      backCrumb.setAttribute('onclick', game ? "navigateTo('games')" : "navigateTo('services')");
+      backCrumb.setAttribute('title', game ? 'Back to Game Servers' : 'Back to Backend Services');
       const s = backCrumb.querySelector('span');
-      if (s) s.textContent = 'Services';
+      if (s) s.textContent = game ? 'Games' : 'Services';
     } else {
       backCrumb.setAttribute('onclick', "navigateTo('projects')");
       backCrumb.setAttribute('title', 'Back to Hosted Websites');
@@ -822,7 +825,7 @@ function renderCurrentView() {
       activeSidebarView = 'databases';
     } else {
       const curP = getSelectedProject();
-      activeSidebarView = (curP && curP.project_kind === 'service') ? 'services' : 'projects';
+      activeSidebarView = isGameServer(curP) ? 'games' : (curP && curP.project_kind === 'service') ? 'services' : 'projects';
     }
   }
   document.querySelectorAll('.nav-item, .user-snippet[data-view]').forEach((item) => {
@@ -853,6 +856,7 @@ function renderCurrentView() {
     case 'overview': void loadOverview(); break;
     case 'projects': void loadProjectsView(); break;
     case 'services': void loadServicesView(); break;
+    case 'games': if (window.loadGamesView) void window.loadGamesView(); break;
     case 'databases': void loadDatabasesView(); break;
     case 'uptime': if (window.loadUptimeView) void window.loadUptimeView(); break;
     case 'github': void loadGithubView(); break;

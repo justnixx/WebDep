@@ -18,7 +18,7 @@ import { initAuth } from './js/auth.js';
 // Domain Views & Subsystems
 import { loadOverview } from './js/overview.js';
 import { loadProjects, renderProjectsList, openAddWebsiteModal } from './js/websites.js';
-import { renderServicesList } from './js/services.js';
+import { renderServicesList, renderGamesList } from './js/services.js';
 import { navigateTo, renderCurrentView, renderWebsiteWorkspaceHeader } from './js/workspace.js';
 import { loadDatabases, renderDatabasesList } from './js/databases.js';
 import { loadDeploymentsView, loadReleasesView, loadBackupsView, loadRollbacksView, waterPipelines } from './js/deployments.js';
@@ -66,6 +66,8 @@ async function pollTick() {
       if (window.loadUptimeView) await window.loadUptimeView();
     } else if (state.currentView === 'services') {
       renderServicesList();
+    } else if (state.currentView === 'games') {
+      renderGamesList();
     } else if (state.currentView === 'projects') {
       renderProjectsList();
     } else if (state.currentView === 'deployments') {

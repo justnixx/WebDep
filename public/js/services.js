@@ -4,7 +4,7 @@
  */
 
 import { icon } from './icons.js';
-import { state, escapeHtml, formatRelativeTime, setHtmlIfChanged, matchesNodeFilter, appNodeBadgeHtml } from './state.js';
+import { state, escapeHtml, formatRelativeTime, setHtmlIfChanged, matchesNodeFilter, appNodeBadgeHtml, isGameServer } from './state.js';
 import { loadProjects } from './websites.js';
 import { openWebsiteWorkspace } from './workspace.js';
 import { consumePendingViewStagger, staggerElements } from './motion_ui.js';
@@ -17,6 +17,13 @@ export async function loadServicesView() {
     await loadProjects();
   }
   renderServicesList();
+}
+
+export async function loadGamesView() {
+  if (typeof loadProjects === 'function') {
+    await loadProjects();
+  }
+  renderGamesList();
 }
 
 export function renderSingleServicePipeline(serviceId, currentStage, currentStatus, detailText = '') {
@@ -90,32 +97,63 @@ export function syncServiceCardPipeline(p) {
   }
 }
 
+/** The two card lists built from services: Services (daemons, bots, workers) and Games. */
+const SERVICE_LISTS = {
+  services: {
+    match: (p) => p.project_kind === 'service' && !isGameServer(p),
+    filterKey: 'serviceStatusFilter',
+    emptyTitle: 'No backend services found',
+    emptySearch: 'No services match your search filter.',
+    emptyHint: 'Add your first service to deploy it directly to your VM.',
+    addCall: 'openAddServiceModal()',
+    addLabel: 'Add New Service',
+  },
+  games: {
+    match: isGameServer,
+    filterKey: 'gameStatusFilter',
+    emptyTitle: 'No game servers yet',
+    emptySearch: 'No game servers match your search filter.',
+    emptyHint: 'Pick a game from the catalog: Minecraft, Palworld, Valheim, Counter-Strike 2 and more.',
+    addCall: 'openAddGameModal()',
+    addLabel: 'New Game Server',
+  },
+};
+
 export function renderServicesList() {
-  const container = document.getElementById('services-cards-container') || document.getElementById('services-list');
+  renderServiceCards('services');
+}
+
+export function renderGamesList() {
+  renderServiceCards('games');
+}
+
+function renderServiceCards(list) {
+  const cfg = SERVICE_LISTS[list];
+  const container = document.getElementById(`${list}-cards-container`);
   if (!container) return;
 
   const allProjects = state.projects || [];
-  const services = allProjects.filter((p) => p.project_kind === 'service');
+  const services = allProjects.filter(cfg.match);
 
-  if (!state.serviceStatusFilter) state.serviceStatusFilter = 'all';
+  if (!state[cfg.filterKey]) state[cfg.filterKey] = 'all';
 
   const countAll = services.length;
   const countRunning = services.filter((p) => p.app_status === 'running' || p.status?.running).length;
   const countStopped = countAll - countRunning;
 
-  const elAll = document.getElementById('services-filter-count-all');
-  const elRunning = document.getElementById('services-filter-count-running');
-  const elStopped = document.getElementById('services-filter-count-stopped');
+  const elAll = document.getElementById(`${list}-filter-count-all`);
+  const elRunning = document.getElementById(`${list}-filter-count-running`);
+  const elStopped = document.getElementById(`${list}-filter-count-stopped`);
   if (elAll) elAll.textContent = countAll;
   if (elRunning) elRunning.textContent = countRunning;
   if (elStopped) elStopped.textContent = countStopped;
 
-  document.querySelectorAll('#services-status-filters .pill').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-filter') === state.serviceStatusFilter);
+  document.querySelectorAll(`#${list}-status-filters .pill`).forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-filter') === state[cfg.filterKey]);
   });
 
-  const q = (document.getElementById('services-search-input')?.value || '').toLowerCase().trim();
-  const filter = state.serviceStatusFilter || 'all';
+  const q = (document.getElementById(`${list}-search-input`)?.value || '').toLowerCase().trim();
+  const filter = state[cfg.filterKey] || 'all';
 
   const filtered = services.filter((s) => {
     if (!matchesNodeFilter(s)) return false;
@@ -132,11 +170,11 @@ export function renderServicesList() {
   if (!filtered.length) {
     setHtmlIfChanged(container, `
       <div style="grid-column: 1 / -1; text-align: center; padding: 48px; background: var(--bg-card); border-radius: var(--radius-lg); border: 1px dashed var(--border-medium);">
-        <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">No backend services found</p>
+        <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">${cfg.emptyTitle}</p>
         <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">
-          ${q ? 'No services match your search filter.' : 'Add your first service to deploy it directly to your VM.'}
+          ${q ? cfg.emptySearch : cfg.emptyHint}
         </p>
-        ${window.canCreate('service') ? '<button class="btn btn-primary" onclick="openAddServiceModal()">Add New Service</button>' : ''}
+        ${window.canCreate('service') ? `<button class="btn btn-primary" onclick="${cfg.addCall}">${cfg.addLabel}</button>` : ''}
       </div>
     `);
     return;
@@ -271,21 +309,25 @@ export function renderServicesList() {
   }).join(''));
 
   filtered.forEach(syncServiceCardPipeline);
-  if (consumePendingViewStagger('services') && !hadCards) {
+  if (consumePendingViewStagger(list) && !hadCards) {
     staggerElements(container.querySelectorAll('.project-card'), { y: 12 });
   }
 }
 
-// Bind search and status filters
-document.getElementById('services-search-input')?.addEventListener('input', renderServicesList);
-document.querySelectorAll('#services-status-filters .pill').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    state.serviceStatusFilter = btn.getAttribute('data-filter') || 'all';
-    renderServicesList();
+// Bind search and status filters of both lists
+for (const list of Object.keys(SERVICE_LISTS)) {
+  document.getElementById(`${list}-search-input`)?.addEventListener('input', () => renderServiceCards(list));
+  document.querySelectorAll(`#${list}-status-filters .pill`).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state[SERVICE_LISTS[list].filterKey] = btn.getAttribute('data-filter') || 'all';
+      renderServiceCards(list);
+    });
   });
-});
+}
 
 window.loadServicesView = loadServicesView;
+window.loadGamesView = loadGamesView;
 window.renderServicesList = renderServicesList;
+window.renderGamesList = renderGamesList;
 window.renderSingleServicePipeline = renderSingleServicePipeline;
 window.syncServiceCardPipeline = syncServiceCardPipeline;

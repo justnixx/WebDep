@@ -356,6 +356,9 @@ export async function onAuthenticated(isFreshLogin = false) {
   if (addSiteBtn) addSiteBtn.style.display = canCreate('website') ? '' : 'none';
   const addSvcBtn = document.getElementById('add-service-header-btn');
   if (addSvcBtn) addSvcBtn.style.display = canCreate('service') ? '' : 'none';
+  // Game servers are services: the same create permission applies.
+  const addGameBtn = document.getElementById('add-game-header-btn');
+  if (addGameBtn) addGameBtn.style.display = canCreate('service') ? '' : 'none';
   const addDbBtn = document.getElementById('add-database-header-btn');
   if (addDbBtn) addDbBtn.style.display = canCreate('database') ? '' : 'none';
   const addNodeBtn = document.getElementById('add-node-header-btn');
