@@ -14,6 +14,7 @@ import {
   isPublicIp,
   renderPublicIpPill,
   escapeHtml,
+  jsArg,
   formatRelativeTime,
   openModal,
   closeModal,
@@ -267,10 +268,10 @@ export function renderNodesView(enrollTokens = null) {
                 </button>
               ` : ''}
               ${showEvacuate ? `
-                <button class="btn btn-secondary btn-sm" onclick="evacuateClusterNode(${n.id}, '${escapeHtml(nodeLabel(n))}')" title="Freeze this node and move all its apps to other online nodes">Evacuate</button>
+                <button class="btn btn-secondary btn-sm" onclick="evacuateClusterNode(${n.id}, ${jsArg(nodeLabel(n))})" title="Freeze this node and move all its apps to other online nodes">Evacuate</button>
               ` : ''}
               ${isMainAdmin && !n.isLocal ? `
-                <button class="btn btn-danger btn-sm" onclick="removeClusterNode(${n.id}, '${escapeHtml(nodeLabel(n))}')">Remove</button>
+                <button class="btn btn-danger btn-sm" onclick="removeClusterNode(${n.id}, ${jsArg(nodeLabel(n))})">Remove</button>
               ` : ''}
             </div>
           </div>

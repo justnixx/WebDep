@@ -200,24 +200,25 @@ mod sys {
         let mut results = Vec::new();
         for raw in ids {
             let id = raw.trim().to_ascii_lowercase();
-            let fail = |msg: String, output: String| ModuleInstallResult {
-                module_id: id.clone(),
+            let fail = |id: &str, msg: String, output: String| ModuleInstallResult {
+                module_id: id.to_string(),
                 success: false,
                 already_installed: false,
                 message: msg,
                 output,
             };
             if !catalog.iter().any(|c| c.id == id) {
-                results.push(fail("Unknown module id".into(), String::new()));
+                results.push(fail(&id, "Unknown module id".into(), String::new()));
                 continue;
             }
             let before = super::super::modules::check_single_module(&id);
             if !before.installed {
-                results.push(fail("Not installed".into(), String::new()));
+                results.push(fail(&id, "Not installed".into(), String::new()));
                 continue;
             }
             let Some(pkg) = owning_package(pm, &before.binary_path) else {
                 results.push(fail(
+                    &id,
                     format!("{} was not installed with {pm}, so it can't be updated from here. Update it the way it was installed.", before.binary_path),
                     String::new(),
                 ));
@@ -254,7 +255,7 @@ mod sys {
                     },
                     output: out,
                 },
-                Err(e) => fail(format!("Updating {pkg} with {pm} failed"), format!("{warning}{e}")),
+                Err(e) => fail(&id, format!("Updating {pkg} with {pm} failed"), format!("{warning}{e}")),
             });
         }
         results

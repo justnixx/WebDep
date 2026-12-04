@@ -7,6 +7,7 @@ import { icon } from './icons.js';
 import {
   state,
   escapeHtml,
+  jsArg,
   formatDate,
   formatRelativeTime,
   showCopyDialog,
@@ -79,7 +80,7 @@ export async function loadPasskeysList() {
               <div style="font-size: 11px; color: var(--text-dim);">Added ${escapeHtml(addedText)} &bull; ${escapeHtml(usedText)}</div>
             </div>
           </div>
-          <button type="button" class="btn btn-danger btn-xs" onclick="deletePasskey(${pk.id}, '${escapeHtml(pk.name)}')">Remove</button>
+          <button type="button" class="btn btn-danger btn-xs" onclick="deletePasskey(${pk.id}, ${jsArg(pk.name)})">Remove</button>
         </div>
       `;
     }).join('');

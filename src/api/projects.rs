@@ -876,6 +876,16 @@ pub(crate) async fn console_command_handler(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let (actor, p) = get_authorized_project(&state, &headers, "process", id).await?;
     let command = crate::runtime::console::clean_command(&body.command).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if !crate::runtime::console::allow(p.id) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            format!(
+                "Too many console commands: at most {} every {} seconds per app. Wait a moment and try again.",
+                crate::runtime::console::RATE_BURST,
+                crate::runtime::console::RATE_WINDOW.as_secs()
+            ),
+        ));
+    }
 
     if let Some(node_id) = resolve_remote_node(&state, p.node_id).await? {
         state

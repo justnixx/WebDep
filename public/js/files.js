@@ -4,7 +4,7 @@
  */
 
 import { DEVICONS, icon } from './icons.js';
-import { state, escapeHtml, showConfirmDialog, showPromptDialog, getFilesEntityContext } from './state.js';
+import { state, escapeHtml, jsArg, showConfirmDialog, showPromptDialog, getFilesEntityContext } from './state.js';
 import { api, toast } from './api.js';
 
 // Re-export the submodule through this module
@@ -170,8 +170,7 @@ export async function loadFilesView() {
   parts.forEach((seg, idx) => {
     acc = filesJoin(acc, seg);
     const isLast = idx === parts.length - 1;
-    const safeAcc = escapeHtml(acc).replace(/'/g, '&#39;');
-    crumbHtml += `<span class="file-crumb-sep" style="display:inline-flex;align-items:center;opacity:0.4;">/</span><a href="javascript:void(0)" class="file-crumb-item ${isLast ? 'active' : ''}" onclick="filesGo('${safeAcc}')">${escapeHtml(seg)}</a>`;
+    crumbHtml += `<span class="file-crumb-sep" style="display:inline-flex;align-items:center;opacity:0.4;">/</span><a href="javascript:void(0)" class="file-crumb-item ${isLast ? 'active' : ''}" onclick="filesGo(${jsArg(acc)})">${escapeHtml(seg)}</a>`;
   });
 
   if (crumbEl) crumbEl.innerHTML = crumbHtml;
@@ -249,15 +248,15 @@ export function renderFilesTable() {
   const rows = [];
   filtered.forEach((e) => {
     const full = filesJoin(state.filesPath, e.name);
-    const safeFull = escapeHtml(full).replace(/'/g, '&#39;');
+    const fullArg = jsArg(full);
     const safeName = escapeHtml(e.name).replace(/'/g, '&#39;');
     const meta = getFileMeta(e);
     const sizeStr = e.is_dir ? '—' : formatFileBytes(e.size);
     const dateObj = formatFileDate(e.modified);
 
     const clickAction = e.is_dir
-      ? `filesGo('${safeFull}')`
-      : (meta.isEditable ? `filesOpen('${safeFull}')` : `filesDownload('${safeFull}')`);
+      ? `filesGo(${fullArg})`
+      : (meta.isEditable ? `filesOpen(${fullArg})` : `filesDownload(${fullArg})`);
 
     const isEditing = state.filesOpenPath === full;
     rows.push(`
@@ -280,22 +279,22 @@ export function renderFilesTable() {
         <td style="padding: 8px 16px; text-align: right;">
           <div class="file-actions-cell">
             ${meta.isEditable ? `
-              <button class="file-btn-action" onclick="filesOpen('${safeFull}')" title="${canWriteFiles ? 'Edit in code editor' : 'View in code viewer'}">
+              <button class="file-btn-action" onclick="filesOpen(${fullArg})" title="${canWriteFiles ? 'Edit in code editor' : 'View in code viewer'}">
                 ${icon(canWriteFiles ? 'edit' : 'eye', { size: 13 })}
                 <span>${canWriteFiles ? 'Edit' : 'View'}</span>
               </button>
             ` : ''}
             ${!e.is_dir ? `
-              <button class="file-btn-action" onclick="filesDownload('${safeFull}')" title="Download file to computer">
+              <button class="file-btn-action" onclick="filesDownload(${fullArg})" title="Download file to computer">
                 ${icon('download', { size: 13 })}
                 <span>Download</span>
               </button>
             ` : ''}
             ${canWriteFiles ? `
-              <button class="file-btn-action" onclick="filesRename('${safeFull}')" title="Rename item">
+              <button class="file-btn-action" onclick="filesRename(${fullArg})" title="Rename item">
                 ${icon('pencil', { size: 13 })}
               </button>
-              <button class="file-btn-action danger" onclick="filesDelete('${safeFull}')" title="Delete file or folder">
+              <button class="file-btn-action danger" onclick="filesDelete(${fullArg})" title="Delete file or folder">
                 ${icon('trash', { size: 13 })}
               </button>
             ` : ''}

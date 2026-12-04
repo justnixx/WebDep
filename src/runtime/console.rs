@@ -10,9 +10,10 @@
 //! A writer disappears when its connection or pipe breaks (the app stopped); sending then fails
 //! with a message telling the user to start the app.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -69,6 +70,35 @@ where
     });
 }
 
+/// Most console commands one app accepts per [`RATE_WINDOW`], so a script or a stuck key cannot
+/// flood a server (a game server would broadcast every `say`). Typing by hand never gets near it.
+pub const RATE_BURST: usize = 20;
+pub const RATE_WINDOW: Duration = Duration::from_secs(10);
+
+/// Records a console command for app `app_id`; `false` (and nothing recorded) when the app
+/// already had [`RATE_BURST`] commands in the last [`RATE_WINDOW`].
+pub fn allow(app_id: i64) -> bool {
+    allow_at(app_id, Instant::now())
+}
+
+fn allow_at(app_id: i64, now: Instant) -> bool {
+    static SENT: OnceLock<Mutex<HashMap<i64, VecDeque<Instant>>>> = OnceLock::new();
+    let Ok(mut map) = SENT.get_or_init(|| Mutex::new(HashMap::new())).lock() else {
+        return false;
+    };
+    // Forget windows that ended, so the map holds only apps used in the last few seconds.
+    map.retain(|_, q| q.back().is_some_and(|t| now.saturating_duration_since(*t) < RATE_WINDOW));
+    let q = map.entry(app_id).or_default();
+    while q.front().is_some_and(|t| now.saturating_duration_since(*t) >= RATE_WINDOW) {
+        q.pop_front();
+    }
+    if q.len() >= RATE_BURST {
+        return false;
+    }
+    q.push_back(now);
+    true
+}
+
 /// Cleans a typed command: one line, no control characters, not empty, within the size limit.
 pub fn clean_command(raw: &str) -> Result<String, String> {
     let line: String = raw.trim().chars().filter(|c| !c.is_control()).collect();
@@ -105,6 +135,18 @@ mod tests {
         assert_eq!(clean_command("say hi\u{7}\nop x").unwrap(), "say hiop x");
         assert!(clean_command("   ").is_err());
         assert!(clean_command(&"a".repeat(MAX_COMMAND_LEN + 1)).is_err());
+    }
+
+    #[test]
+    fn console_commands_are_rate_limited_per_app() {
+        let t0 = Instant::now();
+        let app = -4242; // ids no real app has, so parallel tests don't share a window
+        for _ in 0..RATE_BURST {
+            assert!(allow_at(app, t0));
+        }
+        assert!(!allow_at(app, t0 + Duration::from_secs(1)), "over the burst inside the window");
+        assert!(allow_at(app - 1, t0 + Duration::from_secs(1)), "other apps are not affected");
+        assert!(allow_at(app, t0 + RATE_WINDOW), "the window has passed");
     }
 
     #[test]

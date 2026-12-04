@@ -247,11 +247,20 @@ pub fn unavailable_reason() -> Option<String> {
 /// its own files once it no longer runs as root. Every entry is checked on every start: files that
 /// root created since the last start (a deploy, `git pull`, `pip install`) are fixed too, and one
 /// file that cannot be changed does not stop the rest. Returns the first error, if any.
+///
+/// The git clone (`repo/`, a folder holding `.git`) stays with root: the panel runs git there as
+/// root, so the app must not be able to plant hooks or config in it (see `Git::ensure_trusted_clone`).
 #[cfg(target_os = "linux")]
 pub fn hand_over(own_root: &Path, identity: Identity) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
 
-    fn walk(p: &Path, id: Identity, first_error: &mut Option<std::io::Error>) {
+    let clone = own_root.join("repo");
+    let skip = std::fs::symlink_metadata(clone.join(".git")).is_ok_and(|m| m.is_dir()).then_some(clone);
+
+    fn walk(p: &Path, id: Identity, skip: Option<&Path>, first_error: &mut Option<std::io::Error>) {
+        if skip == Some(p) {
+            return;
+        }
         let Ok(meta) = std::fs::symlink_metadata(p) else { return };
         if meta.uid() != id.uid || meta.gid() != id.gid {
             match std::ffi::CString::new(p.as_os_str().as_encoded_bytes()) {
@@ -271,14 +280,14 @@ pub fn hand_over(own_root: &Path, identity: Identity) -> std::io::Result<()> {
         if meta.is_dir() {
             if let Ok(entries) = std::fs::read_dir(p) {
                 for entry in entries.flatten() {
-                    walk(&entry.path(), id, first_error);
+                    walk(&entry.path(), id, skip, first_error);
                 }
             }
         }
     }
 
     let mut first_error = None;
-    walk(own_root, identity, &mut first_error);
+    walk(own_root, identity, skip.as_deref(), &mut first_error);
     first_error.map_or(Ok(()), Err)
 }
 

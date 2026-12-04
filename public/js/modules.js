@@ -9,6 +9,7 @@ import {
   state,
   setHtmlIfChanged,
   escapeHtml,
+  jsArg,
   showConfirmDialog,
   nodeLabel,
   openModal,
@@ -267,14 +268,14 @@ export function renderModulesView() {
               <span class="badge badge-success module-version" title="${escapeHtml(st.version || '')}">${escapeHtml(shortVersion(st.version))}</span>
               ${isMainAdmin && isReachable ? `
                 <button type="button" class="btn btn-secondary btn-sm modules-uninstall-btn" ${busy ? 'disabled' : ''}
-                  onclick="window.uninstallNodeModules(${n.nodeId}, '${entry.id}', '${escapeHtml(entry.name)}', '${escapeHtml(label)}')">
+                  onclick="window.uninstallNodeModules(${n.nodeId}, ${jsArg(entry.id)}, ${jsArg(entry.name)}, ${jsArg(label)})">
                   ${busy ? 'Removing…' : 'Remove'}
                 </button>` : ''}
             `;
           } else if (isMainAdmin && isReachable) {
             action = `
               <button type="button" class="btn btn-secondary btn-sm" ${busy ? 'disabled' : ''}
-                onclick="window.installNodeModules(${n.nodeId}, ['${entry.id}'], 'Install ${escapeHtml(entry.name)} on ${escapeHtml(label)}')">
+                onclick="window.installNodeModules(${n.nodeId}, [${jsArg(entry.id)}], ${jsArg(`Install ${entry.name} on ${label}`)})">
                 ${busy ? 'Installing…' : 'Install'}
               </button>`;
           } else {
@@ -287,7 +288,7 @@ export function renderModulesView() {
             ? (isMainAdmin && isReachable
               ? `<button type="button" class="modules-update-btn" ${updating ? 'disabled' : ''}
                   title="Update available: ${escapeHtml(st.package || entry.name)} ${escapeHtml(st.updateAvailable)}"
-                  onclick="window.updateNodeModule(${n.nodeId}, '${entry.id}', '${escapeHtml(entry.name)}', '${escapeHtml(label)}', '${escapeHtml(st.updateAvailable)}')">
+                  onclick="window.updateNodeModule(${n.nodeId}, ${jsArg(entry.id)}, ${jsArg(entry.name)}, ${jsArg(label)}, ${jsArg(st.updateAvailable)})">
                   ${updating ? 'Updating…' : `Update to ${escapeHtml(st.updateAvailable)}`}</button>`
               : `<span class="modules-update-btn is-static" title="Update available: ${escapeHtml(st.updateAvailable)}">Update available</span>`)
             : '';
@@ -302,7 +303,7 @@ export function renderModulesView() {
               <div class="modules-tile-top">
                 <span class="modules-tile-name">${escapeHtml(tileName)}</span>
                 ${update}
-                ${isCustom ? `<span class="modules-custom-tag">Custom</span>${isMainAdmin ? `<button type="button" class="modules-edit-btn" title="Edit ${escapeHtml(entry.name)}" aria-label="Edit ${escapeHtml(entry.name)}" onclick="window.openCustomModuleEditor('${escapeHtml(entry.id)}')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>` : ''}` : ''}
+                ${isCustom ? `<span class="modules-custom-tag">Custom</span>${isMainAdmin ? `<button type="button" class="modules-edit-btn" title="Edit ${escapeHtml(entry.name)}" aria-label="Edit ${escapeHtml(entry.name)}" onclick="window.openCustomModuleEditor(${jsArg(entry.id)})"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>` : ''}` : ''}
               </div>
               <div class="modules-tile-status">${action}</div>
             </div>
@@ -320,7 +321,7 @@ export function renderModulesView() {
             </div>
             ${isReachable ? `
               <button type="button" class="btn btn-secondary btn-sm" ${scanBusy ? 'disabled' : ''}
-                onclick="window.refreshNodeModules(${n.nodeId}, '${escapeHtml(label)}')">${scanBusy ? '...' : 'Rescan'}</button>
+                onclick="window.refreshNodeModules(${n.nodeId}, ${jsArg(label)})">${scanBusy ? '...' : 'Rescan'}</button>
             ` : '<span class="badge badge-danger" style="font-size:10px;">Offline</span>'}
           </div>
           <div class="modules-node-grid">${tiles}</div>

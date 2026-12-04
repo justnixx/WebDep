@@ -4,24 +4,10 @@ use crate::logs::Logs;
 
 /// Recursively copy `src` into `dst`, overwriting same-named files but never deleting anything in `dst`.
 /// The `.git` folder is skipped.
+/// Merges a release into the app's folder, which the app's own code may have filled with
+/// symlinks: see `fs_safe` for why this never follows one.
 pub fn merge_copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let name = entry.file_name();
-        if name == ".git" {
-            continue;
-        }
-        let from = entry.path();
-        let to = dst.join(&name);
-        let ft = entry.file_type().map_err(|e| e.to_string())?;
-        if ft.is_dir() {
-            merge_copy_dir(&from, &to)?;
-        } else if ft.is_file() {
-            fs::copy(&from, &to).map_err(|e| format!("{}: {}", to.display(), e))?;
-        }
-    }
-    Ok(())
+    crate::fs_safe::copy_tree(src, dst, true)
 }
 
 pub fn switch_current(current_link: &Path, target_dir: &Path) {

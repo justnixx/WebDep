@@ -7,6 +7,7 @@ mod config;
 mod databases;
 mod db;
 mod deployer;
+mod fs_safe;
 mod git;
 mod git_credentials;
 mod deps;

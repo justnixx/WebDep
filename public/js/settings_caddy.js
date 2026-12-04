@@ -3,7 +3,7 @@
  * Handles custom domain routing, SSL automation via Let's Encrypt / ZeroSSL, and Caddyfile generation.
  */
 
-import { state, escapeHtml, openModal } from './state.js';
+import { state, escapeHtml, jsArg, openModal } from './state.js';
 import { api, toast } from './api.js';
 
 let activeNginxProjectId = null;
@@ -16,7 +16,7 @@ export function renderCaddyModalBanner(p) {
     ? activeDomains.map((d) => `
         <span style="display:inline-flex; align-items:center; gap:6px; background:var(--bg-card-hover); border:1px solid var(--border-medium); border-radius:var(--radius-sm); padding:2px 8px; margin-right:4px;">
           <a href="https://${escapeHtml(d)}" target="_blank" style="color:var(--accent-light); font-family:var(--font-mono); font-weight:500; text-decoration:none;">${escapeHtml(d)} &nearr;</a>
-          <button type="button" onclick="removeSingleCaddyDomain('${escapeHtml(d)}')" title="Remove domain" style="background:none; border:none; color:var(--text-muted); cursor:pointer; font-size:13px; line-height:1; padding:0 2px;">&times;</button>
+          <button type="button" onclick="removeSingleCaddyDomain(${jsArg(d)})" title="Remove domain" style="background:none; border:none; color:var(--text-muted); cursor:pointer; font-size:13px; line-height:1; padding:0 2px;">&times;</button>
         </span>
       `).join('')
     : '<code style="color:var(--text-muted); font-weight:500;">Local only (127.0.0.1:' + (p.port || 3000) + ')</code>';

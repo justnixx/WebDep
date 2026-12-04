@@ -12,6 +12,7 @@ import {
   WEBSITE_WORKSPACE_TABS,
   DATABASE_WORKSPACE_TABS,
   escapeHtml,
+  jsArg,
   getSelectedProject,
   getSelectedDatabase,
   isGameServer,
@@ -399,7 +400,6 @@ function renderDatabaseWorkspaceHeader(banner) {
       const canManage = typeof window.hasPower === 'function' ? window.hasPower('app_delete', dbScope) : false;
       const canControl = typeof window.hasAnyPower === 'function' ? window.hasAnyPower(['databases', 'databases_manage'], dbScope) : false;
       const canCreds = typeof window.hasAnyPower === 'function' ? window.hasAnyPower(['databases_manage', 'env'], dbScope) : false;
-      const safeName = escapeHtml(d.name).replace(/'/g, '&#39;');
       actions.innerHTML = `
         <div class="ws-actions-group">
           ${canControl ? `
@@ -425,7 +425,7 @@ function renderDatabaseWorkspaceHeader(banner) {
             </button>
           ` : ''}
           ${canManage ? `
-            <button class="btn btn-sm btn-icon ws-btn-delete" onclick="deleteDatabase(${d.id}, '${safeName}')" title="Delete database" aria-label="Delete database">
+            <button class="btn btn-sm btn-icon ws-btn-delete" onclick="deleteDatabase(${d.id}, ${jsArg(d.name)})" title="Delete database" aria-label="Delete database">
               ${wsIcon('trash')}
             </button>
           ` : ''}

@@ -13,24 +13,6 @@ pub struct CommitInfo {
 
 pub struct Git;
 
-fn copy_dir_all(src: &Path, dst: &Path, skip_git: bool) -> Result<(), String> {
-    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
-        let name = entry.file_name();
-        if skip_git && name == ".git" {
-            continue;
-        }
-        let src_path = entry.path();
-        let dst_path = dst.join(&name);
-        if src_path.is_dir() {
-            copy_dir_all(&src_path, &dst_path, false)?;
-        } else {
-            std::fs::copy(&src_path, &dst_path).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-
 /// True when a project has no Git remote and its files are managed through the Files tab
 /// (the panel stores `local` as the repository URL for these projects).
 pub fn is_local_source(repo_url: &str) -> bool {
@@ -60,7 +42,8 @@ pub fn snapshot_local_files(app_dir: &Path, destination_dir: &Path) -> Result<()
                 .to_string(),
         );
     }
-    copy_dir_all(app_dir, destination_dir, true)
+    // The app's own code may have put symlinks in app/: never follow them (see fs_safe).
+    crate::fs_safe::copy_tree(app_dir, destination_dir, true)
 }
 
 impl Git {
@@ -174,12 +157,78 @@ impl Git {
                 cmd.env("GIT_CONFIG_COUNT", "1");
             }
         }
-        cmd.args(["-c", "credential.helper="]);
+        // Repository hooks and fsmonitor run programs. The panel never uses them, and a clone the
+        // app could have touched must not get to run anything (see `ensure_trusted_clone`).
+        cmd.args(["-c", "credential.helper=", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
         cmd
     }
 
+    /// Makes sure the clone in `repo_dir` is safe for the panel to run git in, as root.
+    ///
+    /// With app isolation the app's unprivileged code owns its deploy folder, which holds the
+    /// clone. Anything it could write in `.git` (hooks, `config` with `core.fsmonitor`, filter
+    /// drivers or `include.path`, `commondir`...) would run its commands as root on the next fetch
+    /// or deploy. The clone is therefore kept root-owned (isolation does not hand `repo/` over),
+    /// and is only used while `repo/` and every entry of its `.git` are owned by root, are not
+    /// writable by others and include no symlink. Otherwise it is deleted, and the next fetch
+    /// clones it again from the remote. Does nothing unless the panel runs as root on Unix.
+    pub fn ensure_trusted_clone(repo_dir: &Path) {
+        #[cfg(unix)]
+        {
+            // SAFETY: geteuid has no preconditions.
+            if unsafe { libc::geteuid() } != 0 {
+                return;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(repo_dir) else { return };
+            if !Self::root_owned_tree(repo_dir, &meta, false) {
+                tracing::warn!(
+                    "Git clone at {} was changed by a non-root user; removing it so it is cloned again",
+                    repo_dir.display()
+                );
+                let _ = if meta.is_dir() { std::fs::remove_dir_all(repo_dir) } else { std::fs::remove_file(repo_dir) };
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = repo_dir;
+    }
+
+    /// True when `p` (already `lstat`ed as `meta`) is a root-owned entry that others cannot write
+    /// and, for `repo/` itself, its `.git` tree is too. `deep` walks every entry below `p`.
+    #[cfg(unix)]
+    fn root_owned_tree(p: &Path, meta: &std::fs::Metadata, deep: bool) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        if meta.file_type().is_symlink() || meta.uid() != 0 || meta.mode() & 0o002 != 0 {
+            return false;
+        }
+        if !meta.is_dir() {
+            return true;
+        }
+        let children: Box<dyn Iterator<Item = std::path::PathBuf>> = if deep {
+            match std::fs::read_dir(p) {
+                Ok(rd) => Box::new(rd.flatten().map(|e| e.path())),
+                Err(_) => return false,
+            }
+        } else {
+            // repo/ itself: only its .git matters (the working tree is the remote's content).
+            Box::new(std::iter::once(p.join(".git")))
+        };
+        for child in children {
+            match std::fs::symlink_metadata(&child) {
+                Ok(m) => {
+                    if !Self::root_owned_tree(&child, &m, true) {
+                        return false;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !deep => {}
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+
     pub fn resolve_head(repo_dir: &Path) -> Result<String, String> {
-        let out = Command::new("git")
+        Self::ensure_trusted_clone(repo_dir);
+        let out = Self::git_cmd(None)
             .current_dir(repo_dir)
             .args(["rev-parse", "HEAD"])
             .output()
@@ -230,6 +279,7 @@ impl Git {
     }
 
     pub fn fetch(repo_dir: &Path, branch: &str, token: Option<&str>) -> Result<(), String> {
+        Self::ensure_trusted_clone(repo_dir);
         let clean_branch = Self::validate_git_ref(branch)?;
         let target_branch = if clean_branch.is_empty() { "main" } else { &clean_branch };
         let refspec = format!(
@@ -258,12 +308,12 @@ impl Git {
 
         // Advance repo_dir HEAD and working tree to the newly fetched remote tip so resolve_head & list_commits always see the latest pull
         let remote_ref = format!("origin/{}", target_branch);
-        let reset = Command::new("git")
+        let reset = Self::git_cmd(None)
             .current_dir(repo_dir)
             .args(["reset", "--hard", &remote_ref])
             .output();
         if reset.map(|o| !o.status.success()).unwrap_or(true) {
-            let _ = Command::new("git")
+            let _ = Self::git_cmd(None)
                 .current_dir(repo_dir)
                 .args(["reset", "--hard", "FETCH_HEAD"])
                 .output();
@@ -279,8 +329,9 @@ impl Git {
         let clean_branch = Self::validate_git_ref(branch)?;
         let url = Self::remote_url(repo_url);
 
+        Self::ensure_trusted_clone(target_dir);
         if target_dir.join(".git").exists() {
-            let _ = Command::new("git")
+            let _ = Self::git_cmd(None)
                 .current_dir(target_dir)
                 .args(["remote", "set-url", "origin", &url])
                 .output();
@@ -342,13 +393,14 @@ impl Git {
     }
 
     pub fn checkout(repo_dir: &Path, sha: &str, destination_dir: &Path) -> Result<(), String> {
+        Self::ensure_trusted_clone(repo_dir);
         let clean_sha = Self::validate_git_ref(sha)?;
         if clean_sha.is_empty() {
             return Err("Missing commit SHA".to_string());
         }
         std::fs::create_dir_all(destination_dir).map_err(|e| e.to_string())?;
 
-        let out = Command::new("git")
+        let out = Self::git_cmd(None)
             .current_dir(repo_dir)
             .args(["checkout", "--force", &clean_sha, "--"])
             .output()
@@ -359,13 +411,14 @@ impl Git {
         }
 
         // Copy files recursively from repo_dir to release destination (excluding .git)
-        copy_dir_all(repo_dir, destination_dir, true)?;
+        crate::fs_safe::copy_tree(repo_dir, destination_dir, true)?;
 
         Ok(())
     }
 
     pub fn get_commit_info(repo_dir: &Path, sha: &str) -> Result<CommitInfo, String> {
-        let out = Command::new("git")
+        Self::ensure_trusted_clone(repo_dir);
+        let out = Self::git_cmd(None)
             .current_dir(repo_dir)
             .args(["log", "-1", "--format=%H%n%an%n%at%n%B", sha])
             .output()
@@ -398,12 +451,13 @@ impl Git {
     }
 
     pub fn list_commits(repo_dir: &Path, branch: &str, limit: usize) -> Vec<CommitInfo> {
+        Self::ensure_trusted_clone(repo_dir);
         let target = if branch.trim().is_empty() {
             "HEAD".to_string()
         } else {
             format!("origin/{}", branch.trim())
         };
-        let mut out = Command::new("git")
+        let mut out = Self::git_cmd(None)
             .current_dir(repo_dir)
             .args([
                 "log",
@@ -414,7 +468,7 @@ impl Git {
             .output();
 
         if out.as_ref().map(|o| !o.status.success() || o.stdout.is_empty()).unwrap_or(true) {
-            out = Command::new("git")
+            out = Self::git_cmd(None)
                 .current_dir(repo_dir)
                 .args([
                     "log",

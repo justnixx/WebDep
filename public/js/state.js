@@ -628,6 +628,16 @@ function showCopyDialog({ title = 'Copy Value', message = '', value = '' } = {})
 }
 
 
+/**
+ * A value as a JavaScript string argument inside an inline handler attribute:
+ * onclick="f(${jsArg(name)})" (no quotes around it). escapeHtml alone is not enough there:
+ * the browser decodes &#39; back to ' before running the handler, so a name with a quote
+ * (a file an app created, a node name...) would break out of the string and run code.
+ */
+function jsArg(value) {
+  return escapeHtml(JSON.stringify(String(value ?? '')));
+}
+
 function escapeHtml(str) {
   if (!str) return '';
   return String(str)
@@ -935,6 +945,7 @@ export {
   showCopyDialog,
   showLimitDialog,
   escapeHtml,
+  jsArg,
   formatDate,
   formatRelativeTime,
   formatDuration,

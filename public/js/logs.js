@@ -385,9 +385,12 @@ function ansiToHtml(str) {
   return openSpan ? converted + '</span>' : converted;
 }
 
+const LOG_LEVELS = new Set(['info', 'warn', 'error', 'debug', 'success']);
+
 function formatLogLine(l, showChannel = true) {
   const time = l.ts ? new Date(l.ts).toLocaleTimeString() : '--:--:--';
-  const lvlClass = `log-lvl-${l.level || 'info'}`;
+  // The level comes from the server (and remote nodes): only known ones become a class name.
+  const lvlClass = `log-lvl-${LOG_LEVELS.has(l.level) ? l.level : 'info'}`;
   const chanHtml = showChannel && l.channel ? `<span class="log-chan">[${escapeHtml(l.channel)}]</span>` : '';
   return `<div class="log-line"><span class="log-ts">${time}</span>${chanHtml}<span class="${lvlClass}">${ansiToHtml(l.message)}</span></div>`;
 }

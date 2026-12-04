@@ -11,6 +11,7 @@ import {
   DB_PIPELINE_STAGES,
   paginateAndRender,
   escapeHtml,
+  jsArg,
   formatDate,
   formatRelativeTime,
   setHtmlIfChanged,
@@ -78,7 +79,7 @@ async function loadGithubView() {
             </td>
             <td>
               ${hasPower('deploy') ? `
-                <button class="btn btn-primary btn-sm" onclick="deployProject(${p.id}, '${c.sha}')" ${isLive ? 'disabled' : ''}>
+                <button class="btn btn-primary btn-sm" onclick="deployProject(${p.id}, ${jsArg(c.sha)})" ${isLive ? 'disabled' : ''}>
                   Deploy Commit
                 </button>
               ` : '<span style="color:var(--text-dim); font-size:12px;">Read-only</span>'}
