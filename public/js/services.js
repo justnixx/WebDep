@@ -133,7 +133,7 @@ function renderServiceCards(list) {
   if (!container) return;
 
   const allProjects = state.projects || [];
-  const services = allProjects.filter(cfg.match);
+  const services = allProjects.filter((p) => cfg.match(p));
 
   if (!state[cfg.filterKey]) state[cfg.filterKey] = 'all';
 

@@ -58,7 +58,7 @@ async function loadProjects(force = false) {
 
     const websites = (state.projects || []).filter((p) => p.project_kind !== 'service');
     const services = (state.projects || []).filter((p) => p.project_kind === 'service' && !isGameServer(p));
-    const games = (state.projects || []).filter(isGameServer);
+    const games = (state.projects || []).filter((p) => isGameServer(p));
 
     const badgeEl = document.getElementById('badge-projects-count');
     if (badgeEl) badgeEl.textContent = websites.length;
