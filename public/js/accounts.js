@@ -178,19 +178,69 @@ byId('login-request-back')?.addEventListener('click', () => {
   showLoginStep('login');
 });
 
+/** The sign-in step on screen: the password form, or the 2FA code form after it. */
+function visibleLoginForm() {
+  const mfa = byId('login-2fa-form');
+  return mfa && mfa.style.display !== 'none' && mfa.offsetParent !== null ? mfa : byId('login-form');
+}
+
 function setLoginNotice(text, kind = 'warning') {
   let el = byId('login-notice');
   if (!text) {
     el?.remove();
     return;
   }
-  if (!el) {
+  const form = visibleLoginForm();
+  if (!el || el.parentElement !== form) {
+    el?.remove();
     el = document.createElement('p');
     el.id = 'login-notice';
-    byId('login-form')?.prepend(el);
+    el.setAttribute('role', 'alert');
+    form?.prepend(el);
   }
   el.className = `login-notice is-${kind}`;
   el.textContent = text;
+}
+
+let lockTimer = null;
+const LOCK_BUTTONS = ['login-btn', 'login-2fa-btn', 'login-passkey-btn'];
+
+/** Ends the countdown and turns the sign-in buttons back on. */
+function clearLoginLock() {
+  clearInterval(lockTimer);
+  lockTimer = null;
+  LOCK_BUTTONS.map(byId).filter(Boolean).forEach((b) => { b.disabled = false; });
+}
+
+// The pause is per username: typing another one may sign in, so unlock the form for it.
+byId('login-username')?.addEventListener('input', () => {
+  if (lockTimer) {
+    clearLoginLock();
+    setLoginNotice('');
+  }
+});
+
+/** Sign-in paused after too many wrong tries: count down, keep the buttons off until it ends. */
+function showLoginLock(seconds) {
+  clearInterval(lockTimer);
+  const buttons = LOCK_BUTTONS.map(byId).filter(Boolean);
+  const end = Date.now() + seconds * 1000;
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    if (left === 0) {
+      clearLoginLock();
+      setLoginNotice('You can sign in again now. Check your username and password carefully.', 'success');
+      return;
+    }
+    const mm = Math.floor(left / 60);
+    const ss = String(left % 60).padStart(2, '0');
+    buttons.forEach((b) => { b.disabled = true; });
+    setLoginNotice(`Too many wrong attempts, so sign-in is paused for your security. Try again in ${mm}:${ss}.`, 'error');
+  };
+  tick();
+  lockTimer = setInterval(tick, 1000);
+  // The form's own handler re-enables its button when the request ends: lock it again after that.
+  setTimeout(tick, 0);
 }
 
 /** Refreshes the "Create account" link on the sign-in page. */
@@ -207,14 +257,27 @@ export async function refreshRegistrationLink() {
 }
 
 /** Login errors that explain a request's status get a persistent notice. */
+/**
+ * Shows a sign-in failure where it stays visible, above the form (a toast was too easy to miss).
+ * Returns true when the message was shown here. An empty message clears the notice.
+ */
 export function noteLoginError(message) {
   const msg = message || '';
   if (/waiting for admin approval|was declined/i.test(msg)) {
     showRequestStatus(/declined/i.test(msg) ? 'declined' : 'pending', byId('login-username')?.value.trim());
     return true;
   }
-  setLoginNotice('');
-  return false;
+  if (!msg) {
+    if (!lockTimer) setLoginNotice('');
+    return false;
+  }
+  const lock = /in (\d+) seconds|\((\d+) seconds remaining\)|Locked for (\d+) seconds/i.exec(msg);
+  if (lock) {
+    showLoginLock(Number(lock[1] || lock[2] || lock[3]));
+    return true;
+  }
+  setLoginNotice(msg, 'error');
+  return true;
 }
 
 byId('login-register-link')?.addEventListener('click', () => {

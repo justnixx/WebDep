@@ -210,6 +210,14 @@ pub async fn health_check_url(url: &str, timeout_s: u64) -> Result<(), String> {
     ))
 }
 
+/// `localhost` was already mapped to 127.0.0.1; bracketed IPv6 (`[::1]`) is accepted too.
+fn is_loopback_host(host: &str) -> bool {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
 async fn reqwest_or_hyper(url_str: &str, timeout: Duration) -> Result<bool, String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
@@ -226,6 +234,11 @@ async fn reqwest_or_hyper(url_str: &str, timeout: Duration) -> Result<bool, Stri
 
     // Normalize localhost to 127.0.0.1 to avoid Windows IPv6 (::1) bind mismatches
     let host = if raw_host == "localhost" { "127.0.0.1" } else { raw_host };
+    // The health check is for the app's own port. Any other host would let a user make the
+    // server probe its private network or the cloud metadata service (169.254.169.254).
+    if !is_loopback_host(host) {
+        return Err(format!("Health check URLs must point at this server (localhost or 127.0.0.1), not '{raw_host}'."));
+    }
 
     let connect_fut = TcpStream::connect((host, port));
     let mut stream = tokio::time::timeout(timeout, connect_fut)
@@ -252,3 +265,15 @@ async fn reqwest_or_hyper(url_str: &str, timeout: Duration) -> Result<bool, Stri
     Ok(true)
 }
 
+
+#[cfg(test)]
+mod loopback_tests {
+    #[test]
+    fn health_checks_only_reach_this_server() {
+        assert!(super::is_loopback_host("127.0.0.1"));
+        assert!(super::is_loopback_host("[::1]"));
+        assert!(!super::is_loopback_host("169.254.169.254"));
+        assert!(!super::is_loopback_host("10.0.0.5"));
+        assert!(!super::is_loopback_host("example.com"));
+    }
+}

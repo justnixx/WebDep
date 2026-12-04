@@ -485,7 +485,7 @@ document.getElementById('login-2fa-form')?.addEventListener('submit', async (e) 
     await applyAuthSuccess(res);
     toast('Two-Factor Authentication verified.', 'success');
   } catch (err) {
-    toast(err.message, 'error');
+    if (!noteLoginError(err.message)) toast(err.message, 'error');
     if (err.message && (err.message.includes('expired') || err.message.includes('Locked'))) {
       showLogin();
     }

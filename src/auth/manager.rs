@@ -229,6 +229,15 @@ impl Auth {
         None
     }
 
+    /// Failures counted under `key` in its current 10-minute window (0 when none).
+    pub fn failure_count(&self, key: &str) -> u32 {
+        let now = Self::now_secs();
+        let map = self.failures.lock().unwrap();
+        map.get(key)
+            .filter(|rec| now.saturating_sub(rec.first_at_s) <= 600)
+            .map_or(0, |rec| rec.count)
+    }
+
     pub fn clear_failures(&self, key: &str) {
         let mut map = self.failures.lock().unwrap();
         map.remove(key);

@@ -1146,14 +1146,34 @@ pub fn restart_service_delayed(delay_ms: u64) {
                 let bin = resolve_active_exe_path();
                 if bin.exists() {
                     info!("Spawning fresh WebDep binary detached at: {}", bin.display());
-                    let _ = tokio::process::Command::new(bin)
+                    // Not under systemd (e.g. started with `start.sh -d`): start the new binary
+                    // only once this process has exited and released the panel's port. Started
+                    // right away, it lost the race for the port, quit, and left the panel down
+                    // with nothing logged. Its own session keeps it alive after we exit, and its
+                    // output goes to data/logs/webdep.log so a failed start is visible.
+                    let log_dir = cwd.join("data").join("logs");
+                    let _ = std::fs::create_dir_all(&log_dir);
+                    let log = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join("webdep.log"));
+                    let mut cmd = tokio::process::Command::new("sh");
+                    cmd.args(["-c", "pid=$1; shift; for _ in $(seq 1 60); do kill -0 \"$pid\" 2>/dev/null || break; sleep 0.5; done; sleep 1; exec \"$@\"", "sh"])
+                        .arg(std::process::id().to_string())
+                        .arg(&bin)
                         .current_dir(&cwd)
                         .env("MALLOC_ARENA_MAX", "2")
                         .env("MALLOC_TRIM_THRESHOLD_", "65536")
                         .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn();
+                        .process_group(0);
+                    match log.and_then(|f| Ok((f.try_clone()?, f))) {
+                        Ok((out, err)) => {
+                            cmd.stdout(out).stderr(err);
+                        }
+                        Err(_) => {
+                            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+                        }
+                    }
+                    if let Err(e) = cmd.spawn() {
+                        tracing::error!("Could not start the updated WebDep binary: {e}. Start it with ./start.sh");
+                    }
                 }
             }
             std::process::exit(0);

@@ -5,7 +5,7 @@
 
 import { icon } from './icons.js';
 import { engineMeta } from './db_engines.js';
-import { gameForType, gameIconName } from './games.js';
+import { gameForType, gameIconName, gameMarkHtml } from './games.js';
 import {
   state,
   setHtmlIfChanged,
@@ -331,7 +331,7 @@ function getWorkloadIconInfo(r) {
   if (isService) {
     if (pt === 'game' || pt.startsWith('game:')) {
       const game = gameForType(pt);
-      return { name: gameIconName(game), color: 'var(--text-main)', typeName: game ? game.name : 'Game Server' };
+      return { name: gameIconName(game), color: 'var(--text-main)', typeName: game ? game.name : 'Game Server', isGame: true, game };
     }
     if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java') || name.includes('lavalink')) {
       return { name: 'java', color: 'var(--text-main)', typeName: 'Java Daemon' };
@@ -560,7 +560,8 @@ function renderResourceBreakdown(resources) {
     const kindLabel = r.kind ? r.kind.charAt(0).toUpperCase() + r.kind.slice(1).toLowerCase() : 'Workload';
     const kindBadgeClass = `badge-res-${r.kind}`;
     const iconInfo = getWorkloadIconInfo(r);
-    const kindIconSvg = icon(iconInfo.name, { size: 24, cls: `res-icon-${r.kind}` });
+    // Game servers show their real logo, the same as on the Games page and in the create dialog.
+    const kindIconSvg = iconInfo.isGame ? gameMarkHtml(iconInfo.game, 24) : icon(iconInfo.name, { size: 24, cls: `res-icon-${r.kind}` });
 
     const nodeTag = appNodeBadgeHtml(r.nodeId ?? r.node_id);
 
@@ -571,7 +572,7 @@ function renderResourceBreakdown(resources) {
       subtitle = `<span style="color:var(--text-dim)">${engineMeta((state.databases || []).find((d) => d.id === Number(r.id))).instance}</span>${nodeTag}`;
     } else if (r.kind === 'service') {
       const sha = r.commitSha ? `<span class="sha-pill" style="font-size:10px; margin-left:4px;">${shortSha(r.commitSha)}</span>` : '';
-      subtitle = `<span style="color:var(--text-dim)">Backend Service</span>${sha}${nodeTag}`;
+      subtitle = `<span style="color:var(--text-dim)">${iconInfo.isGame ? 'Game Server' : 'Backend Service'}</span>${sha}${nodeTag}`;
     } else {
       const dom = r.domain ? `<a href="http://${escapeHtml(r.domain)}" target="_blank" class="domain-badge" style="font-size:11px;" onclick="event.stopPropagation()">${escapeHtml(r.domain)}</a>` : `<span style="color:var(--text-dim)">${r.port ? 'Website' : 'Local only'}</span>`;
       const sha = r.commitSha ? `<span class="sha-pill" style="font-size:10px; margin-left:4px;">${shortSha(r.commitSha)}</span>` : '';

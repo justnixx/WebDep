@@ -17,6 +17,7 @@
 .login-notice { margin: 12px 0 0; padding: 9px 12px; border-radius: var(--radius-sm); font-size: 12.5px; line-height: 1.45; }
 .login-notice.is-warning { background: var(--warning-bg); color: var(--warning-light); border: 1px solid var(--warning-border); }
 .login-notice.is-success { background: var(--success-bg); color: var(--success-light); border: 1px solid var(--success-border); }
+.login-notice.is-error { background: var(--danger-bg, rgba(239, 68, 68, 0.12)); color: var(--danger-light, #fca5a5); border: 1px solid var(--danger-border, rgba(239, 68, 68, 0.4)); }
 
 /* Shared form bits */
 .acct-form { display: flex; flex-direction: column; gap: 2px; }
@@ -299,3 +300,6 @@
 .bk-lock.is-locked { color: var(--warning-light) !important; border-color: var(--warning-border) !important; background: var(--warning-bg) !important; }
 .bk-delete { color: var(--danger-light) !important; border-color: var(--danger-border) !important; }
 .bk-delete:hover:not(:disabled) { background: var(--danger-fill) !important; color: #fff !important; }
+
+/* Sign-in paused (lockout countdown): make the disabled buttons look unavailable. */
+#login-btn:disabled, #login-2fa-btn:disabled, #login-passkey-btn:disabled { opacity: 0.45 !important; cursor: not-allowed; } /* beats the inline opacity the entrance animation leaves */

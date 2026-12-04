@@ -29,7 +29,7 @@ import {
   consumePendingViewStagger,
 } from './motion_ui.js';
 import { loadAppDependencies } from './dependencies.js';
-import { gameForType, gameIconName } from './games.js';
+import { gameForType, gameMarkHtml } from './games.js';
 
 // Icons for the icon-only workspace action buttons (rounded 24px line icons).
 const WS_ICON_PATHS = {
@@ -564,7 +564,7 @@ function renderWebsiteWorkspaceHeader() {
         const sc = (p.start_cmd || '').toLowerCase();
         if (isGameServer(p)) {
           const game = gameForType(p.project_type);
-          typeLabel = `${icon(gameIconName(game), { size: 14 })} ${escapeHtml(game ? game.name : 'Game Server')}`;
+          typeLabel = `${gameMarkHtml(game, 14)} ${escapeHtml(game ? game.name : 'Game Server')}`;
         }
         else if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java')) typeLabel = `${icon('java', { size: 14 })} Java Audio Server`;
         else if (pt.includes('python') || sc.includes('python') || sc.includes('.py')) typeLabel = `${icon('python', { size: 14 })} Python Daemon`;

@@ -20,6 +20,17 @@ pub(crate) struct LoginPayload {
 
 
 
+/// Wrong passwords allowed for one username from one address before sign-in pauses.
+const LOGIN_MAX_FAILURES: u32 = 5;
+
+/// The lockout answer. The sign-in page reads the seconds ("in N seconds") to show a countdown.
+fn locked_message(seconds: u64) -> String {
+    format!(
+        "Too many wrong passwords, so sign-in is paused for your security. Try again in {seconds} seconds ({} min).",
+        seconds.div_ceil(60)
+    )
+}
+
 pub(crate) async fn login_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -43,20 +54,28 @@ pub(crate) async fn login_handler(
     let user_key = format!("loginuser:{name}");
     for key in [&uname_key, &ip_key, &user_key] {
         if let Some(rem) = state.auth.check_lockout(key) {
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                format!("Too many failed sign-in attempts. Try again in {rem} seconds."),
-            ));
+            return Err((StatusCode::TOO_MANY_REQUESTS, locked_message(rem)));
         }
     }
     let note_failure = |state: &AppState| {
         state.auth.record_failure_limit(&ip_key, 30, 600);
         state.auth.record_failure_limit(&user_key, 100, 60);
-        state.auth.record_failure_limit(&uname_key, 5, 600)
+        state.auth.record_failure_limit(&uname_key, LOGIN_MAX_FAILURES, 600)
+    };
+    // Same answer whether or not the username exists, so it never tells which accounts are real.
+    let wrong_password = |state: &AppState| {
+        let left = LOGIN_MAX_FAILURES.saturating_sub(state.auth.failure_count(&uname_key));
+        (
+            StatusCode::UNAUTHORIZED,
+            format!(
+                "Wrong username or password. {left} attempt{} left before sign-in is paused for 10 minutes.",
+                if left == 1 { "" } else { "s" }
+            ),
+        )
     };
 
     let Some((user, hash)) = state.auth.get_user_by_username(payload.username.trim()).await else {
-        note_failure(&state);
+        let locked = note_failure(&state);
         // Explain only to someone who knows the request's password.
         match super::accounts::request_status_for_login(&state, &payload.username, &payload.password).await.as_deref() {
             Some("pending") => {
@@ -65,7 +84,10 @@ pub(crate) async fn login_handler(
             Some("rejected") => return Err((StatusCode::FORBIDDEN, "Your account request was declined.".to_string())),
             _ => {}
         }
-        return Err((StatusCode::UNAUTHORIZED, "Invalid username or password".to_string()));
+        if let Some(lock_s) = locked {
+            return Err((StatusCode::TOO_MANY_REQUESTS, locked_message(lock_s)));
+        }
+        return Err(wrong_password(&state));
     };
 
     let user_2fa_key = format!("2fa_user:{}", user.id);
@@ -79,12 +101,9 @@ pub(crate) async fn login_handler(
     if !verify_password(&payload.password, &hash) {
         if let Some(lock_s) = note_failure(&state) {
             log_audit(&state, &user.username, "auth.lockout", Some(&user.username), Some(&format!("Sign-ins from {ip} blocked after repeated failed password attempts"))).await;
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                format!("Too many failed sign-in attempts. Try again in {} seconds.", lock_s),
-            ));
+            return Err((StatusCode::TOO_MANY_REQUESTS, locked_message(lock_s)));
         }
-        return Err((StatusCode::UNAUTHORIZED, "Invalid username or password".to_string()));
+        return Err(wrong_password(&state));
     }
 
     state.auth.clear_failures(&uname_key);
