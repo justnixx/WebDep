@@ -1152,8 +1152,11 @@ pub fn restart_service_delayed(delay_ms: u64) {
                     // with nothing logged. Its own session keeps it alive after we exit, and its
                     // output goes to data/logs/webdep.log so a failed start is visible.
                     let log_dir = cwd.join("data").join("logs");
-                    let _ = std::fs::create_dir_all(&log_dir);
-                    let log = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join("webdep.log"));
+                    let _ = tokio::fs::create_dir_all(&log_dir).await;
+                    let log = match tokio::fs::OpenOptions::new().create(true).append(true).open(log_dir.join("webdep.log")).await {
+                        Ok(f) => Ok(f.into_std().await),
+                        Err(e) => Err(e),
+                    };
                     let mut cmd = tokio::process::Command::new("sh");
                     cmd.args(["-c", "pid=$1; shift; for _ in $(seq 1 60); do kill -0 \"$pid\" 2>/dev/null || break; sleep 0.5; done; sleep 1; exec \"$@\"", "sh"])
                         .arg(std::process::id().to_string())
