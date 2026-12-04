@@ -126,24 +126,28 @@ pub fn detect_java_exe() -> Option<(PathBuf, PathBuf)> {
 
     #[cfg(not(windows))]
     {
-        // 2. Scan standard Linux JVM / JDK directories
+        // 2. The system's chosen Java: `java` on PATH, through its symlinks (update-alternatives).
+        //    An admin who picked a version with update-alternatives gets exactly that one.
+        if let Some(found) = path_java_resolved() {
+            return Some(found);
+        }
+
+        // 3. Otherwise the newest JDK/JRE installed in the standard folders. Taking the first one
+        //    found picked Java 21 over 25 depending on directory order, and new Minecraft needs 25.
         let search_dirs = [
             "/usr/lib/jvm",
             "/usr/java",
             "/opt/java",
             "/opt/jdk",
         ];
+        let mut installs: Vec<PathBuf> = Vec::new();
         for root_str in &search_dirs {
-            let root = Path::new(root_str);
-            if let Ok(entries) = std::fs::read_dir(root) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    let java_exe = path.join("bin").join("java");
-                    if java_exe.exists() {
-                        return Some((java_exe, path));
-                    }
-                }
+            if let Ok(entries) = std::fs::read_dir(Path::new(root_str)) {
+                installs.extend(entries.flatten().map(|e| e.path()).filter(|p| p.join("bin").join("java").exists()));
             }
+        }
+        if let Some(home) = newest_java_home(&installs) {
+            return Some((home.join("bin").join("java"), home));
         }
     }
 
@@ -165,6 +169,45 @@ pub fn detect_java_exe() -> Option<(PathBuf, PathBuf)> {
     }
 
     None
+}
+
+/// `java` from PATH with its symlinks resolved (`/usr/bin/java` -> `/etc/alternatives/java` ->
+/// `/usr/lib/jvm/java-25-openjdk-arm64/bin/java`), and the Java home above its `bin` folder.
+#[cfg(not(windows))]
+fn path_java_resolved() -> Option<(PathBuf, PathBuf)> {
+    let path_var = std::env::var("PATH").ok()?;
+    std::env::split_paths(&path_var).find_map(|dir| {
+        let candidate = dir.join("java");
+        if !candidate.exists() {
+            return None;
+        }
+        let real = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+        let home = real.parent()?.parent()?.to_path_buf();
+        Some((real, home))
+    })
+}
+
+/// Major Java version from an install folder name: `java-25-openjdk-arm64` -> 25,
+/// `jdk-21.0.4+7` -> 21, `jdk1.8.0_402` -> 8. `None` when the name has no number.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn java_major_from_dir(name: &str) -> Option<u32> {
+    let digits: String = name.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let mut parts = digits.split('.').filter(|p| !p.is_empty()).map(|p| p.parse::<u32>().ok());
+    let first = parts.next()??;
+    if first == 1 {
+        // Old "1.8" style names mean Java 8.
+        return parts.next().flatten();
+    }
+    Some(first)
+}
+
+/// The install with the highest major version (unnumbered folders, like `default-java`, last).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn newest_java_home(installs: &[PathBuf]) -> Option<PathBuf> {
+    installs
+        .iter()
+        .max_by_key(|p| p.file_name().and_then(|n| n.to_str()).and_then(java_major_from_dir).unwrap_or(0))
+        .cloned()
 }
 
 /// Set `WEBDEP_KILL_DRY_RUN=1` to log which processes would be stopped without signalling them.
@@ -612,6 +655,28 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::is_pid_alive;
+
+    #[test]
+    fn java_versions_are_read_from_folder_names() {
+        use super::java_major_from_dir as major;
+        assert_eq!(major("java-25-openjdk-arm64"), Some(25));
+        assert_eq!(major("java-21-openjdk-amd64"), Some(21));
+        assert_eq!(major("jdk-21.0.4+7"), Some(21));
+        assert_eq!(major("jdk1.8.0_402"), Some(8));
+        assert_eq!(major("temurin-17-jdk"), Some(17));
+        assert_eq!(major("default-java"), None);
+    }
+
+    #[test]
+    fn the_newest_java_wins_whatever_the_folder_order() {
+        use std::path::PathBuf;
+        let homes: Vec<PathBuf> = ["/usr/lib/jvm/java-21-openjdk-arm64", "/usr/lib/jvm/default-java", "/usr/lib/jvm/java-25-openjdk-arm64", "/usr/lib/jvm/java-17-openjdk-arm64"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(super::newest_java_home(&homes), Some(PathBuf::from("/usr/lib/jvm/java-25-openjdk-arm64")));
+        assert_eq!(super::newest_java_home(&[]), None);
+    }
 
     // Linux reads /proc/<pid>/environ directly; macOS hides the environment of platform binaries
     // such as /bin/sleep, where the guard deliberately errs on the side of not killing.
