@@ -216,6 +216,7 @@
       id: 1,
       name: 'analytics-warehouse',
       db_name: 'analytics',
+      engine: 'postgres',
       db_user: 'warehouse_usr',
       host: '127.0.0.1',
       port: 5433,
@@ -234,6 +235,7 @@
       id: 2,
       name: 'acme-prod-db',
       db_name: 'acme_prod',
+      engine: 'mariadb',
       db_user: 'wd_usr',
       host: '127.0.0.1',
       port: 5432,
@@ -451,7 +453,7 @@ export function verifyWebhook(sigHeader) {
       return { ok: true, moved: 0, message: 'Evacuation is simulated in the live demo; no apps were moved.' };
     }
     if (path === '/api/cluster/panel-info') {
-      return { publicIp: '203.0.113.10', port: 4600, panelUrl: 'http://203.0.113.10:4600', version: '3.0.4' };
+      return { publicIp: '203.0.113.10', port: 4600, panelUrl: 'http://203.0.113.10:4600', version: '3.6.4' };
     }
     if (path === '/api/cluster/enroll-tokens' && method === 'POST') {
       const tok = {
@@ -475,7 +477,7 @@ export function verifyWebhook(sigHeader) {
       return { ok: true };
     }
     if (path === '/api/cluster/fleet-update') {
-      return { ok: true, message: 'Every node already runs v3.0.4 (demo).', nodes: cluster.nodes.map((n) => ({ nodeId: n.id, ok: true, skipped: true })) };
+      return { ok: true, message: 'Every node already runs v3.6.4 (demo).', nodes: cluster.nodes.map((n) => ({ nodeId: n.id, ok: true, skipped: true })) };
     }
     if (path === '/api/cluster/modules') {
       return { catalog: cluster.catalog, nodes: cluster.nodes.map(cluster.modulesView) };
@@ -809,6 +811,145 @@ export function verifyWebhook(sigHeader) {
     return null;
   }
 
+  // ---------------------------------------------------------------------------
+  // v3.6 endpoints. Shapes match the real API (src/api/uptime.rs, deps.rs, git_credentials.rs,
+  // projects/backups.rs, db_backups.rs, access.rs).
+  // ---------------------------------------------------------------------------
+  const DEPENDENCIES = {
+    1: [{ manager: 'npm', file: 'package.json', note: null, packages: [
+      { name: 'express', wanted: '^4.19.2', installed: '4.21.2', dev: false },
+      { name: 'stripe', wanted: '^17.0.0', installed: '17.7.0', dev: false },
+      { name: 'pg', wanted: '^8.12.0', installed: '8.16.3', dev: false },
+      { name: 'zod', wanted: '^3.23.0', installed: '3.25.76', dev: false },
+      { name: 'typescript', wanted: '^5.6.0', installed: '5.9.3', dev: true },
+      { name: 'vitest', wanted: '^2.1.0', installed: '2.1.9', dev: true },
+    ] }],
+    2: [{ manager: 'npm', file: 'package.json', note: null, packages: [
+      { name: 'next', wanted: '15.5.0', installed: '15.5.0', dev: false },
+      { name: 'react', wanted: '^19.1.0', installed: '19.2.1', dev: false },
+      { name: 'react-dom', wanted: '^19.1.0', installed: '19.2.1', dev: false },
+      { name: 'tailwindcss', wanted: '^4.1.0', installed: '4.1.17', dev: true },
+    ] }],
+    3: [{ manager: 'npm', file: 'package.json', note: null, packages: [
+      { name: 'vite', wanted: '^6.3.0', installed: '6.4.1', dev: true },
+      { name: 'react', wanted: '^19.1.0', installed: '19.2.1', dev: false },
+      { name: '@mdx-js/react', wanted: '^3.1.0', installed: null, dev: false },
+    ] }],
+    4: [{ manager: 'npm', file: 'package.json', note: null, packages: [
+      { name: 'bullmq', wanted: '^5.12.0', installed: '5.58.5', dev: false },
+      { name: 'nodemailer', wanted: '^6.9.0', installed: '6.10.1', dev: false },
+      { name: 'ioredis', wanted: '^5.4.0', installed: '5.7.0', dev: false },
+    ] }],
+    5: [{ manager: 'pip', file: 'requirements.txt', note: null, packages: [
+      { name: 'pandas', wanted: '>=2.2', installed: '2.3.3', dev: false },
+      { name: 'requests', wanted: '>=2.31', installed: '2.32.5', dev: false },
+      { name: 'python-dotenv', wanted: '==1.0.1', installed: '1.0.1', dev: false },
+      { name: 'psycopg', wanted: '~=3.2', installed: '3.2.10', dev: false },
+      { name: 'schedule', wanted: 'any', installed: '1.2.2', dev: false },
+    ] }],
+  };
+
+
+  const gitCredentials = [
+    { id: 1, label: 'Work account', tokenHint: '••••a91F', githubLogin: 'acme-deployer', createdAt: nowMs() - 86400000 * 20, lastUsedAt: nowMs() - 1800000, projects: ['Payments API', 'Acme Storefront'] },
+  ];
+
+  function demoBackups(seed) {
+    const day = 86400000;
+    return [0, 1, 3].map((age, i) => ({
+      id: seed * 10 + i + 1,
+      ts: nowMs() - age * day - 3600000 * (i + 2),
+      kind: 'full-snapshot',
+      size: (48 + seed * 13 + i * 7) * 1024 * 1024,
+      note: i === 0 ? 'Before release' : i === 2 ? 'Weekly' : '',
+      path: '',
+      releaseId: null,
+      storageMode: 'local',
+      coreBackupPath: '',
+      sourceNodeId: null,
+      status: 'complete',
+      error: '',
+      checksumSha256: 'c0ffee'.repeat(10) + String(seed).padStart(4, '0'),
+      fileCount: 1200 + seed * 40,
+      locked: i === 2,
+      createdBy: 'admin',
+      completedAt: nowMs() - age * day - 3600000 * (i + 2) + 40000,
+      format: 'archive',
+    }));
+  }
+
+  function uptimeBar(percent) {
+    return Array.from({ length: 48 }, (_, i) => (i === 31 && percent < 100 ? 92 : 100));
+  }
+
+  function uptimeTargets() {
+    const t = nowMs();
+    const row = (kind, id, name, sub, nodeId, state, latency, p24) => ({
+      kind, id, name, sub, nodeId, state, detail: state === 'up' ? 'Responding' : 'Stopped',
+      latencyMs: latency, lastCheckedAt: t - 20000, uptime24h: p24, uptime7d: Math.min(100, p24 + 0.04), uptime30d: Math.min(100, p24 + 0.02), bar: uptimeBar(p24),
+    });
+    return [
+      row('panel', 0, 'WebDep panel', 'Web-Core', 1, 'up', 4, 100),
+      ...cluster.nodes.map((n) => row('node', n.id, n.displayName || n.name, n.isLocal ? 'Main server' : 'Node', n.id, n.status === 'online' ? 'up' : 'down', 6 + n.id * 3, 99.98)),
+      ...projects.map((p) => row(p.project_kind === 'service' ? 'service' : 'website', p.id, p.name, p.project_type, p.node_id || 1,
+        p.app_status === 'running' ? 'up' : 'stopped', p.app_status === 'running' ? 30 + p.id * 9 : null, p.id === 3 ? 99.71 : 100)),
+      ...databases.map((d) => row('database', d.id, d.name, d.engine === 'mariadb' ? 'MariaDB' : 'PostgreSQL', d.node_id || 1, d.status === 'running' ? 'up' : 'stopped', 2, 100)),
+    ];
+  }
+
+  const PROJECT_CATALOG = {
+    website: ['logs', 'files', 'files_write', 'deploy', 'process', 'backups', 'env', 'domains', 'projects_manage', 'activity', 'access_manage', 'app_delete'],
+    service: ['logs', 'files', 'files_write', 'deploy', 'process', 'backups', 'env', 'services_manage', 'activity', 'access_manage', 'app_delete'],
+    database: ['databases', 'env', 'databases_manage', 'backups', 'activity', 'access_manage', 'app_delete'],
+  };
+
+  function handleV36Route(path, method, body) {
+    let m;
+    if (path === '/api/uptime') return [{ computedAt: nowMs(), intervalS: 60, targets: uptimeTargets() }];
+
+    if ((m = path.match(/^\/api\/projects\/(\d+)\/dependencies$/))) {
+      return [{ groups: DEPENDENCIES[Number(m[1])] || [] }];
+    }
+
+    if (path === '/api/git-credentials' && method === 'GET') return [gitCredentials];
+    if (path === '/api/git-credentials' && method === 'POST') {
+      if (!String(body.token || '').trim()) return [{ error: 'Paste a GitHub token first.' }, 400];
+      const c = { id: gitCredentials.length + 1, label: body.label || 'GitHub token', tokenHint: '••••' + String(body.token).slice(-4), githubLogin: 'acme-deployer', createdAt: nowMs(), lastUsedAt: null, projects: [] };
+      gitCredentials.push(c);
+      return [c];
+    }
+    if ((m = path.match(/^\/api\/git-credentials\/(\d+)$/)) && method === 'DELETE') {
+      const i = gitCredentials.findIndex((c) => c.id === Number(m[1]));
+      if (i < 0) return [{ error: 'Token not found' }, 404];
+      const [gone] = gitCredentials.splice(i, 1);
+      return [{ ok: true, unlinkedApps: gone.projects }];
+    }
+    if ((m = path.match(/^\/api\/projects\/(\d+)\/git-access$/))) {
+      const p = projects.find((x) => x.id === Number(m[1]));
+      const cred = p && gitCredentials.find((c) => c.projects.includes(p.name));
+      return [cred ? { linked: true, owner: 'admin', mine: true, label: cred.label, credentialId: cred.id } : { linked: false, owner: '', mine: false }];
+    }
+
+    if ((m = path.match(/^\/api\/projects\/(\d+)\/backups$/))) return [demoBackups(Number(m[1]))];
+    if ((m = path.match(/^\/api\/databases\/(\d+)\/backups$/))) {
+      return [{ items: demoBackups(100 + Number(m[1])).map((b) => ({ ...b, kind: 'database-dump', format: 'dump' })), limit: 0 }];
+    }
+    if (path.match(/^\/api\/(projects|databases)\/\d+\/backups\/restore-status$/)) return [{ state: 'idle' }];
+
+    if ((m = path.match(/^\/api\/access\/(project|database)\/(\d+)$/))) {
+      const isDb = m[1] === 'database';
+      const app = isDb ? databases.find((d) => d.id === Number(m[2])) : projects.find((p) => p.id === Number(m[2]));
+      const kind = isDb ? 'database' : (app && app.project_kind === 'service' ? 'service' : 'website');
+      const catalog = PROJECT_CATALOG[kind];
+      return [{
+        scope: m[1], id: Number(m[2]), name: app ? app.name : '', kind, catalog, grantable: [...catalog].sort(),
+        users: [{ id: 2, username: 'priya', displayName: 'Priya Shah', email: 'priya@acme.example', powers: isDb ? ['backups', 'databases'] : ['deploy', 'logs', 'process'], viaAll: false, editable: true }],
+        candidates: [],
+      }];
+    }
+    return null;
+  }
+
   // Intercept /api/* requests
   window.fetch = async (input, init = {}) => {
     const rawUrl = typeof input === 'string' ? input : input?.url || '';
@@ -1076,6 +1217,7 @@ export function verifyWebhook(sigHeader) {
       const db = {
         id,
         name: body.name || `pg-cluster-${id}`,
+        engine: body.engine || 'postgres',
         db_name: body.db_name || 'app',
         db_user: body.db_user || 'app_user',
         host: '127.0.0.1',
@@ -1169,7 +1311,7 @@ export function verifyWebhook(sigHeader) {
       ]);
     }
     if (path === '/api/system/version') {
-      return jsonResp({ version: '3.5.2', current_tag: 'v3.5.2', remote_tag: 'v3.5.2', up_to_date: true });
+      return jsonResp({ version: '3.6.4', current_tag: 'v3.6.4', remote_tag: 'v3.6.4', up_to_date: true });
     }
     if (path === '/api/system/update/status') {
       return jsonResp({ active: false, progress: 100 });
@@ -1203,6 +1345,12 @@ export function verifyWebhook(sigHeader) {
     }
     if (path === '/api/auth/registration') return jsonResp({ enabled: false });
 
+    // v3.6 pages: uptime, dependencies, Git connections, backups, per-app permissions.
+    const v36 = handleV36Route(path, method, body);
+    if (v36) return jsonResp(v36[0], v36[1] || 200);
+
+    // Anything else: a harmless success. Recorded so a panel update that calls a new endpoint is easy to spot.
+    (window.__demoUnhandled ||= new Set()).add(`${method} ${path.replace(/\/\d+/g, '/:id')}`);
     return jsonResp({ ok: true });
   };
 

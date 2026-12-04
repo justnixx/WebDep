@@ -1,10 +1,10 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { LazyMotion, MotionConfig } from "motion/react";
 import Features from "@/components/Features";
 import Footer from "@/components/Footer";
 import Hero from "@/components/Hero";
 import Install from "@/components/Install";
-import LivePanel from "@/components/LivePanel";
 import MultiNode from "@/components/MultiNode";
 import Nav from "@/components/Nav";
 import useSmoothScroll from "@/hooks/useSmoothScroll";
@@ -47,6 +47,17 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  // Theme changes cross-fade (View Transitions) instead of jumping between light and dark;
+  // index.css times the fade and turns it off for reduced motion.
+  const changeTheme = useCallback((next: Theme) => {
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+    if (!doc.startViewTransition) {
+      setTheme(next);
+      return;
+    }
+    doc.startViewTransition(() => flushSync(() => setTheme(next)));
+  }, []);
+
   const openDemo = useCallback(() => {
     setDemoMode(true);
     if (window.location.hash !== "#demo") window.location.hash = "demo";
@@ -69,10 +80,9 @@ export default function App() {
         </Suspense>
       ) : (
         <div className="min-h-screen overflow-x-clip bg-background text-foreground">
-          <Nav theme={theme} onThemeChange={setTheme} onOpenDemo={openDemo} />
+          <Nav theme={theme} onThemeChange={changeTheme} onOpenDemo={openDemo} />
           <main>
             <Hero onOpenDemo={openDemo} />
-            <LivePanel onOpenDemo={openDemo} />
             <Features />
             <MultiNode />
             <Install />

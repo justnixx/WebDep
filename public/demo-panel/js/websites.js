@@ -28,6 +28,7 @@ import { toggleDatabaseAccessIpFields } from './databases_modal.js';
 import { readLimitFields, resetLimitFields, setLimitFieldsVisible } from './limits_fields.js';
 import { renderWebsiteWorkspaceHeader, navigateTo, openWebsiteWorkspace } from './workspace.js';
 import { consumePendingViewStagger, staggerElements } from './motion_ui.js';
+import { initCredentialSelect, credentialForCreate, saveCredentialChoice, selectCredentialForRepo } from './git_connections.js';
 import { startProject, stopProject } from './workspace_actions.js';
 
 // ============================================================================
@@ -366,6 +367,7 @@ function openAddWebsiteModal() {
   populateTargetNodeSelect('website-node-id', 'website-node-group', null, false)
     .catch((err) => console.warn('Could not load target nodes:', err))
     .finally(() => void refreshSuggestedPort('website-port', 'website-node-id', 3000));
+  void initCredentialSelect('website-git-credential');
   openModal('modal-website');
 }
 window.openAddWebsiteModal = openAddWebsiteModal;
@@ -385,6 +387,7 @@ async function openEditWebsiteModal(projectId) {
   document.getElementById('website-slug').value = p.slug || '';
   document.getElementById('website-slug').readOnly = true;
   document.getElementById('website-repo').value = p.repo_url || '';
+  void initCredentialSelect('website-git-credential', p.id);
   document.getElementById('website-branch').value = p.branch || 'main';
   document.getElementById('website-domains').value = (p.domains || []).join(', ');
   document.getElementById('website-port').value = p.port || getNextAvailablePort(3000);
@@ -536,7 +539,7 @@ document.getElementById('browse-github-repos-btn')?.addEventListener('click', as
     toast('Fetching visible GitHub repositories', 'info');
     const repos = await api('/api/github/repos');
     if (!repos.length) {
-      toast('No repositories found for configured token.', 'info');
+      toast("Your GitHub tokens can't see any repositories.", 'info');
       return;
     }
     sel.innerHTML = '<option value="">-- Choose a repository --</option>' +
@@ -550,6 +553,7 @@ document.getElementById('browse-github-repos-btn')?.addEventListener('click', as
         input.value = sel.value;
         const selected = repos.find((r) => r.clone_url === sel.value);
         if (selected) {
+          selectCredentialForRepo('website-git-credential', selected.credential_id);
           if (document.getElementById('website-branch').dataset.touched !== '1') document.getElementById('website-branch').value = selected.default_branch || 'main';
           if (!document.getElementById('website-name').value) {
             const shortName = selected.full_name.split('/')[1] || selected.full_name;
@@ -560,7 +564,7 @@ document.getElementById('browse-github-repos-btn')?.addEventListener('click', as
       }
     };
   } catch (err) {
-    toast(`Could not load repos: ${err.message}. Configure your GitHub token in Settings.`, 'warning');
+    toast(`Could not load repos: ${err.message}`, 'warning');
   }
 });
 
@@ -651,6 +655,7 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
     payload.node_id = Number(selectedNodeVal);
   }
   if (!id) {
+    payload.git_credential_id = credentialForCreate('website-git-credential');
     const l = readLimitFields('website');
     Object.assign(payload, { cpu_limit: l.cpu, memory_limit_mb: l.memoryMb, disk_limit_mb: l.diskMb, backup_limit: l.backups });
   }
@@ -664,8 +669,11 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
 
   try {
     if (id) {
-      await api(`/api/projects/${id}`, { method: 'PUT', body: payload });
-      toast('Website updated.', 'success');
+      const saved = await api(`/api/projects/${id}`, { method: 'PUT', body: payload });
+      await saveCredentialChoice(id, 'website-git-credential');
+      toast(saved?.git_credential_id == null && document.getElementById('website-git-credential')?.dataset.initial === 'other'
+        ? "Website updated. The repository changed, so the other user's token was unlinked."
+        : 'Website updated.', 'success');
     } else {
       const res = await api('/api/projects', { method: 'POST', body: payload });
       toast(`Website "${payload.name}" created.`, 'success');

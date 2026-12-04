@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { m } from "motion/react";
 import { Github, Moon, Play, Sun } from "lucide-react";
 import { GITHUB_REPO_URL } from "@/data/site";
+import { EASE_OUT } from "@/components/Reveal";
 
 type Theme = "light" | "dark";
 
 const LINKS = [
-  { id: "panel", label: "Panel" },
   { id: "features", label: "Features" },
   { id: "nodes", label: "Multi-node" },
   { id: "install", label: "Install" },
@@ -57,7 +57,7 @@ export default function Nav({
     <m.header
       initial={{ y: -16, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
-      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.5, ease: EASE_OUT }}
       className={`sticky top-0 z-40 transition-[background-color,border-color] duration-300 ${
         scrolled ? "border-b border-border bg-background/95" : "border-b border-transparent"
       }`}
@@ -73,7 +73,7 @@ export default function Nav({
             <a
               key={l.id}
               href={`#${l.id}`}
-              className={`relative rounded-full px-3 py-1.5 text-sm transition-colors ${
+              className={`relative rounded-full px-3 py-1.5 text-sm press ${
                 activeId === l.id ? "text-foreground" : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -95,7 +95,7 @@ export default function Nav({
             target="_blank"
             rel="noreferrer"
             aria-label="WebDep on GitHub"
-            className="grid size-9 place-items-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+            className="grid size-9 place-items-center rounded-md text-muted-foreground press hover:text-foreground"
           >
             <Github className="size-[18px]" />
           </a>
@@ -103,16 +103,16 @@ export default function Nav({
             type="button"
             aria-label="Toggle color theme"
             onClick={() => onThemeChange(theme === "dark" ? "light" : "dark")}
-            className="grid size-9 place-items-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+            className="press grid size-9 place-items-center rounded-md text-muted-foreground hover:text-foreground"
           >
-            <m.span key={theme} initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} transition={{ duration: 0.25 }}>
+            <m.span key={theme} initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} transition={{ duration: 0.2, ease: EASE_OUT }}>
               {theme === "dark" ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
             </m.span>
           </button>
           <button
             type="button"
             onClick={onOpenDemo}
-            className="ml-1 inline-flex h-9 items-center gap-1.5 rounded-full bg-foreground px-4 text-sm font-medium text-background transition-opacity hover:opacity-90"
+            className="ml-1 inline-flex h-9 items-center gap-1.5 rounded-full bg-foreground px-4 text-sm font-medium text-background press hover:opacity-90"
           >
             <Play className="size-3.5 fill-current" />
             Live demo

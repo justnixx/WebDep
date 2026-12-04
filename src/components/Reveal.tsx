@@ -1,7 +1,13 @@
 import type { ReactNode } from "react";
 import { m } from "motion/react";
 
-export const EASE_OUT = [0.22, 1, 0.36, 1] as const;
+/** Same curve as --ease-out in index.css. */
+export const EASE_OUT = [0.23, 1, 0.32, 1] as const;
+
+/** Decelerating stagger for group entrances: later items follow closer, so the group reads as one motion. */
+export function staggerDelay(i: number): number {
+  return 0.11 * (1 - Math.pow(0.82, i)) / (1 - 0.82) / 1.6;
+}
 
 /** Fades and lifts its children in once, when they scroll into view. */
 export default function Reveal({
@@ -21,7 +27,7 @@ export default function Reveal({
       initial={{ opacity: 0, y }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "-80px" }}
-      transition={{ duration: 0.6, delay, ease: EASE_OUT }}
+      transition={{ duration: 0.5, delay, ease: EASE_OUT }}
     >
       {children}
     </m.div>

@@ -1,21 +1,24 @@
 import {
   Activity,
+  Archive,
   Boxes,
   Database,
   GitBranch,
   KeyRound,
   Network,
+  PackageCheck,
   ShieldCheck,
+  Users,
   Zap,
   type LucideIcon,
 } from "lucide-react";
 
-export const GITHUB_REPO_URL = "https://github.com/ded-lmfao/WebDep";
+export const GITHUB_REPO_URL = "https://github.com/justnixx/WebDep";
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases/latest`;
 
-const INSTALLER = "curl -fsSL https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.sh | sudo bash -s --";
+const LINUX_INSTALL = "curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash";
 
-export const HERO_INSTALL = `${INSTALLER} both`;
+export const HERO_INSTALL = LINUX_INSTALL;
 
 export interface Feature {
   icon: LucideIcon;
@@ -27,7 +30,7 @@ export const FEATURES: Feature[] = [
   {
     icon: GitBranch,
     title: "Git deploys",
-    text: "Push-to-deploy from GitHub with a live 7-stage pipeline, releases and one-click rollback.",
+    text: "Push-to-deploy from GitHub with live build stages, health checks, releases and one-click rollback.",
   },
   {
     icon: Boxes,
@@ -36,23 +39,38 @@ export const FEATURES: Feature[] = [
   },
   {
     icon: Database,
-    title: "Managed PostgreSQL",
-    text: "Isolated native clusters per app with SCRAM auth and one-click DATABASE_URL linking.",
+    title: "Managed databases",
+    text: "PostgreSQL, MySQL / MariaDB and Redis / Valkey in a few clicks, each with its own backups.",
   },
   {
-    icon: ShieldCheck,
-    title: "Automatic HTTPS",
-    text: "Caddy issues and renews certificates for every domain you attach.",
+    icon: PackageCheck,
+    title: "Dependencies, kept current",
+    text: "Every deploy, start and restart installs the newest versions your requirements allow. A Dependencies tab shows what is installed.",
   },
   {
     icon: KeyRound,
-    title: "Secure by default",
-    text: "Passkeys, TOTP 2FA, per-user access levels and an AES-256-GCM encrypted .env vault.",
+    title: "Private Git tokens",
+    text: "Each user links their own GitHub token. Nobody else, admins included, can see or use it.",
+  },
+  {
+    icon: ShieldCheck,
+    title: "Sandboxed apps",
+    text: "Every app runs in its own sandbox with CPU, memory and disk limits, and automatic HTTPS for its domains.",
+  },
+  {
+    icon: Users,
+    title: "Teams & audit log",
+    text: "Passkeys, 2FA, per-app permissions for every user, and an audit log of who did what.",
+  },
+  {
+    icon: Archive,
+    title: "Backups",
+    text: "Back up and restore any app or database, lock the ones you want to keep, and download them.",
   },
   {
     icon: Activity,
-    title: "Live telemetry",
-    text: "CPU, memory, disk and network per app and per server, streamed in real time.",
+    title: "Uptime & telemetry",
+    text: "An uptime page that checks everything every minute, plus live CPU, memory, disk and network per app.",
   },
 ];
 
@@ -85,91 +103,36 @@ export const NODE_FACTS: NodeFact[] = [
   },
 ];
 
-export interface DemoView {
-  id: string;
-  label: string;
-}
-
-/** Panel pages the inline live demo can switch to (ids match the panel's routes). */
-export const DEMO_VIEWS: DemoView[] = [
-  { id: "overview", label: "Overview" },
-  { id: "projects", label: "Websites" },
-  { id: "services", label: "Services" },
-  { id: "databases", label: "Databases" },
-  { id: "nodes", label: "Nodes" },
-  { id: "modules", label: "Modules" },
-  { id: "settings", label: "Settings" },
-];
-
 export type InstallOs = "linux" | "windows";
-
-export interface InstallRole {
-  id: string;
-  label: string;
-  hint: string;
-  command: string;
-}
 
 export interface InstallPlatform {
   label: string;
   shell: string;
-  roles: InstallRole[];
+  /** One line: the installer then asks what this server is (the menu below). */
+  command: string;
   /** Shown under the command: where to open the panel and find the first login. */
   after: { url: string; login: string };
 }
 
-const PS_INSTALLER = "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.ps1)))";
+/** The installer's own menu, in its order, so the page describes exactly what visitors will see. */
+export const INSTALL_CHOICES = [
+  { key: "1", label: "Core + Node", hint: "Dashboard and your apps on this server. Best for one VPS." },
+  { key: "2", label: "Core only", hint: "Dashboard only, hosts no apps. For larger fleets." },
+  { key: "3", label: "Node only", hint: "Joins an existing dashboard with the URL and token from Nodes → Add Node." },
+];
 
 export const INSTALL_PLATFORMS: Record<InstallOs, InstallPlatform> = {
   linux: {
     label: "Linux",
     shell: "Ubuntu, Debian, RHEL · x86_64 & arm64 · run as root or with sudo",
-    roles: [
-      {
-        id: "both",
-        label: "Core + Node",
-        hint: "Dashboard and your apps on this server. Best for one VPS.",
-        command: `${INSTALLER} both`,
-      },
-      {
-        id: "core",
-        label: "Core only",
-        hint: "Dashboard only, hosts no apps. For larger fleets.",
-        command: `${INSTALLER} core`,
-      },
-      {
-        id: "node",
-        label: "Node only",
-        hint: "Joins an existing dashboard. Pick 3, then paste the URL and token from Nodes → Add Node.",
-        command: "curl -fsSL https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.sh | sudo bash",
-      },
-    ],
+    command: `${LINUX_INSTALL}`,
     after: { url: "http://YOUR_SERVER_IP:4600", login: "/opt/webdep/.env" },
   },
   windows: {
     label: "Windows",
     shell: "PowerShell · no admin needed · starts automatically at logon",
-    roles: [
-      {
-        id: "both",
-        label: "Core + Node",
-        hint: "Dashboard and your apps on this PC or Windows server.",
-        command: `${PS_INSTALLER} both`,
-      },
-      {
-        id: "core",
-        label: "Core only",
-        hint: "Dashboard only, hosts no apps.",
-        command: `${PS_INSTALLER} core`,
-      },
-      {
-        id: "node",
-        label: "Node only",
-        hint: "Joins an existing dashboard. Pick 3, then paste the URL and token from Nodes → Add Node.",
-        command: "irm https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.ps1 | iex",
-      },
-    ],
-    after: { url: "http://localhost:4600", login: "%LOCALAPPDATA%\\WebDep\\.env" },
+    command: "irm https://raw.githubusercontent.com/justnixx/WebDep/main/install.ps1 | iex",
+    after: { url: "http://localhost:4600", login: "%LOCALAPPDATA%\WebDep\.env" },
   },
 };
 

@@ -1,3 +1,4 @@
+import { EASE_OUT } from "@/components/Reveal";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, m } from "motion/react";
 import { Check, Copy } from "lucide-react";
@@ -26,7 +27,7 @@ export default function CopyButton({ text, label = "Copy command" }: { text: str
       type="button"
       onClick={copy}
       aria-label={copied ? "Copied" : label}
-      className="relative grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="relative grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground press hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <AnimatePresence initial={false} mode="popLayout">
         <m.span
@@ -34,7 +35,7 @@ export default function CopyButton({ text, label = "Copy command" }: { text: str
           initial={{ opacity: 0, scale: 0.6 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.6 }}
-          transition={{ duration: 0.16 }}
+          transition={{ duration: 0.16 , ease: EASE_OUT }}
           className="grid place-items-center"
         >
           {copied ? <Check className="size-4 text-positive" /> : <Copy className="size-4" />}

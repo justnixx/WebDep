@@ -84,6 +84,16 @@
 }
 .preset-chip:hover { background: var(--ink-2); color: var(--text-main); }
 .preset-chip.active { background: var(--bg-card-hover); border-color: var(--border-medium); color: var(--text-main); }
+/* Keep every chip on one row: chips share the width and truncate instead of wrapping. */
+.preset-selector--single-row { flex-wrap: nowrap; gap: 6px; }
+.preset-selector--single-row .preset-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .minimal-details { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; }
 .minimal-details summary {

@@ -3,16 +3,14 @@ import { AnimatePresence, m } from "motion/react";
 import { ArrowUpRight } from "lucide-react";
 import { CommandLine } from "@/components/CopyButton";
 import { LinuxIcon, WindowsIcon } from "@/components/OsIcons";
-import Reveal, { SectionHeading } from "@/components/Reveal";
-import { GITHUB_REPO_URL, INSTALL_PLATFORMS, type InstallOs } from "@/data/site";
+import Reveal, { EASE_OUT, SectionHeading } from "@/components/Reveal";
+import { GITHUB_REPO_URL, INSTALL_CHOICES, INSTALL_PLATFORMS, type InstallOs } from "@/data/site";
 
 const OS_LIST: InstallOs[] = ["linux", "windows"];
 
 export default function Install() {
   const [os, setOs] = useState<InstallOs>("linux");
-  const [roleId, setRoleId] = useState("both");
   const platform = INSTALL_PLATFORMS[os];
-  const role = platform.roles.find((r) => r.id === roleId) ?? platform.roles[0];
 
   return (
     <section id="install" className="scroll-mt-20 border-t border-border px-4 py-24 sm:px-6">
@@ -33,7 +31,7 @@ export default function Install() {
               aria-label={INSTALL_PLATFORMS[id].label}
               aria-pressed={os === id}
               title={INSTALL_PLATFORMS[id].label}
-              className={`relative grid h-10 w-16 place-items-center rounded-full transition-colors ${
+              className={`press relative grid h-10 w-16 place-items-center rounded-full ${
                 os === id ? "text-background" : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -48,49 +46,37 @@ export default function Install() {
           <span className="font-medium text-foreground">{platform.label}</span> · {platform.shell}
         </p>
 
-        {/* What to install */}
-        <div className="mt-8 grid gap-2 sm:grid-cols-3">
-          {platform.roles.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              onClick={() => setRoleId(r.id)}
-              className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                role.id === r.id ? "border-accent/60 bg-accent/[0.07]" : "border-border hover:bg-foreground/[0.03]"
-              }`}
-            >
-              <span className="block text-sm font-medium text-foreground">{r.label}</span>
-              <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">{r.hint}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="mt-4 min-h-[56px]">
+        <div className="mt-8 min-h-[56px]">
           <AnimatePresence mode="wait" initial={false}>
             <m.div
-              key={`${os}-${role.id}`}
+              key={os}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
+              transition={{ duration: 0.2, ease: EASE_OUT }}
             >
-              <CommandLine command={role.command} prompt={os === "windows" ? "PS>" : "$"} />
+              <CommandLine command={platform.command} prompt={os === "windows" ? "PS>" : "$"} />
             </m.div>
           </AnimatePresence>
         </div>
 
+        {/* The installer asks what this server is; mirror its menu so nothing is a surprise. */}
+        <p className="mt-6 text-sm text-muted-foreground">It asks what this server should be:</p>
+        <ol className="mt-3 grid gap-2 sm:grid-cols-3">
+          {INSTALL_CHOICES.map((c) => (
+            <li key={c.key} className="rounded-xl border border-border px-4 py-3">
+              <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+                <span className="grid size-5 place-items-center rounded-md bg-foreground/[0.06] font-mono text-[11px] text-muted-foreground">{c.key}</span>
+                {c.label}
+              </span>
+              <span className="mt-1 block text-xs leading-snug text-muted-foreground">{c.hint}</span>
+            </li>
+          ))}
+        </ol>
+
         <p className="mt-6 text-sm leading-relaxed text-muted-foreground">
-          {role.id === "node" ? (
-            <>
-              The server appears under <span className="text-foreground">Nodes</span> in your dashboard once it joins. Tip: Nodes → Add
-              Node also gives you a single line with the URL and token already filled in.{" "}
-            </>
-          ) : (
-            <>
-              Then open <code className="font-mono text-foreground">{platform.after.url}</code>. Your first login is in{" "}
-              <code className="font-mono text-foreground">{platform.after.login}</code>. Run the same line again to update.{" "}
-            </>
-          )}
+          Then open <code className="font-mono text-foreground">{platform.after.url}</code>. Your first login is in{" "}
+          <code className="font-mono text-foreground">{platform.after.login}</code>. Run the same line again to update.{" "}
           <a href={`${GITHUB_REPO_URL}#readme`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-foreground underline-offset-4 hover:underline">
             README on GitHub <ArrowUpRight className="size-3.5" />
           </a>

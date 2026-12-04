@@ -98,7 +98,8 @@ export async function startProject(projectId) {
   }
 
   try {
-    const res = await api(`/api/projects/${projectId}/start`, { method: 'POST' });
+    // Start re-runs the install step first, which can take minutes.
+    const res = await api(`/api/projects/${projectId}/start`, { method: 'POST', timeoutMs: 900000 });
     if (handleAutoDeployedRedirect(res, projectId)) return;
     if (proj) {
       applyProjectLifecycleState(proj, 'running', res?.pid);
@@ -188,7 +189,7 @@ export async function restartProject(projectId) {
   if (proj) applyProjectLifecycleState(proj, 'starting');
 
   try {
-    const res = await api(`/api/projects/${projectId}/restart`, { method: 'POST' });
+    const res = await api(`/api/projects/${projectId}/restart`, { method: 'POST', timeoutMs: 900000 });
     if (handleAutoDeployedRedirect(res, projectId)) return;
     if (proj) applyProjectLifecycleState(proj, 'running', res?.pid);
     toast('Application restarted successfully.', 'success');

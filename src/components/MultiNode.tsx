@@ -12,7 +12,7 @@ export default function MultiNode() {
       />
 
       <div className="mx-auto mt-14 max-w-5xl">
-        <Reveal className="mx-auto max-w-3xl overflow-hidden rounded-3xl border border-border bg-gradient-to-b from-foreground/[0.03] to-transparent p-3 pb-5 sm:p-6">
+        <Reveal className="mx-auto max-w-3xl overflow-hidden rounded-3xl border border-border glass bg-background/85 backdrop-blur-md p-3 pb-5 sm:p-6">
           <MeshDiagram />
           <p className="mt-3 hidden text-center text-[11px] text-muted-subtle sm:block">Hover a server to see its links.</p>
         </Reveal>

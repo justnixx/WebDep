@@ -365,6 +365,7 @@ const WEBSITE_WORKSPACE_TABS = new Set([
   'logs',
   'env',
   'files',
+  'dependencies',
   'releases',
   'backups',
   'rollbacks',

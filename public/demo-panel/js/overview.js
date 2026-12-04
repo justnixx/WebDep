@@ -4,6 +4,7 @@
  */
 
 import { icon } from './icons.js';
+import { engineMeta } from './db_engines.js';
 import {
   state,
   setHtmlIfChanged,
@@ -309,7 +310,8 @@ if (typeof document !== 'undefined') {
 
 function getWorkloadIconInfo(r) {
   if (r.kind === 'database') {
-    return { name: 'postgres', color: 'var(--text-main)', typeName: 'PostgreSQL Instance' };
+    const meta = engineMeta((state.databases || []).find((d) => d.id === Number(r.id)));
+    return { name: meta.icon, color: 'var(--text-main)', typeName: meta.instance };
   }
   if (r.kind === 'panel') {
     return { name: 'zap', color: 'var(--text-main)', typeName: 'Core Platform Daemon' };
@@ -560,7 +562,7 @@ function renderResourceBreakdown(resources) {
     if (r.kind === 'panel') {
       subtitle = `<span style="color:var(--text-dim)">Core Platform Daemon</span>${nodeTag}`;
     } else if (r.kind === 'database') {
-      subtitle = `<span style="color:var(--text-dim)">PostgreSQL Instance</span>${nodeTag}`;
+      subtitle = `<span style="color:var(--text-dim)">${engineMeta((state.databases || []).find((d) => d.id === Number(r.id))).instance}</span>${nodeTag}`;
     } else if (r.kind === 'service') {
       const sha = r.commitSha ? `<span class="sha-pill" style="font-size:10px; margin-left:4px;">${shortSha(r.commitSha)}</span>` : '';
       subtitle = `<span style="color:var(--text-dim)">Backend Service</span>${sha}${nodeTag}`;

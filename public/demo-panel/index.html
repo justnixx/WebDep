@@ -23,7 +23,7 @@
   </style>
   <meta name="color-scheme" content="dark light">
   <script src="./js/boot.js"></script>
-  <link rel="stylesheet" href="./style.css?v=3.28.0">
+  <link rel="stylesheet" href="./style.css?v=3.29.0">
   <link rel="modulepreload" href="./vendor/framer-motion/dom.js">
   <link rel="modulepreload" href="./js/login_motion.js">
   <link rel="modulepreload" href="./js/motion_ui.js">
@@ -300,6 +300,13 @@
           <span>Databases</span>
           <span class="nav-badge" id="badge-databases-count">0</span>
         </a>
+        <a class="nav-item" data-view="uptime">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+          <span>Uptime</span>
+          <span class="nav-badge" id="badge-uptime-down" hidden>0</span>
+        </a>
 
       </div>
 
@@ -527,6 +534,14 @@
                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
               </svg>
               <span>Files</span>
+            </button>
+            <button class="ws-tab-item" data-ws-tab="dependencies" onclick="switchWebsiteTab('dependencies')">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                <line x1="12" y1="22.08" x2="12" y2="12"></line>
+              </svg>
+              <span>Dependencies</span>
             </button>
             <button class="ws-tab-item" data-ws-tab="env" onclick="switchWebsiteTab('env')">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -797,7 +812,7 @@
           <div class="view-header">
             <div class="view-title-group">
               <h1>Managed Databases</h1>
-              <p>Deploy isolated PostgreSQL instances, manage remote IP allowlists, and inject credentials into hosted
+              <p>Deploy isolated PostgreSQL, MySQL / MariaDB and Redis / Valkey databases, manage remote IP allowlists, and inject credentials into hosted
                 websites</p>
             </div>
             <div class="view-actions">
@@ -824,6 +839,25 @@
           <div class="projects-grid" id="databases-cards-container">
             <!-- Dynamic database cards injected via JS -->
           </div>
+        </section>
+
+        <!-- ==================== UPTIME VIEW ==================== -->
+        <section id="view-uptime" class="view-section">
+          <div class="view-header">
+            <div class="view-title-group">
+              <h1>Uptime</h1>
+              <p>Every website, service and database you can see is checked once a minute. New ones are added automatically.</p>
+            </div>
+            <div class="view-actions">
+              <div class="filter-pills" id="uptime-state-filters">
+                <button class="pill active" data-filter="all">All (<span id="uptime-count-all">0</span>)</button>
+                <button class="pill" data-filter="up">Up (<span id="uptime-count-up">0</span>)</button>
+                <button class="pill" data-filter="down">Down (<span id="uptime-count-down">0</span>)</button>
+              </div>
+              <input type="text" id="uptime-search-input" class="form-control" placeholder="Search" aria-label="Search uptime">
+            </div>
+          </div>
+          <div id="uptime-groups"></div>
         </section>
 
         <!-- ==================== 3. GITHUB VIEW ==================== -->
@@ -1041,10 +1075,27 @@
           <!-- Database Connection & Cluster Overview (visible inside Database workspace Overview) -->
           <div class="card" id="db-overview-details-card" style="display: none;">
             <div class="card-header">
-              <span class="card-title">PostgreSQL Cluster &amp; Endpoint</span>
+              <span class="card-title" id="db-overview-details-title">Database &amp; Endpoint</span>
               <span class="badge badge-neutral" id="db-overview-access-badge">Localhost only</span>
             </div>
             <div class="card-body" id="db-overview-details-body"></div>
+          </div>
+        </section>
+
+        <!-- ==================== DEPENDENCIES VIEW ==================== -->
+        <section id="view-dependencies" class="view-section">
+          <div class="view-header">
+            <div class="view-title-group">
+              <h1>Dependencies</h1>
+              <p>Packages from package.json and requirements.txt, with the version installed where the app runs</p>
+            </div>
+            <div class="view-actions">
+              <span class="badge badge-neutral" id="app-deps-badge"></span>
+              <button type="button" class="btn btn-secondary" id="app-deps-refresh">Refresh</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-body" id="app-deps-body"></div>
           </div>
         </section>
 
@@ -1960,67 +2011,53 @@
               </div>
             </div>
 
-            <div class="settings-section-label">Deploy &amp; integrations</div>
-            <!-- 2. GitHub Tokens & Deploy Defaults Card -->
+            <div class="settings-section-label">Deploy</div>
+            <!-- 2. Deploy Defaults Card -->
             <div class="project-card settings-card settings-card-wide" id="settings-global-config-card">
               <div class="project-card-header"
                 style="min-height: 40px; display: flex; justify-content: space-between; align-items: center;">
                 <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
                   <div class="project-card-icon" style="color: var(--text-main);">
-                    <svg viewBox="0 0 24 24" fill="currentColor">
-                      <path
-                        d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+                      stroke-linejoin="round">
+                      <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
                     </svg>
                   </div>
                   <div style="min-width: 0;">
                     <div class="project-info-title" style="font-size: 15px; font-weight: 500;">
-                      <span>GitHub &amp; Deploy</span>
+                      <span>Deploy Defaults</span>
                     </div>
-                    <div
-                      style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">
-                      Tokens &bull; Thresholds
+                    <div style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">
+                      Disk guard, release retention and time limits for every deploy
                     </div>
                   </div>
                 </div>
-                <span id="github-token-status-badge" style="font-size: 11px; flex-shrink: 0;"></span>
               </div>
 
               <form id="settings-form" autocomplete="off">
-                <div class="settings-card-inset">
-                  <div
-                    style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;">
-                    <span class="form-label"
-                      style="margin: 0; font-size: 12px; font-weight: 500; color: var(--text-dim);">Access tokens</span>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="addGithubTokenRow()"
-                      style="padding: 2px 8px; font-size: 11px;">+ Add</button>
+                <div class="form-row" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;">
+                  <div class="form-group" style="margin-bottom: 0;">
+                    <label class="form-label" for="setting-min-free-mb">Min free disk (MB)</label>
+                    <input type="number" id="setting-min-free-mb" class="form-control" required min="100">
+                    <small style="font-size: 11px; color: var(--text-dim);">Deploys stop below this</small>
                   </div>
-                  <div id="github-tokens-list" style="display: flex; flex-direction: column; gap: 10px;"></div>
+                  <div class="form-group" style="margin-bottom: 0;">
+                    <label class="form-label" for="setting-default-retention">Releases to keep</label>
+                    <input type="number" id="setting-default-retention" class="form-control" required min="2"
+                      max="50">
+                    <small style="font-size: 11px; color: var(--text-dim);">Older ones are removed</small>
+                  </div>
+                  <div class="form-group" style="margin-bottom: 0;">
+                    <label class="form-label" for="setting-step-timeout">Step timeout (s)</label>
+                    <input type="number" id="setting-step-timeout" class="form-control" required min="30">
+                    <small style="font-size: 11px; color: var(--text-dim);">Per install or build step</small>
+                  </div>
+                  <div class="form-group" style="margin-bottom: 0;">
+                    <label class="form-label" for="setting-deploy-timeout">Deploy timeout (s)</label>
+                    <input type="number" id="setting-deploy-timeout" class="form-control" required min="60">
+                    <small style="font-size: 11px; color: var(--text-dim);">Whole deploy</small>
+                  </div>
                 </div>
-
-                <details class="minimal-details" style="margin-bottom: 0;">
-                  <summary>System Thresholds &amp; Timeouts</summary>
-                  <div class="minimal-details-body">
-                    <div class="form-row" style="grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
-                      <div class="form-group" style="margin-bottom: 0;">
-                        <label class="form-label" for="setting-min-free-mb">Min Disk (MB)</label>
-                        <input type="number" id="setting-min-free-mb" class="form-control" required min="100">
-                      </div>
-                      <div class="form-group" style="margin-bottom: 0;">
-                        <label class="form-label" for="setting-default-retention">Keep Releases</label>
-                        <input type="number" id="setting-default-retention" class="form-control" required min="2"
-                          max="50">
-                      </div>
-                      <div class="form-group" style="margin-bottom: 0;">
-                        <label class="form-label" for="setting-step-timeout">Step Timeout (s)</label>
-                        <input type="number" id="setting-step-timeout" class="form-control" required min="30">
-                      </div>
-                      <div class="form-group" style="margin-bottom: 0;">
-                        <label class="form-label" for="setting-deploy-timeout">Deploy Timeout (s)</label>
-                        <input type="number" id="setting-deploy-timeout" class="form-control" required min="60">
-                      </div>
-                    </div>
-                  </div>
-                </details>
 
                 <div class="project-card-actions" style="justify-content: space-between;">
                   <span class="badge badge-neutral" style="font-size: 10.5px; font-family: var(--font-mono);">Saved to PostgreSQL</span>
@@ -2185,6 +2222,36 @@
               </div>
             </div>
 
+            <div class="project-card settings-card" id="account-git-card">
+              <div class="project-card-header" style="min-height: 40px; display: flex; align-items: center;">
+                <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
+                  <div class="project-card-icon" style="color: var(--text-main);">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><circle cx="18" cy="8" r="2.5"></circle>
+                      <path d="M6 8.5v7M18 10.5c0 4-6 3-10.5 6"></path>
+                    </svg>
+                  </div>
+                  <div style="min-width: 0;">
+                    <div class="project-info-title" style="font-size: 15px; font-weight: 500;"><span>Git connections</span></div>
+                    <div style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">Your GitHub tokens. Only you can see their repositories or link them to apps.</div>
+                  </div>
+                </div>
+              </div>
+              <form id="account-git-form" class="acct-form" autocomplete="off"
+                style="display: grid; grid-template-columns: 180px 1fr auto; gap: 8px; align-items: end; margin-bottom: 10px;">
+                <div class="form-group" style="margin-bottom: 0;">
+                  <label class="form-label" for="account-git-label">Label</label>
+                  <input type="text" id="account-git-label" class="form-control" maxlength="80" placeholder="Token label">
+                </div>
+                <div class="form-group" style="margin-bottom: 0;">
+                  <label class="form-label" for="account-git-token">Token</label>
+                  <input type="password" id="account-git-token" class="form-control env-mono-input"
+                    placeholder="GitHub personal access token" autocomplete="new-password">
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm" id="account-git-add">Add token</button>
+              </form>
+              <div id="account-git-body"></div>
+            </div>
             <div class="project-card settings-card" id="account-sessions-card">
               <div class="project-card-header" style="min-height: 40px; display: flex; align-items: center;">
                 <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
@@ -2624,6 +2691,9 @@
                 placeholder="Git repository URL (optional)">
               <select id="github-repos-select" class="form-control"
                 style="display: none; margin-top: 6px; font-size: 12px;" aria-label="Select GitHub repository"></select>
+              <select id="website-git-credential" class="form-control" style="margin-top: 6px; font-size: 12px;"
+                aria-label="Repository access"></select>
+              <div id="website-git-credential-hint" style="font-size: 11px; color: var(--text-dim); margin-top: 4px;"></div>
             </div>
             <div class="form-group" style="margin-bottom: 0;">
               <label class="form-label" for="website-domains">Custom Domains <span
@@ -2714,7 +2784,7 @@
         <!-- Service Template Preset Selector -->
         <div style="margin-bottom: 12px;">
           <span class="form-label" style="display: block; margin-bottom: 6px;">Service Template Preset</span>
-          <div class="preset-selector" id="service-preset-buttons">
+          <div class="preset-selector preset-selector--single-row" id="service-preset-buttons">
             <button type="button" class="preset-chip active" data-service-preset="lavalink">Lavalink (Java)</button>
             <button type="button" class="preset-chip" data-service-preset="node-service">Node.js Service</button>
             <button type="button" class="preset-chip" data-service-preset="python-service">Python Service</button>
@@ -2778,6 +2848,9 @@
               placeholder="Git repository URL">
             <select id="service-github-repos-select" class="form-control"
               style="display: none; margin-top: 6px; font-size: 12px;" aria-label="Select GitHub repository"></select>
+              <select id="service-git-credential" class="form-control" style="margin-top: 6px; font-size: 12px;"
+                aria-label="Repository access"></select>
+              <div id="service-git-credential-hint" style="font-size: 11px; color: var(--text-dim); margin-top: 4px;"></div>
           </div>
 
           <!-- Row 3: Install & Start Commands -->
@@ -3370,11 +3443,22 @@
   <div class="modal-overlay" id="modal-create-database">
     <div class="modal-container" style="max-width: 540px;">
       <div class="modal-header">
-        <h3 class="modal-title">Create PostgreSQL Database</h3>
+        <h3 class="modal-title" id="db-create-title">Create Database</h3>
         <button class="modal-close" data-close-modal>&times;</button>
       </div>
       <div class="modal-body">
         <form id="create-database-form" autocomplete="off" onsubmit="handleCreateDatabaseSubmit(event)">
+          <div class="form-group">
+            <span class="form-label" style="display: block; margin-bottom: 6px;">Database Engine</span>
+            <input type="hidden" id="db-create-engine" value="postgres">
+            <div class="preset-selector preset-selector--single-row" id="db-engine-buttons" role="group" aria-label="Database Engine">
+              <button type="button" class="preset-chip active" data-db-engine="postgres">PostgreSQL</button>
+              <button type="button" class="preset-chip" data-db-engine="mysql">MySQL</button>
+              <button type="button" class="preset-chip" data-db-engine="mariadb">MariaDB</button>
+              <button type="button" class="preset-chip" data-db-engine="redis">Redis / Valkey</button>
+            </div>
+            <span class="form-hint" id="db-create-engine-hint"></span>
+          </div>
           <div class="form-group">
             <label class="form-label" for="db-create-name">Display Name</label>
             <input type="text" id="db-create-name" class="form-control" placeholder="Display name"
@@ -3382,7 +3466,7 @@
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
             <div class="form-group">
-              <label class="form-label" for="db-create-dbname">Database Name</label>
+              <label class="form-label" for="db-create-dbname" id="db-create-dbname-label">Database Name</label>
               <input type="text" id="db-create-dbname" class="form-control" placeholder="Database name" required autocomplete="off">
             </div>
             <div class="form-group">
@@ -3411,7 +3495,7 @@
               style="display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 8px;">
               <label class="form-checkbox" style="font-size: 13px;">
                 <input type="checkbox" id="db-create-superuser">
-                <span>Superuser Privileges</span>
+                <span id="db-create-superuser-label">Superuser Privileges</span>
               </label>
             </div>
           </div>
@@ -3419,7 +3503,7 @@
             <label class="form-label" for="db-create-domain">Custom Domain / Hostname <span
                 style="color:var(--text-dim); font-weight:400;">(optional)</span></label>
             <input type="text" id="db-create-domain" class="form-control" placeholder="Domain name">
-            <span class="form-hint">If set, external connection URLs and psql commands will use this hostname instead of
+            <span class="form-hint">If set, external connection URLs and client commands will use this hostname instead of
               the VPS IP address.</span>
           </div>
           <div class="form-group">
@@ -3446,7 +3530,7 @@
           <div id="db-create-progress-container"
             style="display: none; margin-top: 12px; padding: 12px; background: rgba(238, 241, 247, 0.03); border: 1px solid var(--border); border-radius: var(--radius-md);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-              <span style="font-size: 13px; font-weight: 500;" id="db-create-progress-title">Provisioning PostgreSQL
+              <span style="font-size: 13px; font-weight: 500;" id="db-create-progress-title">Provisioning database
                 instance</span>
               <span class="badge badge-warning" id="db-create-progress-step">Stage 1/5</span>
             </div>
@@ -3474,7 +3558,7 @@
     <div class="modal-container" style="max-width: 600px;">
       <div class="modal-header">
         <div style="display: flex; align-items: center; gap: 10px;">
-          <h3 class="modal-title" id="db-details-title">PostgreSQL Connection Details</h3>
+          <h3 class="modal-title" id="db-details-title">Database Connection Details</h3>
           <span class="badge badge-neutral" title="Locked after creation">Locked at creation</span>
         </div>
         <button class="modal-close" data-close-modal>&times;</button>
@@ -3537,7 +3621,7 @@
           </div>
         </div>
         <div class="form-group">
-          <label class="form-label" for="db-detail-psql">CLI Command (psql)</label>
+          <label class="form-label" for="db-detail-psql" id="db-detail-cli-label">CLI Command</label>
           <div style="display: flex; gap: 8px;">
             <input type="text" id="db-detail-psql" class="form-control" readonly
               style="font-family: var(--font-mono); font-size: 12px;">
@@ -3772,7 +3856,7 @@
         <div class="form-group" style="margin-bottom: 0;">
           <label class="form-label" for="move-db-node">Destination node</label>
           <select id="move-db-node" class="form-control"></select>
-          <span class="form-hint">The data is copied while the database keeps running. The app linked to it is stopped during the copy, then started again with the new connection settings. If anything fails, the database stays where it is. The node needs the PostgreSQL module (VPS Modules).</span>
+          <span class="form-hint">The data is copied while the database keeps running. The app linked to it is stopped during the copy, then started again with the new connection settings. If anything fails, the database stays where it is. The node needs the module for this database's engine (VPS Modules).</span>
         </div>
       </div>
       <div class="modal-footer">
@@ -3838,7 +3922,7 @@
   <script src="./js/demo_cluster.js"></script>
   <script src="./js/demo_mock.js"></script>
   <script src="./js/demo_tour.js"></script>
-  <script type="module" src="./app.js?v=3.19.0"></script>
+  <script type="module" src="./app.js?v=3.20.0"></script>
 </body>
 
 </html>

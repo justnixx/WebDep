@@ -107,6 +107,11 @@ DEVICONS.node = DEVICONS.nodejs;
 DEVICONS.golang = DEVICONS.go;
 DEVICONS.postgresql = DEVICONS.postgres;
 DEVICONS.pgsql = DEVICONS.postgres;
+// Simple marks drawn for WebDep (not the vendors' logos): a teal database stack and a red layered stack.
+DEVICONS.mariadb = '<ellipse cx="64" cy="30" rx="44" ry="16" fill="#00758f"/><path d="M20 30v28c0 8.8 19.7 16 44 16s44-7.2 44-16V30c0 8.8-19.7 16-44 16S20 38.8 20 30z" fill="#1f9ab8"/><path d="M20 58v28c0 8.8 19.7 16 44 16s44-7.2 44-16V58c0 8.8-19.7 16-44 16S20 66.8 20 58z" fill="#00758f"/>';
+DEVICONS.mysql = DEVICONS.mariadb;
+DEVICONS.redis = '<path d="M64 14l50 20-50 20-50-20z" fill="#e8564a"/><path d="M14 52l50 20 50-20v16L64 88 14 68z" fill="#c4372d"/><path d="M14 80l50 20 50-20v16l-50 20-50-20z" fill="#9c261e"/>';
+DEVICONS.valkey = DEVICONS.redis;
 DEVICONS.py = DEVICONS.python;
 DEVICONS['discord-bot'] = DEVICONS.discord;
 DEVICONS['telegram-bot'] = DEVICONS.telegram;

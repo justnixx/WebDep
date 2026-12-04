@@ -18,7 +18,7 @@ export default function Footer({ onOpenDemo }: { onOpenDemo: () => void }) {
         <button
           type="button"
           onClick={onOpenDemo}
-          className="mt-8 inline-flex h-11 items-center gap-2 rounded-full bg-foreground px-6 text-sm font-medium text-background transition-transform active:scale-[0.97]"
+          className="mt-8 inline-flex h-11 items-center gap-2 rounded-full bg-foreground px-6 text-sm font-medium text-background press"
         >
           <Play className="size-4 fill-current" />
           Open the live demo

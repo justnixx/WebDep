@@ -21,13 +21,8 @@ import { hasPower } from './auth.js';
 import { renderThemePicker, applyTheme, THEME_STORAGE_KEY } from './themes.js';
 
 // Re-export submodules so consumers importing from './settings.js' have full API parity
-export * from './settings_users.js';
 export * from './settings_caddy.js';
 
-import {
-  syncGithubTokensDomToDraft,
-  renderGithubTokensRows,
-} from './settings_users.js';
 import { loadRegistrationSetting } from './accounts.js';
 
 // ============================================================================
@@ -182,39 +177,6 @@ export async function loadSettingsView() {
       if (stepTo) stepTo.value = s.step_timeout_s || 900;
       const depTo = document.getElementById('setting-deploy-timeout');
       if (depTo) depTo.value = s.deploy_timeout_s || 1800;
-
-      const tokBadge = document.getElementById('github-token-status-badge');
-      let parsedTokens = [];
-      if (s.github_tokens) {
-        try {
-          parsedTokens = JSON.parse(s.github_tokens);
-        } catch (_) {}
-      }
-      if ((!Array.isArray(parsedTokens) || !parsedTokens.length) && s.github_token) {
-        parsedTokens = String(s.github_token)
-          .split(/[\n,;]+/)
-          .map((t) => t.trim())
-          .filter(Boolean)
-          .map((token, idx) => ({ label: `Account #${idx + 1}`, token }));
-      }
-      state.githubTokensDraft = Array.isArray(parsedTokens) && parsedTokens.length
-        ? parsedTokens.map((t, i) => ({
-            label: t.label || `Account #${i + 1}`,
-            token: t.token || '',
-            revealed: false,
-          }))
-        : [{ label: 'Primary Account', token: '', revealed: false }];
-
-      const activeCount = state.githubTokensDraft.filter((t) => (t.token || '').trim().length > 0).length;
-      if (activeCount > 0) {
-        if (tokBadge) {
-          const maskedTip = s.github_token_masked ? ` title="${escapeHtml(s.github_token_masked)}"` : '';
-          tokBadge.innerHTML = `<span class="badge badge-success"${maskedTip}>${activeCount} active</span>`;
-        }
-      } else {
-        if (tokBadge) tokBadge.innerHTML = '<span class="badge badge-neutral">Not set</span>';
-      }
-      renderGithubTokensRows();
     }
 
     // Users list
@@ -226,25 +188,16 @@ export async function loadSettingsView() {
 // Global settings form submit
 document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
-  syncGithubTokensDomToDraft();
-  const cleanTokens = (state.githubTokensDraft || [])
-    .map((t, i) => ({
-      label: (t.label || '').trim() || `Account #${i + 1}`,
-      token: (t.token || '').trim(),
-    }))
-    .filter((t) => t.token.length > 0);
-
   const payload = {
     min_free_mb: Number(document.getElementById('setting-min-free-mb')?.value) || 500,
     default_retention: Number(document.getElementById('setting-default-retention')?.value) || 10,
     step_timeout_s: Number(document.getElementById('setting-step-timeout')?.value) || 900,
     deploy_timeout_s: Number(document.getElementById('setting-deploy-timeout')?.value) || 1800,
-    github_tokens: cleanTokens,
   };
 
   try {
     await api('/api/settings', { method: 'PUT', body: payload });
-    toast(`Global settings and ${cleanTokens.length} GitHub token(s) saved.`, 'success');
+    toast('Global settings saved.', 'success');
     await loadSettingsView();
   } catch (err) {
     toast(`Save failed: ${err.message}`, 'error');
