@@ -329,6 +329,7 @@ async function populateTargetNodeSelect(selectId, groupId, selectedNodeId = null
 window.populateTargetNodeSelect = populateTargetNodeSelect;
 
 function openAddWebsiteModal() {
+  document.getElementById('website-form')?.closest('.modal-container')?.classList.toggle('is-editing', false);
   const form = document.getElementById('website-form');
   if (form) form.reset();
   const branchInput = document.getElementById('website-branch');
@@ -377,6 +378,7 @@ function openAddWebsiteModal() {
 window.openAddWebsiteModal = openAddWebsiteModal;
 
 async function openEditWebsiteModal(projectId) {
+  document.getElementById('website-form')?.closest('.modal-container')?.classList.toggle('is-editing', true);
   const p = state.projects.find((x) => x.id === projectId);
   if (!p) return;
 

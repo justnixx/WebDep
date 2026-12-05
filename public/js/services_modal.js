@@ -3,7 +3,7 @@
  * Create/edit service dialogs, presets (Lavalink, Discord bots, Python/Node daemons), and GitHub repo binding.
  */
 
-import { state, escapeHtml, openModal, closeModal } from './state.js';
+import { state, escapeHtml, openModal, closeModal, isGameServer } from './state.js';
 import { readLimitFields, setLimitFieldsVisible, resetLimitFields } from './limits_fields.js';
 import { api, toast } from './api.js';
 import { initCredentialSelect, credentialForCreate, saveCredentialChoice, selectCredentialForRepo } from './git_connections.js';
@@ -69,6 +69,7 @@ function setDialogMode(mode, { showCommands = false } = {}) {
 }
 
 export function openAddServiceModal() {
+  document.getElementById('service-form')?.closest('.modal-container')?.classList.toggle('is-editing', false);
   setDialogMode('service');
   const form = document.getElementById('service-form');
   if (form) form.reset();
@@ -124,6 +125,7 @@ export function openAddServiceModal() {
 
 /** New Service dialog opened straight on the game catalog (Games page). */
 export function openAddGameModal() {
+  document.getElementById('service-form')?.closest('.modal-container')?.classList.toggle('is-editing', false);
   openAddServiceModal();
   setDialogMode('game');
   setServiceSourceMode('manual');
@@ -213,11 +215,13 @@ export function applyServicePreset(preset) {
 }
 
 export function openEditServiceModal(id) {
+  document.getElementById('service-form')?.closest('.modal-container')?.classList.toggle('is-editing', true);
   const p = state.projects.find((x) => x.id === id);
   if (!p) return;
   setLimitFieldsVisible('service', false);
   hideGamePicker();
-  const isGame = p.project_type === 'game';
+  // Game servers are stored as `game:<id>` (see isGameServer).
+  const isGame = isGameServer(p);
   // Editing a game server: its commands are what there is to edit, so show them.
   setDialogMode(isGame ? 'game' : 'service', { showCommands: isGame });
 

@@ -211,3 +211,6 @@
 /* Official game logos (games.js) as the square mark */
 .game-card-icon { display: inline-flex; flex-shrink: 0; }
 .game-mark-img { border-radius: 6px; object-fit: contain; background: var(--ink-2); }
+
+/* Editing an existing app: presets, deployment source and target node are chosen once, at creation. */
+.modal-container.is-editing .create-only { display: none !important; }

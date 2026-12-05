@@ -2725,8 +2725,8 @@
       </div>
       <div class="modal-body">
 
-        <!-- Application Presets (Compact Single-Row Pill Bar) -->
-        <div style="margin-bottom: 12px;">
+        <!-- Application Presets (Compact Single-Row Pill Bar); only when creating -->
+        <div class="create-only" style="margin-bottom: 12px;">
           <div class="preset-selector" id="preset-buttons">
             <button type="button" class="preset-chip active" data-type="node">Node.js</button>
             <button type="button" class="preset-chip" data-type="express">Express</button>
@@ -2803,7 +2803,7 @@
           </div>
 
           <!-- Row 4: Target Node & Network Access Policy -->
-          <div class="form-group" id="website-node-group" style="display: none; margin-bottom: 12px;">
+          <div class="form-group create-only" id="website-node-group" style="display: none; margin-bottom: 12px;">
             <label class="form-label" for="website-node-id">Target Node <span
                 style="color:var(--text-dim); font-weight:400;">(optional)</span></label>
             <select id="website-node-id" class="form-control"></select>
@@ -2865,7 +2865,7 @@
       <div class="modal-body">
 
         <!-- Service Template Preset Selector (services only; games use the catalog below) -->
-        <div class="svc-only" style="margin-bottom: 12px;">
+        <div class="svc-only create-only" style="margin-bottom: 12px;">
           <span class="form-label" style="display: block; margin-bottom: 6px;">Service Template Preset</span>
           <div class="preset-selector preset-selector--single-row" id="service-preset-buttons">
             <button type="button" class="preset-chip active" data-service-preset="lavalink">Lavalink (Java)</button>
@@ -2886,7 +2886,7 @@
         </div>
 
         <!-- Deployment Source Selector (Manual File Upload vs GitHub Repo); games always install themselves -->
-        <div class="svc-only" style="margin-bottom: 12px;">
+        <div class="svc-only create-only" style="margin-bottom: 12px;">
           <span class="form-label" style="display: block; margin-bottom: 6px;">Deployment Source</span>
           <div style="display: flex; gap: 8px;">
             <button type="button" class="btn btn-secondary btn-sm active" id="service-source-mode-manual"
@@ -2904,7 +2904,7 @@
         </div>
 
         <!-- Informative note for manual file upload -->
-        <div id="service-manual-info-box" class="svc-only"
+        <div id="service-manual-info-box" class="svc-only create-only"
           style="background: rgba(238, 241, 247, 0.03); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; font-size: 12px; line-height: 1.45; color: var(--text-dim);">
           <strong style="color: var(--text-main);">Manual File Upload Mode:</strong> No Git repository required. Upload
           your application files, jar files, or scripts directly in the built-in <strong>Files</strong> tab after
@@ -2989,7 +2989,7 @@
           </div>
 
           <!-- Row 6: Target Node & Network Access Policy -->
-          <div class="form-group" id="service-node-group" style="display: none; margin-bottom: 12px;">
+          <div class="form-group create-only" id="service-node-group" style="display: none; margin-bottom: 12px;">
             <label class="form-label" for="service-node-id">Target Node <span
                 style="color:var(--text-dim); font-weight:400;">(optional)</span></label>
             <select id="service-node-id" class="form-control"></select>
