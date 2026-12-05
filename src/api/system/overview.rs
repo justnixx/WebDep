@@ -1432,6 +1432,7 @@ mod tests {
                 updated_at: 100,
                 project_count: 0,
                 database_count: 0,
+                game_count: 0,
                 display_name: String::new(),
             }
         };

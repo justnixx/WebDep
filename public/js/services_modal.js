@@ -426,7 +426,10 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
     }
     closeModal('modal-service');
     if (window.loadProjects) await window.loadProjects();
-    if (isManual) {
+    if (id) {
+      // An edit (from the app's Settings tab): stay on the page and show the saved values.
+      if (window.renderCurrentView) window.renderCurrentView();
+    } else if (isManual) {
       toast(`Service "${payload.name}" ready. Upload files in the Files tab.`, 'info');
       if (window.openWebsiteWorkspace) window.openWebsiteWorkspace(targetId, 'files');
     } else {

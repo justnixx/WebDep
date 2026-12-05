@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-labelledby="t d">
+  <title id="t">Security built in</title>
+  <desc id="d">WebDep protects the panel and the server: every app runs in its own sandbox; apps cannot reach the cloud metadata service or Caddy's admin API; repeated wrong passwords pause sign-in; two-factor secrets are encrypted; passkeys only work on the panel's own address; and the panel is reachable only over HTTPS when it has a domain.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .card { fill: #111a2e; stroke: #1e293b; stroke-width: 1.4; }
+    .name { fill: #e2e8f0; font-size: 13.5px; font-weight: 600; }
+    .sub { fill: #8391a7; font-size: 11.5px; }
+    .check { opacity: 0; transform-box: fill-box; transform-origin: center; animation: pop 12s ease-out infinite; }
+    .shield { transform-box: fill-box; transform-origin: center; animation: breathe 4s ease-in-out infinite; }
+    .ring { fill: none; stroke: #34d399; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: ring 4s ease-out infinite; }
+    @keyframes pop { 0% { opacity: 0; transform: scale(.6); } 5% { opacity: 1; transform: scale(1.12); } 8%, 90% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
+    @keyframes breathe { 50% { transform: scale(1.04); } }
+    @keyframes ring { 0% { opacity: .7; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.45); } }
+    @media (prefers-reduced-motion: reduce) {
+      .check, .shield, .ring { animation: none; }
+      .check { opacity: 1; }
+      .ring { opacity: 0; }
+    }
+  </style>
+  <rect width="1200" height="240" rx="16" fill="#0b1120"/>
+
+  <!-- Shield -->
+  <g transform="translate(110 120)">
+    <circle class="ring" r="52"/>
+    <path class="shield" d="M0 -58 L46 -40 L46 2 C46 34 24 52 0 62 C-24 52 -46 34 -46 2 L-46 -40 Z" fill="#0f2a22" stroke="#34d399" stroke-width="2.5"/>
+    <path d="M-17 2 L-5 14 L19 -12" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Six protections, checked off in turn -->
+  <g>
+    <rect class="card" x="220" y="38" width="300" height="74" rx="12"/>
+    <g class="check" style="animation-delay:.3s"><circle cx="248" cy="75" r="12" fill="#34d399"/><path d="M242 75 L246.5 79.5 L254 71" fill="none" stroke="#0b1120" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <text class="name" x="272" y="70">Sandbox per app</text>
+    <text class="sub" x="272" y="90">Own folder, own user, own limits</text>
+  </g>
+  <g>
+    <rect class="card" x="540" y="38" width="300" height="74" rx="12"/>
+    <g class="check" style="animation-delay:1.1s"><circle cx="568" cy="75" r="12" fill="#34d399"/><path d="M562 75 L566.5 79.5 L574 71" fill="none" stroke="#0b1120" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <text class="name" x="592" y="70">Apps stay in their lane</text>
+    <text class="sub" x="592" y="90">No cloud metadata, no Caddy admin API</text>
+  </g>
+  <g>
+    <rect class="card" x="860" y="38" width="300" height="74" rx="12"/>
+    <g class="check" style="animation-delay:1.9s"><circle cx="888" cy="75" r="12" fill="#34d399"/><path d="M882 75 L886.5 79.5 L894 71" fill="none" stroke="#0b1120" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <text class="name" x="912" y="70">Brute-force lockout</text>
+    <text class="sub" x="912" y="90">Wrong passwords pause sign-in</text>
+  </g>
+  <g>
+    <rect class="card" x="220" y="128" width="300" height="74" rx="12"/>
+    <g class="check" style="animation-delay:2.7s"><circle cx="248" cy="165" r="12" fill="#34d399"/><path d="M242 165 L246.5 169.5 L254 161" fill="none" stroke="#0b1120" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <text class="name" x="272" y="160">Two-factor, encrypted</text>
+    <text class="sub" x="272" y="180">Secrets sealed, recovery codes hashed</text>
+  </g>
+  <g>
+    <rect class="card" x="540" y="128" width="300" height="74" rx="12"/>
+    <g class="check" style="animation-delay:3.5s"><circle cx="568" cy="165" r="12" fill="#34d399"/><path d="M562 165 L566.5 169.5 L574 161" fill="none" stroke="#0b1120" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <text class="name" x="592" y="160">Passkeys, locked to you</text>
+    <text class="sub" x="592" y="180">Only on the panel's own address</text>
+  </g>
+  <g>
+    <rect class="card" x="860" y="128" width="300" height="74" rx="12"/>
+    <g class="check" style="animation-delay:4.3s"><circle cx="888" cy="165" r="12" fill="#34d399"/><path d="M882 165 L886.5 169.5 L894 161" fill="none" stroke="#0b1120" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <text class="name" x="912" y="160">HTTPS-only panel</text>
+    <text class="sub" x="912" y="180">Plain port closed behind a domain</text>
+  </g>
+</svg>

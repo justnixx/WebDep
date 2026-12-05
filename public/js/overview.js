@@ -16,6 +16,7 @@ import {
   nodeLabel,
   getNodeEffectivePublicIp,
   renderPublicIpPill,
+  isGameServer,
 } from './state.js';
 import { api } from './api.js';
 import {
@@ -557,9 +558,9 @@ function renderResourceBreakdown(resources) {
   setHtmlIfChanged(tbody, filtered.map((r) => {
     const isRunning = r.status === 'running';
     const isMaintenance = r.status === 'maintenance';
-    const kindLabel = r.kind ? r.kind.charAt(0).toUpperCase() + r.kind.slice(1).toLowerCase() : 'Workload';
-    const kindBadgeClass = `badge-res-${r.kind}`;
     const iconInfo = getWorkloadIconInfo(r);
+    const kindLabel = iconInfo.isGame ? 'Game' : (r.kind ? r.kind.charAt(0).toUpperCase() + r.kind.slice(1).toLowerCase() : 'Workload');
+    const kindBadgeClass = `badge-res-${r.kind}`;
     // Game servers show their real logo, the same as on the Games page and in the create dialog.
     const kindIconSvg = iconInfo.isGame ? gameMarkHtml(iconInfo.game, 24) : icon(iconInfo.name, { size: 24, cls: `res-icon-${r.kind}` });
 
@@ -603,6 +604,8 @@ function renderResourceBreakdown(resources) {
       actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'settings\')">Settings &rarr;</button>';
     } else if (r.kind === 'database') {
       actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'databases\')">Databases &rarr;</button>';
+    } else if (r.kind === 'service' && iconInfo.isGame) {
+      actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'games\')">Games &rarr;</button>';
     } else if (r.kind === 'service') {
       actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'services\')">Services &rarr;</button>';
     } else {
@@ -710,7 +713,8 @@ async function loadOverview() {
     for (let i = 0; i < dataProjects.length; i++) {
       const p = dataProjects[i]?.project;
       if (!p) continue;
-      if (p.project_kind === 'service' && p.project_type === 'game') gameCount++;
+      // Game servers are stored as `game:<id>` (see isGameServer), counted apart from services.
+      if (isGameServer(p)) gameCount++;
       else if (p.project_kind === 'service') svcCount++;
       else webCount++;
     }

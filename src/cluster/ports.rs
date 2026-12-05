@@ -377,7 +377,7 @@ pub async fn set_open(db: &DbPool, node_id: i64, ports: &[u16], open: bool) -> R
 pub const NO_FREE_PORT: &str = "No free ports available";
 
 pub fn no_free_port_message(node_name: &str) -> String {
-    format!("{NO_FREE_PORT} on {node_name}. Add or open more ports in Admin Panel > IP Addresses, then try again.")
+    format!("{NO_FREE_PORT} on {node_name}. Add or open more ports in Admin Panel > Port Config, then try again.")
 }
 
 /// Removes ports from a node's list (range or hand-added). Ports an app uses are refused.
@@ -481,7 +481,7 @@ pub async fn suggest_port(db: &DbPool, node_id: i64, base: u16) -> Result<PortSu
         }
         port += 1;
     }
-    Err(format!("{NO_FREE_PORT} on this server. Free a port or add a port range in Admin Panel > IP Addresses, then try again."))
+    Err(format!("{NO_FREE_PORT} on this server. Free a port or add a port range in Admin Panel > Port Config, then try again."))
 }
 
 /// Checks that `port` is an open, unused pool port on the node (for a manual choice).

@@ -17,8 +17,10 @@ Host websites, backend services and databases on your own servers, from one simp
 - **Deploy from Git** with live build stages, health checks and one-click rollback.
 - **Databases** in a few clicks: PostgreSQL, MySQL / MariaDB and Redis / Valkey, with backups.
 - **Free HTTPS** for every domain, handled for you.
+- **Game servers in one click.** Minecraft, Palworld, Valheim, Counter-Strike 2, Factorio and more, with a live console.
 - **Many servers, one panel.** Add a server with one copied command and move apps between them.
-- **Safe by default.** Each website, service and database runs in its own sandbox, with its own limits.
+- **Server tools kept current.** Install Node.js, Python, Java, Git and more on each server, and update them with one click.
+- **Safe by default.** Each app runs in its own sandbox with its own limits; two-factor sign-in, passkeys and brute-force lockout protect the panel.
 - **Teams.** Add users, decide exactly what each one can do, and see everything in the audit log.
 - **Uptime page** that checks everything every minute.
 
@@ -98,9 +100,11 @@ The first server runs the panel. Every server, including the first, runs a small
 
 ## Screenshots
 
-| Deploys | File editor |
+| App workspace | Game servers |
 | :---: | :---: |
-| <img src="docs/images/workspace.png" alt="Website workspace with usage, pipeline stages and deployment records" width="440"> | <img src="docs/images/files.png" alt="Browser file editor showing a syntax-highlighted server.js" width="440"> |
+| <img src="docs/images/workspace.png" alt="App workspace with usage, network graph, pipeline stages and deployment records, and tabs for logs, files, backups, permissions and settings" width="440"> | <img src="docs/images/games-page.png" alt="Games page with Minecraft and Palworld servers, their logos, ports and start buttons" width="440"> |
+| **Settings** | **File editor** |
+| <img src="docs/images/settings.png" alt="An app's Settings tab with its name, commands, port, domain, node and network policy edited in place" width="440"> | <img src="docs/images/files.png" alt="Browser file editor showing a syntax-highlighted server.js" width="440"> |
 | **Databases** | **Uptime** |
 | <img src="docs/images/databases.png" alt="Running PostgreSQL, MariaDB and Redis databases with their connection commands and ports" width="440"> | <img src="docs/images/uptime.png" alt="Uptime page with each target's state, a 24-hour bar and uptime percentages" width="440"> |
 
@@ -116,12 +120,13 @@ The first server runs the panel. Every server, including the first, runs a small
 | **Overview** | Live usage of every server and everything running on it |
 | **Websites** | Web apps with domains, HTTPS and maintenance mode |
 | **Services** | Always-on processes: APIs, workers, bots, Lavalink |
+| **Games** | Game servers from a catalog, with their logos and a live console |
 | **Databases** | PostgreSQL, MySQL / MariaDB and Redis / Valkey |
 | **Uptime** | Up or down for everything, with 24-hour, 7-day and 30-day history |
 | **My Account** | Password, passkeys, two-factor sign-in and sessions |
-| **Admin Panel** | Users, requests, servers, modules, IPs, moves, limits, settings, audit |
+| **Admin Panel** | Users, requests, servers, modules, port config, moves, limits, settings, audit |
 
-Each website and service has tabs for its pipeline, commits, logs, files, environment variables, releases, backups, activity and permissions.
+Each website and service has tabs for its pipeline, commits, logs (with a console to send commands), files, environment variables, releases, backups, activity, permissions and settings (domains, HTTPS and the app's own configuration).
 
 <img src="docs/images/pipeline.svg" alt="A deploy moving through seven live stages, then going live" width="100%">
 
@@ -198,6 +203,33 @@ On Linux, apps start through a small log relay. When the panel restarts or updat
 <img src="docs/images/relay.svg" alt="The panel restarts while the app keeps running; the relay holds its output and hands it over when the panel reconnects" width="100%">
 
 Set `WEBDEP_LOG_RELAY=0` to turn it off. Windows doesn't use it.
+
+</details>
+
+<details>
+<summary><b>Game servers</b></summary>
+
+<br>
+
+<img src="docs/images/games.svg" alt="Pick a game such as Minecraft, Palworld, Valheim, Counter-Strike 2 or Factorio; a command typed in the console reaches the running server and its reply appears in the logs" width="100%">
+
+Open **Games › New Game Server**, pick a game and choose its port. WebDep downloads the server (SteamCMD for Steam games, the official jar for Minecraft), keeps it updated and runs it 24/7. Your firewall ports are opened for the game's protocol, TCP and UDP.
+
+Type commands such as `op Steve` or `whitelist add Steve` in the **Logs** tab's console: they go straight to the running server. Games start with no memory limit unless you set one.
+
+</details>
+
+<details>
+<summary><b>Security</b></summary>
+
+<br>
+
+<img src="docs/images/security.svg" alt="Sandbox per app, apps kept away from the cloud metadata service and Caddy's admin API, brute-force lockout, encrypted two-factor secrets, passkeys locked to the panel's address and an HTTPS-only panel" width="100%">
+
+- **Sign-in:** wrong passwords pause sign-in for 10 minutes after five tries, with a countdown on the page. Two-factor codes, recovery codes and passkeys are supported.
+- **Secrets at rest:** two-factor secrets are encrypted, recovery codes and sessions are stored only as fingerprints, and `.env` keeps the admin password as a hash once you've signed in.
+- **Apps can't escape:** besides the sandbox, apps can't reach your cloud provider's metadata service or Caddy's admin API.
+- **HTTPS only:** put the panel behind a domain and set `HOST=127.0.0.1`; WebDep then keeps its plain port closed.
 
 </details>
 

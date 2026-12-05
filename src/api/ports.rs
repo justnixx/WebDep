@@ -1,4 +1,4 @@
-//! Admin Panel > IP Addresses: node port pools, app ports, and extra ports.
+//! Admin Panel > Port Config: node port pools, app ports, and extra ports.
 //!
 //! Routes (admins only):
 //! - `GET    /api/cluster/nodes/:id/ports`           pool, open/closed state, who uses each port

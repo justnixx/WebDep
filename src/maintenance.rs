@@ -277,7 +277,7 @@ pub async fn check_port_pools(db: &DbPool) {
                 &format!("ports-low-{id}"),
                 6 * 3_600_000,
                 "ports.low",
-                format!("WebDep: {label} has only {free} free port(s) left out of {open} open. Add or open more in Admin Panel > IP Addresses."),
+                format!("WebDep: {label} has only {free} free port(s) left out of {open} open. Add or open more in Admin Panel > Port Config."),
             )
             .await;
         }

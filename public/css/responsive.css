@@ -44,7 +44,7 @@
   /* Clean Bottom Navigation Bar (Services, Create Service, Home [Middle], Settings, Log Out) */
   .mobile-bottom-nav {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     align-items: center;
     background: var(--bg-card);
     border-top: 1px solid var(--border-subtle);

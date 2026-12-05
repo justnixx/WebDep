@@ -49,6 +49,15 @@ function formatUptimeShort(secs) {
   return `${mins}m`;
 }
 
+/** "2 apps • 1 game • 0 databases" for a node card: game servers are counted apart from other apps. */
+function nodeWorkloadSummary(n) {
+  const games = Number(n.gameCount || 0);
+  const apps = Math.max(0, Number(n.projectCount || 0) - games);
+  const dbs = Number(n.databaseCount || 0);
+  const part = (count, one, many) => `<strong style="color: var(--text-main);">${count}</strong> ${count === 1 ? one : many}`;
+  return [part(apps, 'app', 'apps'), part(games, 'game', 'games'), part(dbs, 'database', 'databases')].join(' &bull; ');
+}
+
 export { matchesNodeFilter, getNodeDisplayName };
 
 function versionParts(v) {
@@ -255,8 +264,7 @@ export function renderNodesView(enrollTokens = null) {
 
           <div class="node-card-footer">
             <div style="font-size: 12px; color: var(--text-muted);">
-              <strong style="color: var(--text-main);">${Number(n.projectCount || 0)}</strong> apps &bull;
-              <strong style="color: var(--text-main);">${Number(n.databaseCount || 0)}</strong> databases
+              ${nodeWorkloadSummary(n)}
             </div>
             <div style="display: flex; gap: 6px; flex-wrap: wrap;">
               ${isMainAdmin ? `
@@ -1740,7 +1748,7 @@ export function handleNoFreePort(err) {
 
 Nothing was created.`
       : `${msg.split('. ')[0]}. Nothing was created. Ask an admin to add or open more ports.`,
-    confirmText: admin ? 'Open IP Addresses' : 'OK',
+    confirmText: admin ? 'Open Port Config' : 'OK',
   }).then((go) => {
     if (go && admin) {
       document.querySelectorAll('.modal-overlay.active').forEach((m) => m.classList.remove('active'));

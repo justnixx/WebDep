@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-labelledby="t d">
   <title id="t">How WebDep connects your servers</title>
-  <desc id="d">Admins and users sign in to the panel on Web-Core, VPS 1. Visitors reach Caddy on each server, which serves the websites and services there. A Web-Node on every server builds and runs them and connects to Web-Core over WebSocket; servers talk to each other over a WireGuard mesh. Every website, service and database runs in its own sandbox.</desc>
+  <desc id="d">Admins and users sign in to the panel on Web-Core, VPS 1. Visitors reach Caddy on each server, which serves the websites and services there. A Web-Node on every server builds and runs them and connects to Web-Core over WebSocket; servers talk to each other over a WireGuard mesh. Every website, service, game server and database runs in its own sandbox.</desc>
   <defs>
     <path id="p-browser" d="M400 90V180"/>
     <path id="p-visit1" d="M600 50V36Q600 26 590 26H180Q170 26 170 36V180"/>
@@ -29,7 +29,7 @@
     .local { stroke: #64748b; }
     .tag { font-size: 11.5px; font-weight: 600; }
     .cell { fill: #1a1f2e; stroke: #d97706; stroke-width: 1; stroke-dasharray: 3 3; animation: march 2.4s linear infinite; }
-    .cell-text { fill: #fbbf24; font-size: 10.5px; font-weight: 600; }
+    .cell-text { fill: #fbbf24; font-size: 9.5px; font-weight: 600; }
     .legend { fill: #94a3b8; font-size: 12px; }
     @keyframes march { to { stroke-dashoffset: -12; } }
   </style>
@@ -87,12 +87,14 @@
   <text class="sub" x="450" y="235" text-anchor="middle" style="fill:#a5b8dc">panel + control database</text>
   <rect class="box" x="70" y="320" width="200" height="76" rx="10"/>
   <text class="title" x="170" y="346" text-anchor="middle">Workloads</text>
-  <rect class="cell" x="77" y="360" width="58" height="22" rx="6"/>
-  <text class="cell-text" x="106" y="375" text-anchor="middle">website</text>
-  <rect class="cell" x="141" y="360" width="58" height="22" rx="6"/>
-  <text class="cell-text" x="170" y="375" text-anchor="middle">service</text>
-  <rect class="cell" x="205" y="360" width="58" height="22" rx="6"/>
-  <text class="cell-text" x="234" y="375" text-anchor="middle">database</text>
+  <rect class="cell" x="73.5" y="360" width="46" height="22" rx="6"/>
+  <text class="cell-text" x="96.5" y="375" text-anchor="middle">website</text>
+  <rect class="cell" x="122.5" y="360" width="46" height="22" rx="6"/>
+  <text class="cell-text" x="145.5" y="375" text-anchor="middle">service</text>
+  <rect class="cell" x="171.5" y="360" width="46" height="22" rx="6"/>
+  <text class="cell-text" x="194.5" y="375" text-anchor="middle">game</text>
+  <rect class="cell" x="220.5" y="360" width="46" height="22" rx="6"/>
+  <text class="cell-text" x="243.5" y="375" text-anchor="middle">database</text>
   <rect class="box" x="350" y="320" width="200" height="76" rx="10"/>
   <text class="title" x="450" y="354" text-anchor="middle">Web-Node</text>
   <text class="sub" x="450" y="375" text-anchor="middle">builds and runs</text>
@@ -106,12 +108,14 @@
   <text class="sub" x="750" y="375" text-anchor="middle">builds and runs</text>
   <rect class="box" x="930" y="320" width="200" height="76" rx="10"/>
   <text class="title" x="1030" y="346" text-anchor="middle">Workloads</text>
-  <rect class="cell" x="937" y="360" width="58" height="22" rx="6"/>
-  <text class="cell-text" x="966" y="375" text-anchor="middle">website</text>
-  <rect class="cell" x="1001" y="360" width="58" height="22" rx="6"/>
-  <text class="cell-text" x="1030" y="375" text-anchor="middle">service</text>
-  <rect class="cell" x="1065" y="360" width="58" height="22" rx="6"/>
-  <text class="cell-text" x="1094" y="375" text-anchor="middle">database</text>
+  <rect class="cell" x="933.5" y="360" width="46" height="22" rx="6"/>
+  <text class="cell-text" x="956.5" y="375" text-anchor="middle">website</text>
+  <rect class="cell" x="982.5" y="360" width="46" height="22" rx="6"/>
+  <text class="cell-text" x="1005.5" y="375" text-anchor="middle">service</text>
+  <rect class="cell" x="1031.5" y="360" width="46" height="22" rx="6"/>
+  <text class="cell-text" x="1054.5" y="375" text-anchor="middle">game</text>
+  <rect class="cell" x="1080.5" y="360" width="46" height="22" rx="6"/>
+  <text class="cell-text" x="1103.5" y="375" text-anchor="middle">database</text>
 
   <text class="tag" x="600" y="208" fill="#a78bfa" text-anchor="middle">WebSocket</text>
   <text class="tag" x="600" y="484" fill="#34d399" text-anchor="middle">WireGuard mesh</text>

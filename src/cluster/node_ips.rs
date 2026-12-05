@@ -1,4 +1,4 @@
-//! IP addresses an admin adds to a node (Admin Panel › IP Addresses), and which website or
+//! IP addresses an admin adds to a node (Admin Panel › Port Config), and which website or
 //! service is served on each. An app with no IP chosen is served on every address.
 
 use std::net::IpAddr;
@@ -126,7 +126,7 @@ pub async fn check_assignable(db: &DbPool, node_id: i64, ip: &str) -> Result<(),
     if known {
         Ok(())
     } else {
-        Err(format!("{ip} isn't one of this node's IP addresses. Add it in Admin Panel › IP Addresses first."))
+        Err(format!("{ip} isn't one of this node's IP addresses. Add it in Admin Panel › Port Config first."))
     }
 }
 

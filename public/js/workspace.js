@@ -12,6 +12,8 @@ import {
   WEBSITE_WORKSPACE_TABS,
   DATABASE_WORKSPACE_TABS,
   escapeHtml,
+  embedModal,
+  restoreEmbeddedModals,
   jsArg,
   getSelectedProject,
   getSelectedDatabase,
@@ -243,6 +245,7 @@ function updateBreadcrumbs() {
     monitor: 'Monitoring',
     audit: 'Activity',
     access: 'Permissions',
+    'app-settings': 'Settings',
   };
 
   if (isInsideCard && state.selectedEntityKind === 'database') {
@@ -278,7 +281,7 @@ function updateBreadcrumbs() {
       users: 'Admin Panel › Users',
       requests: 'Admin Panel › Requests',
       'admin-audit': 'Admin Panel › Audit',
-      ips: 'Admin Panel › IP Addresses',
+      ips: 'Admin Panel › Port Config',
       moves: 'Admin Panel › Move Apps',
       limits: 'Admin Panel › App Configs',
     };
@@ -685,13 +688,10 @@ function renderWebsiteWorkspaceHeader() {
       const localSource = !p.repo_url || p.repo_url === 'local';
       const canDeploy = hasPower('deploy') && (!isService || !localSource);
       const canProcess = hasPower('process');
-      const canManage = hasPower(isService ? 'services_manage' : 'projects_manage');
       // Websites must be deployed once before they can start; manual services run from their files directly.
       const neverDeployed = !isService && !p.deployed_sha;
-      const settingsAction = isService ? `openEditServiceModal(${p.id})` : `openEditWebsiteModal(${p.id})`;
 
       const canMaint = !isService && canProcess;
-      const canDomains = hasPower('domains');
       const canDelete = hasPower('app_delete');
 
       actions.innerHTML = `
@@ -707,8 +707,6 @@ function renderWebsiteWorkspaceHeader() {
         <div class="ws-actions-group">
           ${isMaintenance ? `<span class="badge badge-warning" title="Visitors see the maintenance page">${I.maint} Maintenance</span>` : ''}
           ${canMaint ? `<button class="btn btn-sm btn-icon ws-btn-maint ${isMaintenance ? 'is-on' : ''}" onclick="toggleMaintenanceMode(${p.id})" title="${isMaintenance ? 'Exit maintenance mode' : 'Maintenance mode: show visitors a maintenance page'}" aria-label="${isMaintenance ? 'Exit maintenance mode' : 'Maintenance mode'}" aria-pressed="${isMaintenance ? 'true' : 'false'}">${I.maint}</button>` : ''}
-          ${canDomains ? `<button class="btn btn-sm btn-icon ws-btn-domains" onclick="openNginxModal(${p.id})" title="Domains and SSL certificates" aria-label="Domains and SSL">${I.globe}</button>` : ''}
-          ${canManage ? `<button class="btn btn-sm btn-icon ws-btn-settings" onclick="${settingsAction}" title="${isService ? 'Service settings' : 'Website settings'}" aria-label="Settings">${I.gear}</button>` : ''}
           ${canDelete ? `<button class="btn btn-sm btn-icon ws-btn-delete" onclick="deleteProject(${p.id})" title="Delete this ${isService ? 'service' : 'website'}" aria-label="Delete this ${isService ? 'service' : 'website'}">${I.trash}</button>` : ''}
         </div>
       `;
@@ -723,6 +721,7 @@ function renderWebsiteWorkspaceHeader() {
     audit: ['audit', 'activity'],
     monitor: ['monitor'],
     access: ['access_manage'],
+    'app-settings': ['projects_manage', 'services_manage', 'domains'],
   };
   const hiddenSecondaryTabs = new Set(['rollbacks', 'monitor']);
 
@@ -804,6 +803,8 @@ window.addEventListener('resize', () => {
 
 function renderCurrentView() {
   state.currentView = guardView(state.currentView);
+  // The Settings tab shows the app's editors inline; anywhere else they are pop-ups again.
+  if (state.currentView !== 'app-settings') restoreEmbeddedModals();
   syncSidebarMode();
   updateBreadcrumbs();
   renderWebsiteWorkspaceHeader();
@@ -892,9 +893,50 @@ function renderCurrentView() {
     case 'access':
       loadAccountsView(state.currentView);
       break;
+    case 'app-settings': renderAppSettingsView(); break;
   }
 }
 
+
+
+/**
+ * The app's Settings tab: its main settings and its domains in one place. Each card opens the
+ * editor that saves it (the same dialogs the header buttons used to open), shown only with the
+ * permission it needs.
+ */
+function renderAppSettingsView() {
+  const wrap = document.getElementById('app-settings-content');
+  const p = getSelectedProject();
+  if (!wrap || !p) return;
+  const isService = p.project_kind === 'service';
+  const canManage = hasPower(isService ? 'services_manage' : 'projects_manage');
+  const canDomains = hasPower('domains');
+  if (!canManage && !canDomains) {
+    restoreEmbeddedModals();
+    wrap.innerHTML = '<p class="acct-muted">You do not have permission to change this app’s settings.</p>';
+    return;
+  }
+  // Hosts stay in place across re-renders, so an embedded editor is not torn down while in use.
+  if (!wrap.querySelector('#app-settings-general')) {
+    wrap.innerHTML = '<div id="app-settings-general"></div><div id="app-settings-domains"></div>';
+  }
+  const generalHost = wrap.querySelector('#app-settings-general');
+  const domainsHost = wrap.querySelector('#app-settings-domains');
+  const settingsModal = isService ? 'modal-service' : 'modal-website';
+  generalHost.hidden = !canManage;
+  domainsHost.hidden = !canDomains;
+
+  // The same editors the pop-ups used (same fields and save logic), shown inline here.
+  if (canManage) {
+    embedModal(settingsModal, generalHost);
+    if (isService) window.openEditServiceModal?.(p.id);
+    else void window.openEditWebsiteModal?.(p.id);
+  }
+  if (canDomains) {
+    embedModal('modal-nginx', domainsHost);
+    void window.openNginxModal?.(p.id);
+  }
+}
 
 window.renderWebsiteWorkspaceHeader = renderWebsiteWorkspaceHeader;
 window.updateBreadcrumbs = updateBreadcrumbs;

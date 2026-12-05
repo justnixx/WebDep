@@ -29,7 +29,9 @@ const SELECT_NODE_COLUMNS: &str = "
     n.capabilities_json, n.metrics_json, n.last_seen_at, n.created_at, n.updated_at,
     (SELECT COUNT(*) FROM projects p WHERE p.node_id = n.id) AS project_count,
     (SELECT COUNT(*) FROM databases d WHERE d.node_id = n.id) AS database_count,
-    n.display_name
+    n.display_name,
+    (SELECT COUNT(*) FROM projects p WHERE p.node_id = n.id
+        AND (p.project_type = 'game' OR p.project_type LIKE 'game:%')) AS game_count
 ";
 
 fn now_secs() -> i64 {

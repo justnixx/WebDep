@@ -25,6 +25,9 @@ pub struct ClusterNode {
     pub project_count: i64,
     #[serde(default)]
     pub database_count: i64,
+    /// Game servers among `project_count` (shown apart from other apps on the node card).
+    #[serde(default)]
+    pub game_count: i64,
     /// Operator-chosen label; empty means the panel shows `name`.
     #[serde(default)]
     pub display_name: String,
@@ -55,6 +58,7 @@ impl ClusterNode {
             project_count: r.try_get::<Option<i64>, _>(16).ok().flatten().unwrap_or(0),
             database_count: r.try_get::<Option<i64>, _>(17).ok().flatten().unwrap_or(0),
             display_name: r.try_get::<Option<String>, _>(18).ok().flatten().unwrap_or_default(),
+            game_count: r.try_get::<Option<i64>, _>(19).ok().flatten().unwrap_or(0),
         })
     }
 }

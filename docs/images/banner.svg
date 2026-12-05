@@ -54,10 +54,11 @@
     @keyframes blink { 50% { opacity: .25; } }
     @keyframes flow { to { stroke-dashoffset: -24; } }
     @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
-    .chip { animation: chip 4.8s ease-in-out infinite; }
+    .chip { animation: chip 6s ease-in-out infinite; }
     .c2 { animation-delay: 1.2s; }
     .c3 { animation-delay: 2.4s; }
     .c4 { animation-delay: 3.6s; }
+    .c5 { animation-delay: 4.8s; }
     @keyframes chip { 0%, 30%, 100% { fill-opacity: .12; stroke-opacity: .5; } 12% { fill-opacity: .32; stroke-opacity: 1; } }
   </style>
 
@@ -117,15 +118,17 @@
     <g>
       <text class="rise word" x="290" y="152" font-size="76" font-weight="800" letter-spacing="-1" fill="url(#word)">WebDep</text>
       <text class="rise r2" x="293" y="196" font-size="23" font-weight="500" fill="#cbd5e1">Your own private PaaS, on your own servers.</text>
-      <g class="rise r3" font-size="14" font-weight="600" fill="#bae6fd">
-        <rect class="chip" x="293" y="218" width="106" height="32" rx="16" fill="#0ea5e9" fill-opacity=".12" stroke="#38bdf8" stroke-opacity=".5"/>
-        <text x="346" y="239" text-anchor="middle">Websites</text>
-        <rect class="chip c2" x="409" y="218" width="106" height="32" rx="16" fill="#0ea5e9" fill-opacity=".12" stroke="#38bdf8" stroke-opacity=".5"/>
-        <text x="462" y="239" text-anchor="middle">Services</text>
-        <rect class="chip c3" x="525" y="218" width="108" height="32" rx="16" fill="#0ea5e9" fill-opacity=".12" stroke="#38bdf8" stroke-opacity=".5"/>
-        <text x="579" y="239" text-anchor="middle">Databases</text>
-        <rect class="chip c4" x="643" y="218" width="106" height="32" rx="16" fill="#0ea5e9" fill-opacity=".12" stroke="#38bdf8" stroke-opacity=".5"/>
-        <text x="696" y="239" text-anchor="middle">Multi-VPS</text>
+      <g class="rise r3" font-size="13" font-weight="600" fill="#bae6fd">
+        <rect class="chip" x="293" y="218" width="88" height="32" rx="16" fill="#0ea5e9" fill-opacity=".12" stroke="#38bdf8" stroke-opacity=".5"/>
+        <text x="337" y="239" text-anchor="middle">Websites</text>
+        <rect class="chip c2" x="389" y="218" width="86" height="32" rx="16" fill="#0ea5e9" fill-opacity=".12" stroke="#38bdf8" stroke-opacity=".5"/>
+        <text x="432" y="239" text-anchor="middle">Services</text>
+        <rect class="chip c3" x="483" y="218" width="72" height="32" rx="16" fill="#0ea5e9" fill-opacity=".12" stroke="#38bdf8" stroke-opacity=".5"/>
+        <text x="519" y="239" text-anchor="middle">Games</text>
+        <rect class="chip c4" x="563" y="218" width="96" height="32" rx="16" fill="#0ea5e9" fill-opacity=".12" stroke="#38bdf8" stroke-opacity=".5"/>
+        <text x="611" y="239" text-anchor="middle">Databases</text>
+        <rect class="chip c5" x="667" y="218" width="92" height="32" rx="16" fill="#0ea5e9" fill-opacity=".12" stroke="#38bdf8" stroke-opacity=".5"/>
+        <text x="713" y="239" text-anchor="middle">Multi-VPS</text>
       </g>
     </g>
 

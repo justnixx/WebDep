@@ -126,3 +126,32 @@
 .ws-btn-delete.btn-icon { padding: 0 !important; }
 .ws-actions-group .btn-icon { width: 30px; height: 30px; border-radius: var(--radius-sm); }
 .ws-actions-group .btn-icon svg { width: 15px; height: 15px; }
+
+/* ---------- App Settings tab ---------- */
+.app-settings-grid { display: grid; gap: 14px; max-width: 860px; }
+.app-settings-card { padding: 16px 18px; }
+.app-settings-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.app-settings-card-head h3 { font-size: 14px; margin: 0 0 2px; color: var(--text-main); }
+.app-settings-card-head p { font-size: 12px; margin: 0; color: var(--text-muted); }
+.app-settings-row { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--border-subtle); font-size: 12.5px; }
+.app-settings-row > span:first-child { color: var(--text-muted); flex-shrink: 0; }
+.app-settings-row > span:last-child { color: var(--text-main); text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.app-settings-row code { font-family: var(--font-mono); font-size: 11.5px; }
+
+/* App Settings tab: the app's editors shown inline instead of as pop-ups (see embedModal). */
+.app-settings-grid > div[id^="app-settings-"]:not([hidden]) { margin-bottom: 16px; }
+.modal-container.is-embedded {
+  max-width: none !important;
+  max-height: none;
+  width: 100%;
+  transform: none !important;
+  opacity: 1 !important;
+  box-shadow: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+}
+.modal-container.is-embedded .modal-body { overflow: visible; }
+/* Nothing to close: the editor is part of the page. */
+.modal-container.is-embedded .modal-close,
+.modal-container.is-embedded [data-close-modal] { display: none !important; }
