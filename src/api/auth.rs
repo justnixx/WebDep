@@ -20,6 +20,16 @@ pub(crate) struct LoginPayload {
 
 
 
+/// The host the browser used to reach the panel (from the Host header, which Caddy passes on), as
+/// passkeys need it: see `passkey::check_origin`.
+fn request_host(headers: &HeaderMap) -> String {
+    headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(crate::auth::passkey::host_only)
+        .unwrap_or_default()
+}
+
 /// Wrong passwords allowed for one username from one address before sign-in pauses.
 const LOGIN_MAX_FAILURES: u32 = 5;
 
@@ -107,6 +117,15 @@ pub(crate) async fn login_handler(
     }
 
     state.auth.clear_failures(&uname_key);
+
+    // The main admin has signed in with the password from `.env` (the first-login password or
+    // one typed there to reset it): from now on keep only its hash there.
+    if user.is_main_admin {
+        let (_, env_pass, _) = crate::config::Config::read_dotenv_admin();
+        if !env_pass.is_empty() && !crate::config::Config::is_password_hash(&env_pass) && verify_password(&env_pass, &hash) {
+            crate::config::Config::sync_dotenv_admin(None, Some(&hash));
+        }
+    }
 
     // Only someone who knows the password learns the account is disabled.
     if user.disabled {
@@ -357,7 +376,8 @@ pub(crate) async fn change_password_handler(
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string()))?;
 
     if user.is_main_admin {
-        crate::config::Config::sync_dotenv_admin(Some(&user.username), Some(&payload.next));
+        // The hash, not the password: `.env` keeps no plain-text password.
+        crate::config::Config::sync_dotenv_admin(Some(&user.username), Some(&next_hash));
     }
 
     let revoked = if payload.revoke_other_sessions.unwrap_or(true) {
@@ -397,8 +417,11 @@ pub(crate) async fn setup_2fa_handler(
     verify_current_user_password(&state, &user, &payload.password).await?;
 
     let secret = generate_totp_secret();
+    // Stored encrypted (as are enabled secrets): a database copy must not be enough to pass 2FA.
+    let sealed = crate::vault::Vault::seal_setting(&secret)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     sqlx::query("UPDATE users SET totp_pending_secret = $1 WHERE id = $2")
-        .bind(&secret)
+        .bind(&sealed)
         .bind(user.id)
         .execute(&state.db)
         .await
@@ -450,7 +473,9 @@ pub(crate) async fn enable_2fa_handler(
     .await
     .ok()
     .flatten()
-    .flatten();
+    .flatten()
+    .map(|raw| crate::vault::Vault::open_setting(&raw))
+    .filter(|s| !s.is_empty());
 
     let Some(secret) = pending_secret else {
         return Err((
@@ -467,12 +492,15 @@ pub(crate) async fn enable_2fa_handler(
     }
 
     let backup_codes = generate_backup_codes();
-    let backup_json = serde_json::to_string(&backup_codes).unwrap_or_else(|_| "[]".to_string());
+    // Only fingerprints of the recovery codes are kept: the codes themselves are shown once, below.
+    let backup_json = crate::auth::manager::hash_backup_codes(&backup_codes);
+    let sealed_secret = crate::vault::Vault::seal_setting(&secret)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     sqlx::query(
         "UPDATE users SET totp_secret = $1, totp_pending_secret = NULL, totp_enabled = TRUE, totp_backup_codes = $2 WHERE id = $3",
     )
-    .bind(&secret)
+    .bind(&sealed_secret)
     .bind(&backup_json)
     .bind(user.id)
     .execute(&state.db)
@@ -638,6 +666,7 @@ pub(crate) async fn passkey_register_finish_handler(
             payload.authenticator_data.as_deref(),
             &payload.client_data_json,
             &expected_challenge,
+            &request_host(&headers),
         )
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
@@ -754,6 +783,7 @@ pub(crate) async fn passkey_login_finish_handler(
             &payload.client_data_json,
             &payload.signature,
             &expected_challenge,
+            &request_host(&headers),
         )
         .await
         .map_err(|e| (StatusCode::UNAUTHORIZED, e))?;

@@ -175,6 +175,13 @@ impl Config {
     }
 
     /// Reads the latest Main Admin credentials from `.env` (supports live-editing `.env` without restart).
+    /// True when `ADMIN_PASSWORD` holds a password hash rather than the password itself. The
+    /// panel stores the hash once the main admin has signed in, so `.env` keeps no password in
+    /// plain text; typing a new plain password there still resets it (see `Auth::ensure_admin`).
+    pub fn is_password_hash(value: &str) -> bool {
+        value.starts_with("$argon2")
+    }
+
     pub fn read_dotenv_admin() -> (String, String, bool) {
         let path = Self::dotenv_path();
         let map = Self::parse_dotenv_file(&path);
@@ -249,7 +256,12 @@ impl Config {
                     } else if key == "ADMIN_PASSWORD" {
                         found_pass = true;
                         if let Some(p) = new_password {
-                            lines.push(format!("ADMIN_PASSWORD={}", p));
+                            // A hash is quoted so tools that expand `$` leave it alone.
+                            if Self::is_password_hash(p) {
+                                lines.push(format!("ADMIN_PASSWORD='{p}'"));
+                            } else {
+                                lines.push(format!("ADMIN_PASSWORD={}", p));
+                            }
                             std::env::set_var("ADMIN_PASSWORD", p);
                             continue;
                         }

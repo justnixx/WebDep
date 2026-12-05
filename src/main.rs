@@ -148,6 +148,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
+    // Isolated apps share the network: keep them (and database engines) away from Caddy's admin
+    // API and the cloud metadata service. Applies to the panel and to Web-Nodes alike.
+    #[cfg(target_os = "linux")]
+    if let Ok(Some(warning)) = tokio::task::spawn_blocking(crate::runtime::isolation::ensure_egress_blocks).await {
+        tracing::warn!("{warning}");
+    }
+
     let config = Config::from_env();
     let cli = parse_cli_options().map_err(|e| format!("CLI error: {e}"))?;
 
@@ -201,6 +208,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     auth_mgr.force_secure_cookies = config.force_secure_cookies;
     let auth = Arc::new(auth_mgr);
     auth.ensure_admin().await;
+    auth.migrate_2fa_storage().await;
     crate::auth::policy::reload(&db).await;
     auth.start_revocation_listener();
     let projects = Arc::new(Projects::new(db.clone(), vault.clone()));
@@ -330,10 +338,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let resume_runtime = runtime.clone();
         let resume_logs = logs.clone();
         let platform_port = config.port;
+        // A panel that listens only on localhost sits behind a reverse proxy on its own domain
+        // (HTTPS through Caddy): opening its port would only expose the unencrypted address, so
+        // close it instead, removing rules earlier versions added on every start.
+        let panel_local_only = config.host.trim().parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+            || config.host.trim().eq_ignore_ascii_case("localhost");
         tokio::spawn(async move {
             resume_runtime.allow_firewall_port(80, None);
             resume_runtime.allow_firewall_port(443, None);
-            resume_runtime.allow_firewall_port(platform_port, None);
+            if panel_local_only {
+                #[cfg(unix)]
+                if crate::runtime::port::firewall_management_enabled() {
+                    let closed = tokio::task::spawn_blocking(move || crate::runtime::port::sync_firewall_ports(&[], &[platform_port])).await;
+                    if let Ok(Err(e)) = closed {
+                        tracing::warn!("Could not close the panel port {platform_port} in the firewall: {e}");
+                    }
+                }
+            } else {
+                resume_runtime.allow_firewall_port(platform_port, None);
+            }
             // Only workloads placed on this host: projects on remote Web-Nodes are resumed by those
             // nodes (see project.resume), never started or killed here.
             let local_node_ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM nodes WHERE is_local = TRUE")

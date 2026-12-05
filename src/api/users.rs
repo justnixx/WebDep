@@ -294,13 +294,14 @@ pub(crate) async fn update_user_handler(
         validate_password(pwd)?;
         let hashed = hash_password(pwd).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
         sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
-            .bind(hashed)
+            .bind(&hashed)
             .bind(id)
             .execute(&state.db)
             .await
             .map_err(db_error)?;
         if target.is_main_admin {
-            crate::config::Config::sync_dotenv_admin(Some(&target.username), Some(pwd));
+            // The hash, not the password: `.env` keeps no plain-text password.
+            crate::config::Config::sync_dotenv_admin(Some(&target.username), Some(&hashed));
         }
         changes.push("password");
         if target.id != actor.id {

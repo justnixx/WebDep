@@ -27,6 +27,22 @@ pub struct SessionInfo {
 
 /// What the database stores for a session: the SHA-256 of the id in the browser's cookie. A
 /// copy of the database (or a backup of it) therefore holds nothing that can be used to sign in.
+/// Prefix of a stored recovery-code fingerprint.
+const BACKUP_HASH_PREFIX: &str = "sha256:";
+
+/// Fingerprint of a recovery code, normalised as users may type it (letters and digits, upper-case).
+fn backup_code_hash(code: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let norm: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect();
+    hex::encode(Sha256::digest(norm.as_bytes()))
+}
+
+/// The JSON stored for a set of recovery codes: fingerprints only, never the codes.
+pub fn hash_backup_codes(codes: &[String]) -> String {
+    let hashed: Vec<String> = codes.iter().map(|c| format!("{BACKUP_HASH_PREFIX}{}", backup_code_hash(c))).collect();
+    serde_json::to_string(&hashed).unwrap_or_else(|_| "[]".to_string())
+}
+
 pub fn session_key(session_id: &str) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(session_id.as_bytes()))
@@ -265,6 +281,58 @@ impl Auth {
         map.remove(token).map(|(uid, _)| uid)
     }
 
+    /// Encrypts 2FA secrets and fingerprints recovery codes saved by older versions in plain text.
+    /// Runs on every start and only touches rows still in the old form; skipped (nothing changed)
+    /// when the vault cannot encrypt, so 2FA keeps working either way.
+    pub async fn migrate_2fa_storage(&self) {
+        let rows: Vec<(i64, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT id, totp_secret, totp_pending_secret, totp_backup_codes FROM users
+             WHERE totp_secret IS NOT NULL OR totp_pending_secret IS NOT NULL OR totp_backup_codes IS NOT NULL",
+        )
+        .fetch_all(&self.db)
+        .await
+        .unwrap_or_default();
+        let mut converted = 0;
+        for (id, secret, pending, codes) in rows {
+            let seal = |v: &Option<String>| -> Result<Option<String>, String> {
+                match v.as_deref() {
+                    Some(raw) if !raw.is_empty() && !crate::vault::Vault::is_sealed(raw) => {
+                        crate::vault::Vault::seal_setting(raw).map(Some)
+                    }
+                    _ => Ok(v.clone()),
+                }
+            };
+            let (Ok(new_secret), Ok(new_pending)) = (seal(&secret), seal(&pending)) else {
+                tracing::warn!("Could not encrypt stored 2FA secrets (vault unavailable); left as they are");
+                return;
+            };
+            let new_codes = codes.as_deref().map(|json| {
+                let list: Vec<String> = serde_json::from_str(json).unwrap_or_default();
+                let hashed: Vec<String> = list
+                    .iter()
+                    .map(|c| if c.starts_with(BACKUP_HASH_PREFIX) { c.clone() } else { format!("{BACKUP_HASH_PREFIX}{}", backup_code_hash(c)) })
+                    .collect();
+                serde_json::to_string(&hashed).unwrap_or_else(|_| json.to_string())
+            });
+            if new_secret == secret && new_pending == pending && new_codes == codes {
+                continue;
+            }
+            let res = sqlx::query("UPDATE users SET totp_secret = $2, totp_pending_secret = $3, totp_backup_codes = $4 WHERE id = $1")
+                .bind(id)
+                .bind(&new_secret)
+                .bind(&new_pending)
+                .bind(&new_codes)
+                .execute(&self.db)
+                .await;
+            if res.is_ok() {
+                converted += 1;
+            }
+        }
+        if converted > 0 {
+            tracing::info!("Encrypted 2FA secrets and fingerprinted recovery codes for {converted} account(s)");
+        }
+    }
+
     pub async fn verify_user_2fa(&self, user_id: i64, code: &str) -> bool {
         let trimmed = code.trim();
         if trimmed.is_empty() {
@@ -282,7 +350,7 @@ impl Auth {
 
         let (secret_opt, backup_json) = row.unwrap_or((None, "[]".to_string()));
 
-        if let Some(secret) = secret_opt {
+        if let Some(secret) = secret_opt.map(|raw| crate::vault::Vault::open_setting(&raw)).filter(|s| !s.is_empty()) {
             if verify_totp_code(&secret, trimmed) {
                 return true;
             }
@@ -295,13 +363,18 @@ impl Auth {
             .collect();
         if norm_input.len() >= 8 {
             if let Ok(mut codes) = serde_json::from_str::<Vec<String>>(&backup_json) {
-                if let Some(pos) = codes.iter().position(|c| {
-                    let norm_c: String = c
-                        .chars()
-                        .filter(|ch| ch.is_ascii_alphanumeric())
-                        .map(|ch| ch.to_ascii_uppercase())
-                        .collect();
-                    constant_time_eq(&norm_c, &norm_input)
+                let input_hash = backup_code_hash(&norm_input);
+                if let Some(pos) = codes.iter().position(|c| match c.strip_prefix(BACKUP_HASH_PREFIX) {
+                    Some(hash) => constant_time_eq(hash, &input_hash),
+                    // Codes saved before they were hashed: compared as before.
+                    None => {
+                        let norm_c: String = c
+                            .chars()
+                            .filter(|ch| ch.is_ascii_alphanumeric())
+                            .map(|ch| ch.to_ascii_uppercase())
+                            .collect();
+                        constant_time_eq(&norm_c, &norm_input)
+                    }
                 }) {
                     codes.remove(pos);
                     let updated_json = serde_json::to_string(&codes).unwrap_or_else(|_| "[]".to_string());
@@ -345,7 +418,17 @@ impl Auth {
                 updated_session_needed = true;
             }
 
-            if current_hash.starts_with("scrypt$") || !verify_password(&env_pass, &current_hash) {
+            if crate::config::Config::is_password_hash(&env_pass) {
+                // `.env` holds the hash the panel saved: keep the account on it.
+                if current_hash != env_pass {
+                    let _ = sqlx::query("UPDATE users SET password_hash = $1, disabled = FALSE WHERE id = $2")
+                        .bind(&env_pass)
+                        .bind(admin_id)
+                        .execute(&self.db)
+                        .await;
+                    updated_session_needed = true;
+                }
+            } else if current_hash.starts_with("scrypt$") || !verify_password(&env_pass, &current_hash) {
                 if let Ok(hashed) = hash_password(&env_pass) {
                     let _ = sqlx::query("UPDATE users SET password_hash = $1, disabled = FALSE WHERE id = $2")
                         .bind(hashed)
@@ -1005,5 +1088,20 @@ mod tests {
         assert_eq!(auth.record_failure_limit("loginuser:admin", 100, 60), Some(60));
         auth.clear_failures("login:admin|203.0.113.9");
         assert!(auth.check_lockout("login:admin|203.0.113.9").is_none());
+    }
+}
+
+#[cfg(test)]
+mod backup_code_tests {
+    use super::*;
+
+    #[test]
+    fn recovery_codes_are_stored_as_fingerprints_and_match_as_typed() {
+        let stored: Vec<String> = serde_json::from_str(&hash_backup_codes(&["ABCD-1234".to_string()])).unwrap();
+        assert!(stored[0].starts_with(BACKUP_HASH_PREFIX));
+        assert!(!stored[0].contains("ABCD"), "the code itself is not kept");
+        let hash = stored[0].strip_prefix(BACKUP_HASH_PREFIX).unwrap();
+        assert_eq!(backup_code_hash("abcd 1234"), hash, "spaces, dashes and case do not matter");
+        assert_ne!(backup_code_hash("ABCD-1235"), hash);
     }
 }

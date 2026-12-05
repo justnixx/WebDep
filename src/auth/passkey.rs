@@ -126,6 +126,7 @@ impl Auth {
         auth_data_b64: Option<&str>,
         client_data_b64: &str,
         expected_challenge_b64: &str,
+        expected_host: &str,
     ) -> Result<PasskeyInfo, String> {
         let cred_raw = b64url_decode(credential_id_b64)
             .ok_or_else(|| "Invalid credential ID encoding".to_string())?;
@@ -149,6 +150,7 @@ impl Auth {
         if !constant_time_eq(got_challenge, expected_challenge_b64) {
             return Err("WebAuthn registration challenge mismatch".to_string());
         }
+        check_origin(&client_json, expected_host)?;
 
         let mut pub_point: Option<[u8; 65]> = None;
         if let Some(spki_b64) = public_key_spki_b64.filter(|s| !s.trim().is_empty()) {
@@ -227,6 +229,7 @@ impl Auth {
         client_data_b64: &str,
         signature_b64: &str,
         expected_challenge_b64: &str,
+        expected_host: &str,
     ) -> Result<(User, String), String> {
         let cred_raw = b64url_decode(credential_id_b64)
             .ok_or_else(|| "Invalid credential ID".to_string())?;
@@ -236,6 +239,10 @@ impl Auth {
             .ok_or_else(|| "Invalid authenticatorData".to_string())?;
         if auth_data.len() < 37 {
             return Err("authenticatorData too short".to_string());
+        }
+        // The passkey must be one made for this exact host (rpIdHash = SHA-256 of the host).
+        if !rp_id_hash_matches(&auth_data, expected_host) {
+            return Err("This passkey was made for a different site.".to_string());
         }
         let flags = auth_data[32];
         if (flags & 0x01) == 0 {
@@ -257,6 +264,7 @@ impl Auth {
         if !constant_time_eq(got_challenge, expected_challenge_b64) {
             return Err("Passkey challenge expired or mismatched".to_string());
         }
+        check_origin(&client_json, expected_host)?;
 
         let sig_bytes = b64url_decode(signature_b64)
             .ok_or_else(|| "Invalid passkey signature encoding".to_string())?;
@@ -318,5 +326,71 @@ impl Auth {
             .await
             .map(|r| r.rows_affected() > 0)
             .unwrap_or(false)
+    }
+}
+
+/// The host part of an origin or Host header, lower-cased, without port or IPv6 brackets.
+pub fn host_only(value: &str) -> String {
+    let v = value.trim();
+    let v = v.split_once("://").map_or(v, |(_, rest)| rest);
+    let v = v.split('/').next().unwrap_or("");
+    let host = if let Some(rest) = v.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        v.rsplit_once(':').filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit())).map_or(v, |(h, _)| h)
+    };
+    host.to_ascii_lowercase()
+}
+
+/// Browsers let a page on any subdomain ask for the passkeys of a parent domain (a page on
+/// `app.panel.example.com` may use `panel.example.com`'s). So the signed origin must be exactly the
+/// panel's host: an app hosted under the panel's domain cannot sign someone in by relaying the
+/// passkey prompt. HTTPS only, except on localhost where browsers allow passkeys over HTTP.
+fn check_origin(client_json: &serde_json::Value, expected_host: &str) -> Result<(), String> {
+    let origin = client_json.get("origin").and_then(|v| v.as_str()).unwrap_or("");
+    let host = host_only(origin);
+    let local = host == "localhost" || host == "127.0.0.1" || host == "::1";
+    let scheme_ok = origin.starts_with("https://") || (local && origin.starts_with("http://"));
+    if expected_host.is_empty() || !scheme_ok || host != expected_host.to_ascii_lowercase() {
+        return Err("Passkey sign-in must happen on the panel's own address.".to_string());
+    }
+    Ok(())
+}
+
+/// authenticatorData starts with SHA-256 of the relying party ID the passkey belongs to.
+fn rp_id_hash_matches(auth_data: &[u8], expected_host: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    auth_data.len() >= 32 && auth_data[..32] == Sha256::digest(expected_host.to_ascii_lowercase().as_bytes())[..]
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn hosts_are_reduced_to_their_name() {
+        assert_eq!(host_only("https://Dev.RevvLabs.in"), "dev.revvlabs.in");
+        assert_eq!(host_only("dev.revvlabs.in:443"), "dev.revvlabs.in");
+        assert_eq!(host_only("http://localhost:4600/"), "localhost");
+        assert_eq!(host_only("[::1]:4600"), "::1");
+    }
+
+    #[test]
+    fn only_the_panels_exact_origin_is_accepted() {
+        let o = |origin: &str| serde_json::json!({ "origin": origin });
+        assert!(check_origin(&o("https://dev.revvlabs.in"), "dev.revvlabs.in").is_ok());
+        assert!(check_origin(&o("https://evil.dev.revvlabs.in"), "dev.revvlabs.in").is_err(), "a subdomain app");
+        assert!(check_origin(&o("http://dev.revvlabs.in"), "dev.revvlabs.in").is_err(), "plain http");
+        assert!(check_origin(&o("http://localhost:4600"), "localhost").is_ok());
+        assert!(check_origin(&serde_json::json!({}), "dev.revvlabs.in").is_err());
+    }
+
+    #[test]
+    fn the_passkey_must_belong_to_this_host() {
+        use sha2::{Digest, Sha256};
+        let mut auth = Sha256::digest(b"dev.revvlabs.in").to_vec();
+        auth.extend_from_slice(&[1, 0, 0, 0, 1]);
+        assert!(rp_id_hash_matches(&auth, "dev.revvlabs.in"));
+        assert!(!rp_id_hash_matches(&auth, "evil.dev.revvlabs.in"));
     }
 }

@@ -162,6 +162,87 @@ pub fn postgres_identity() -> Option<Identity> {
     Some(Identity { uid: read("-u")?, gid: read("-g")? })
 }
 
+/// Local services an isolated app must never reach, though it shares the server's network (apps
+/// listen on ports the reverse proxy reaches, so there is no network namespace):
+/// * Caddy's admin API: any process that can call it can rewrite every site, e.g. send the
+///   panel's own domain to a fake sign-in page;
+/// * the cloud metadata service (169.254.169.254 on AWS, Google Cloud, Azure, Oracle, DigitalOcean,
+///   Hetzner...): it describes the machine, can hold cloud-init secrets and can hand out cloud
+///   credentials.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const BLOCKED_FOR_APPS: &[(&str, u16, &str)] = &[
+    ("127.0.0.1", 2019, "Caddy admin API"),
+    ("169.254.169.254", 80, "cloud metadata service"),
+];
+
+/// The iptables rules that keep each of `uids` away from `BLOCKED_FOR_APPS`, as argument lists
+/// (without the leading `-C`/`-I OUTPUT 1`). They go first in OUTPUT, ahead of ufw and of cloud
+/// images' own rules (Oracle's `InstanceServices` accepts metadata traffic for every user).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn egress_block_rules(uids: &[u32]) -> Vec<Vec<String>> {
+    let mut rules = Vec::new();
+    for &uid in uids {
+        for &(addr, port, _what) in BLOCKED_FOR_APPS {
+            rules.push(
+                [
+                    "-d", &format!("{addr}/32"), "-p", "tcp", "-m", "tcp", "--dport", &port.to_string(),
+                    "-m", "owner", "--uid-owner", &uid.to_string(), "-j", "REJECT", "--reject-with", "tcp-reset",
+                ]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            );
+        }
+    }
+    rules
+}
+
+/// Adds `egress_block_rules` for the app user (and the database user) when isolation is in use.
+/// Idempotent (`-C` before `-I`), so it runs on every start; the rules are not saved, so they come
+/// back with WebDep after a reboot. Blocking: call from `spawn_blocking`. Returns a warning to log
+/// when the firewall could not be changed.
+#[cfg(target_os = "linux")]
+pub fn ensure_egress_blocks() -> Option<String> {
+    let identity = configured()?;
+    if unavailable_reason().is_some() {
+        return None;
+    }
+    let mut uids = vec![identity.uid];
+    if let Some(pg) = postgres_identity() {
+        if pg.uid != identity.uid && pg.uid != 0 {
+            uids.push(pg.uid);
+        }
+    }
+    let run = |args: &[String]| {
+        std::process::Command::new("iptables")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let mut failed = 0;
+    for rule in egress_block_rules(&uids) {
+        let mut check = vec!["-C".to_string(), "OUTPUT".to_string()];
+        check.extend(rule.iter().cloned());
+        if run(&check) {
+            continue;
+        }
+        let mut insert = vec!["-I".to_string(), "OUTPUT".to_string(), "1".to_string()];
+        insert.extend(rule);
+        if !run(&insert) {
+            failed += 1;
+        }
+    }
+    (failed > 0).then(|| {
+        format!(
+            "Could not add {failed} firewall rule(s) that keep apps away from {}. Apps may be able to reach them.",
+            BLOCKED_FOR_APPS.iter().map(|b| b.2).collect::<Vec<_>>().join(" and ")
+        )
+    })
+}
+
 /// What the App Configs page shows about isolation.
 #[derive(serde::Serialize)]
 pub struct Status {
@@ -293,6 +374,16 @@ pub fn hand_over(own_root: &Path, identity: Identity) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn apps_are_kept_away_from_caddy_admin_and_cloud_metadata() {
+        let rules = super::egress_block_rules(&[65534, 110]);
+        assert_eq!(rules.len(), 4, "two targets for each of two users");
+        let joined: Vec<String> = rules.iter().map(|r| r.join(" ")).collect();
+        assert!(joined.iter().any(|r| r.contains("-d 127.0.0.1/32") && r.contains("--dport 2019") && r.contains("--uid-owner 65534")));
+        assert!(joined.iter().any(|r| r.contains("-d 169.254.169.254/32") && r.contains("--dport 80") && r.contains("--uid-owner 110")));
+        assert!(joined.iter().all(|r| r.ends_with("-j REJECT --reject-with tcp-reset")));
+    }
+
     /// Needs no root: handing a folder to the user who already owns it must succeed, walk
     /// everything, and not trip over a dangling symlink.
     #[cfg(target_os = "linux")]
