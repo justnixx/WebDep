@@ -398,14 +398,14 @@ pub(crate) async fn download_in_root(
     root: &std::path::Path,
     rel_path: &str,
 ) -> Result<Response, (StatusCode, String)> {
-    let file = open_file_for_read(actor, root, rel_path).await?;
-    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let file = tokio::fs::File::from_std(open_file_for_read(actor, root, rel_path).await?);
+    let len = file.metadata().await.map(|m| m.len()).unwrap_or(0);
     let file_name = std::path::Path::new(rel_path)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("download");
     // Stream it: a large file (a game world, a dump) must not be loaded into memory whole.
-    let stream = futures_util::stream::unfold(tokio::fs::File::from_std(file), |mut f| async move {
+    let stream = futures_util::stream::unfold(file, |mut f| async move {
         use tokio::io::AsyncReadExt;
         let mut buf = vec![0u8; 64 * 1024];
         match f.read(&mut buf).await {
