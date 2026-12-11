@@ -1144,18 +1144,17 @@ impl ClusterManager {
             (None, None) => return true, // node-level message, not about an app
         };
         let Some(pid) = pid else { return false };
-        sqlx::query_scalar::<_, i64>(
-            "SELECT 1 FROM projects p WHERE p.id = $1 AND p.node_id = $2
-               AND ($3::BIGINT IS NULL OR EXISTS (SELECT 1 FROM deployments d WHERE d.id = $3 AND d.project_id = p.id))",
+        // EXISTS returns a boolean, so there is no integer width to get wrong when decoding.
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM projects p WHERE p.id = $1 AND p.node_id = $2
+               AND ($3::BIGINT IS NULL OR EXISTS (SELECT 1 FROM deployments d WHERE d.id = $3 AND d.project_id = p.id)))",
         )
         .bind(pid)
         .bind(node_id)
         .bind(deployment_id)
-        .fetch_optional(&self.db)
+        .fetch_one(&self.db)
         .await
-        .ok()
-        .flatten()
-        .is_some()
+        .unwrap_or(false)
     }
 
     pub async fn apply_remote_workloads_heartbeat(

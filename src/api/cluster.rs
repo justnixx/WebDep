@@ -1982,6 +1982,25 @@ mod tests {
         }
         assert!(found_log);
 
+        // 6b. A node cannot write logs for an app it does not run.
+        let foreign_pid = pid + 10_000;
+        out_tx
+            .send(ClusterWsMessage::LogChunk {
+                project_id: Some(foreign_pid),
+                deployment_id: None,
+                channel: "app".to_string(),
+                level: "info".to_string(),
+                message: "Phase4 forged log".to_string(),
+                ts: crate::db::now(),
+            })
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let forged: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM logs WHERE message = 'Phase4 forged log'")
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or(0);
+        assert_eq!(forged, 0, "a node must not log for apps on other servers");
+
         // 7. Streaming DeployStateUpdate updates PG deployments, releases, and project sha
         let proj = state.projects.get(pid).await.unwrap().unwrap();
         let dep_id = state
