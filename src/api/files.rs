@@ -203,24 +203,47 @@ pub(crate) async fn read_file_in_root(
     root: &std::path::Path,
     rel_path: &str,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    use std::io::Read;
+    let file = open_file_for_read(actor, root, rel_path).await?;
+    let content = tokio::task::spawn_blocking(move || -> Result<String, (StatusCode, String)> {
+        if file.metadata().map(|m| m.len()).unwrap_or(0) > 2 * 1024 * 1024 {
+            return Err((StatusCode::BAD_REQUEST, "File is larger than 2 MB and cannot be edited here".into()));
+        }
+        let mut bytes = Vec::new();
+        file.take(2 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| crate::api::common::internal_err(&e))?;
+        String::from_utf8(bytes).map_err(|_| (StatusCode::BAD_REQUEST, "Binary file cannot be displayed".to_string()))
+    })
+    .await
+    .map_err(|e| crate::api::common::internal_err(&e))??;
+    Ok(Json(serde_json::json!({ "path": rel_path, "content": content })))
+}
+
+/// Open an existing file confined within `root` for reading. The `.env` guard is applied to the
+/// file the path really resolves to as well, so a link such as `config -> .env` (which can come
+/// from a cloned repository) does not hand `.env` to someone without the `env` power. The resolved
+/// path is opened without following a symlink, so the app cannot swap one in after the check.
+async fn open_file_for_read(
+    actor: &User,
+    root: &std::path::Path,
+    rel_path: &str,
+) -> Result<std::fs::File, (StatusCode, String)> {
     ensure_file_env_access(actor, &[rel_path])?;
     let file = safe_join(root, rel_path)?;
-    ensure_existing_within_root(root, &file).await?;
-    let meta = tokio::fs::metadata(&file)
+    let canon_root = ensure_existing_within_root(root, &file).await?;
+    let canon = tokio::fs::canonicalize(&file)
         .await
         .map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
-    if !meta.is_file() {
-        return Err((StatusCode::BAD_REQUEST, "Not a file".into()));
-    }
-    if meta.len() > 2 * 1024 * 1024 {
-        return Err((StatusCode::BAD_REQUEST, "File is larger than 2 MB and cannot be edited here".into()));
-    }
-    let bytes = tokio::fs::read(&file)
+    let real_rel = canon.strip_prefix(&canon_root).unwrap_or(&canon).to_string_lossy().into_owned();
+    ensure_file_env_access(actor, &[&real_rel])?;
+    tokio::task::spawn_blocking(move || crate::fs_safe::open_regular_file(&canon))
         .await
-        .map_err(|e| crate::api::common::internal_err(&e))?;
-    let content = String::from_utf8(bytes)
-        .map_err(|_| (StatusCode::BAD_REQUEST, "Binary file cannot be displayed".to_string()))?;
-    Ok(Json(serde_json::json!({ "path": rel_path, "content": content })))
+        .map_err(|e| crate::api::common::internal_err(&e))?
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => (StatusCode::NOT_FOUND, e.to_string()),
+            _ => (StatusCode::BAD_REQUEST, "Not a file".to_string()),
+        })
 }
 
 /// Write a file confined within `root` and append an audit record.
@@ -375,29 +398,33 @@ pub(crate) async fn download_in_root(
     root: &std::path::Path,
     rel_path: &str,
 ) -> Result<Response, (StatusCode, String)> {
-    ensure_file_env_access(actor, &[rel_path])?;
-    let file = safe_join(root, rel_path)?;
-    ensure_existing_within_root(root, &file).await?;
-    let meta = tokio::fs::metadata(&file)
-        .await
-        .map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
-    if !meta.is_file() {
-        return Err((StatusCode::BAD_REQUEST, "Not a file".into()));
-    }
+    let file = open_file_for_read(actor, root, rel_path).await?;
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     let file_name = std::path::Path::new(rel_path)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("download");
-    let bytes = tokio::fs::read(&file)
-        .await
-        .map_err(|e| crate::api::common::internal_err(&e))?;
+    // Stream it: a large file (a game world, a dump) must not be loaded into memory whole.
+    let stream = futures_util::stream::unfold(tokio::fs::File::from_std(file), |mut f| async move {
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; 64 * 1024];
+        match f.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)), f))
+            }
+            Err(e) => Some((Err(e), f)),
+        }
+    });
     Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, len.to_string())
         .header(
             header::CONTENT_DISPOSITION,
             format!("attachment; filename=\"{}\"", file_name.replace('"', "\\\"").replace(['\r', '\n'], "")),
         )
-        .body(Body::from(bytes))
+        .body(Body::from_stream(stream))
         .map_err(|e| crate::api::common::internal_err(&e))
 }
 
@@ -762,5 +789,27 @@ mod tests {
 
         let with_env = make_user(&["files_write","env"]);
         assert!(ensure_file_env_access(&with_env, &[".env"]).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn read_through_symlink_to_dotenv_needs_env_power() {
+        let root = std::env::temp_dir().join(format!("webdep-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(root.join("readme.txt"), "hi").unwrap();
+        std::os::unix::fs::symlink(".env", root.join("config")).unwrap();
+
+        let file_only = make_user(&["files"]);
+        let err = super::read_file_in_root(&file_only, &root, "config").await.unwrap_err();
+        assert_eq!(err.0, axum::http::StatusCode::FORBIDDEN);
+        assert!(super::download_in_root(&file_only, &root, "config").await.is_err());
+        assert!(super::read_file_in_root(&file_only, &root, "readme.txt").await.is_ok());
+
+        let with_env = make_user(&["files", "env"]);
+        let ok = super::read_file_in_root(&with_env, &root, "config").await.unwrap();
+        assert_eq!(ok.0["content"], "SECRET=1");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

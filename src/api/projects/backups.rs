@@ -89,6 +89,7 @@ pub(crate) async fn list_backups_handler(
 ) -> Result<Response, (StatusCode, String)> {
     let _actor = verify_power(&state, &headers, "backups", Some(id)).await?;
     let cache_key = format!("backups:p{}:list", id);
+    let cache_gen = state.cache.generation();
     if let Some(res) = check_api_cache(&state.cache, &cache_key) {
         return Ok(res);
     }
@@ -129,7 +130,7 @@ pub(crate) async fn list_backups_handler(
         })
         .collect();
 
-    cached_json_response(&state.cache, cache_key, &backups, std::time::Duration::from_secs(15))
+    cached_json_response(&state.cache, cache_key, &backups, std::time::Duration::from_secs(15), cache_gen)
         .map_err(|code| (code, "Serialization error".to_string()))
 }
 

@@ -68,10 +68,9 @@ pub fn write_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()
     Ok(())
 }
 
-/// Reads the regular file `path` as text, refusing a symlink (which could point at any file root
-/// can read, such as `/etc/shadow` or the panel's own secrets).
-pub fn read_to_string(path: &Path) -> io::Result<String> {
-    use std::io::Read;
+/// Opens the regular file `path` for reading, refusing a symlink (which could point at any file
+/// root can read, such as `/etc/shadow` or the panel's own secrets) and anything not a file.
+pub fn open_regular_file(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -79,12 +78,18 @@ pub fn read_to_string(path: &Path) -> io::Result<String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW);
     }
-    let mut f = options.open(path)?;
+    let f = options.open(path)?;
     if !f.metadata()?.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
     }
+    Ok(f)
+}
+
+/// Reads the regular file `path` as text, refusing a symlink (see [`open_regular_file`]).
+pub fn read_to_string(path: &Path) -> io::Result<String> {
+    use std::io::Read;
     let mut s = String::new();
-    f.read_to_string(&mut s)?;
+    open_regular_file(path)?.read_to_string(&mut s)?;
     Ok(s)
 }
 

@@ -1255,6 +1255,7 @@ pub(crate) async fn monitor_handler(
     let user = verify_power(&state, &headers, "monitor", None).await?;
     let cache_key = format!("monitor:u{}", user.id);
 
+    let cache_gen = state.cache.generation();
     if let Some(res) = check_api_cache(&state.cache, &cache_key) {
         return Ok(res);
     }
@@ -1318,7 +1319,7 @@ pub(crate) async fn monitor_handler(
         "projects": proj_metrics
     });
 
-    cached_json_response(&state.cache, cache_key, &val, std::time::Duration::from_secs(2))
+    cached_json_response(&state.cache, cache_key, &val, std::time::Duration::from_secs(2), cache_gen)
         .map_err(|c| (c, "Serialization error".to_string()))
 }
 

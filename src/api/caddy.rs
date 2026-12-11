@@ -198,6 +198,7 @@ pub(crate) struct CaddyStatusResponse {
 
 pub(crate) async fn caddy_status_handler(State(state): State<AppState>) -> Response {
     let cache_key = "caddy:status";
+    let cache_gen = state.cache.generation();
     if let Some(res) = check_api_cache(&state.cache, cache_key) {
         return res;
     }
@@ -213,6 +214,6 @@ pub(crate) async fn caddy_status_handler(State(state): State<AppState>) -> Respo
         running: true,
         version,
     };
-    cached_json_response(&state.cache, cache_key.to_string(), &payload, std::time::Duration::from_secs(60))
+    cached_json_response(&state.cache, cache_key.to_string(), &payload, std::time::Duration::from_secs(60), cache_gen)
         .unwrap_or_else(|_| Json(payload).into_response())
 }

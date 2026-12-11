@@ -385,6 +385,7 @@ pub(crate) async fn audit_handler(
         q.actor.as_deref().unwrap_or(""),
         q.q.as_deref().unwrap_or("")
     );
+    let cache_gen = state.cache.generation();
     if let Some(res) = check_api_cache(&state.cache, &cache_key) {
         return Ok(res);
     }
@@ -572,6 +573,6 @@ pub(crate) async fn audit_handler(
         }
     }
 
-    cached_json_response(&state.cache, cache_key, &list, std::time::Duration::from_secs(5))
+    cached_json_response(&state.cache, cache_key, &list, std::time::Duration::from_secs(5), cache_gen)
         .map_err(|c| (c, "Serialization error".to_string()))
 }

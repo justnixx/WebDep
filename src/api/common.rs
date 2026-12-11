@@ -219,7 +219,9 @@ pub(crate) async fn security_middleware(
     };
 
     let mut res = next.run(req).await;
-    if invalidate_cache {
+    // Only a change that went through can make cached data stale. Rejected requests (signed out,
+    // bad CSRF token, 404, validation errors) must not flush it, or anyone could keep it empty.
+    if invalidate_cache && res.status().is_success() {
         state.cache.invalidate_all();
         if invalidate_sessions {
             state.auth.invalidate_sessions();
@@ -528,15 +530,19 @@ pub(crate) fn check_api_cache_negotiated(
     Some(res)
 }
 
+/// Serialize `val`, store it under `cache_key` and answer with it. `cache_gen` is
+/// `cache.generation()` read before the data was loaded: if anything was invalidated since,
+/// the (possibly stale) result is still returned but not cached.
 pub(crate) fn cached_json_response<T: Serialize>(
     cache: &crate::cache::AppCache,
     cache_key: String,
     val: &T,
     ttl: std::time::Duration,
+    cache_gen: u64,
 ) -> Result<Response, StatusCode> {
     let json_str = serde_json::to_string(val).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let bytes = axum::body::Bytes::from(json_str);
-    cache.set_bytes(cache_key, bytes.clone(), ttl);
+    cache.set_bytes_with_gzip_if_gen(cache_key, bytes.clone(), None, ttl, cache_gen);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")

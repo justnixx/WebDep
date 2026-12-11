@@ -35,6 +35,7 @@ pub(crate) async fn project_commits_handler(
         p.deployed_sha.as_deref().unwrap_or("none"),
         p.last_poll_at.unwrap_or(0)
     );
+    let cache_gen = state.cache.generation();
     if let Some(res) = check_api_cache(&state.cache, &cache_key) {
         return Ok(res);
     }
@@ -90,7 +91,7 @@ pub(crate) async fn project_commits_handler(
         })
         .collect();
 
-    cached_json_response(&state.cache, cache_key, &views, std::time::Duration::from_secs(30))
+    cached_json_response(&state.cache, cache_key, &views, std::time::Duration::from_secs(30), cache_gen)
         .map_err(|c| (c, "Serialization error".to_string()))
 }
 

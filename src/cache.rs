@@ -109,11 +109,6 @@ impl AppCache {
         None
     }
 
-    /// Stores pre-serialized Bytes directly.
-    pub fn set_bytes(&self, key: String, bytes: Bytes, ttl: Duration) {
-        self.set_bytes_with_gzip(key, bytes, None, ttl);
-    }
-
     pub fn set_bytes_with_gzip(&self, key: String, bytes: Bytes, pre_gzip: Option<Bytes>, ttl: Duration) {
         let now = Instant::now();
         let gzip = OnceLock::new();
@@ -212,5 +207,27 @@ impl AppCache {
             entries,
             hit_rate_pct,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_after_invalidation_is_dropped() {
+        let c = AppCache::new();
+        let gen = c.generation();
+        c.invalidate_all(); // a change lands while the old data is being loaded
+        c.set_bytes_with_gzip_if_gen("k".into(), Bytes::from_static(b"old"), None, Duration::from_secs(60), gen);
+        assert!(c.get_bytes_negotiated("k", false).is_none(), "stale data must not be cached");
+
+        let gen = c.generation();
+        c.set_bytes_with_gzip_if_gen("k".into(), Bytes::from_static(b"new"), None, Duration::from_secs(60), gen);
+        assert_eq!(c.get_bytes_negotiated("k", false).unwrap().0, Bytes::from_static(b"new"));
+
+        c.set_bytes_with_gzip_if_gen("backups:p7:list".into(), Bytes::from_static(b"x"), None, Duration::from_secs(60), c.generation());
+        c.invalidate_project(7);
+        assert!(c.get_bytes_negotiated("backups:p7:list", false).is_none());
     }
 }
