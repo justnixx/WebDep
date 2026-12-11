@@ -738,6 +738,11 @@ pub(crate) async fn node_ws_handler(
             }
         });
 
+        // Which (app, deployment) this node may write logs for, re-checked every 30 seconds: apps
+        // print many lines, and an app moved off this node stops being accepted shortly after.
+        let mut log_owner_cache: std::collections::HashMap<(Option<i64>, Option<i64>), (bool, std::time::Instant)> =
+            std::collections::HashMap::new();
+
         while let Ok(frame) = reader.recv().await {
             match frame {
                 WsMessage::Text(txt) => {
@@ -798,10 +803,25 @@ pub(crate) async fn node_ws_handler(
                                 message,
                                 ..
                             } => {
-                                logs.add(project_id, deployment_id, &channel, &level, &message);
+                                // A node may only write logs for its own apps (or node-level ones).
+                                let key = (project_id, deployment_id);
+                                let owned = match log_owner_cache.get(&key) {
+                                    Some((ok, at)) if at.elapsed() < std::time::Duration::from_secs(30) => *ok,
+                                    _ => {
+                                        let ok = cluster.node_owns(node_id, project_id, deployment_id).await;
+                                        if log_owner_cache.len() > 512 {
+                                            log_owner_cache.clear();
+                                        }
+                                        log_owner_cache.insert(key, (ok, std::time::Instant::now()));
+                                        ok
+                                    }
+                                };
+                                if owned {
+                                    logs.add(project_id, deployment_id, &channel, &level, &message);
+                                }
                             }
                             ClusterWsMessage::DeployStateUpdate { update } => {
-                                cluster.apply_remote_deploy_update(&logs, &cache, update).await;
+                                cluster.apply_remote_deploy_update(node_id, &logs, &cache, update).await;
                             }
                             ClusterWsMessage::Ping { ts } => {
                                 let _ = cluster.send_peer_sync_to(node_id).await;

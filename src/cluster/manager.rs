@@ -1129,6 +1129,35 @@ impl ClusterManager {
         }
     }
 
+    /// Whether `project_id` (and `deployment_id`, when given, as one of its deployments) runs on
+    /// `node_id`. A Web-Node may only report on its own apps: without this a compromised node, or
+    /// one whose token leaked, could write logs, usage or deploy results for apps on other servers.
+    pub async fn node_owns(&self, node_id: i64, project_id: Option<i64>, deployment_id: Option<i64>) -> bool {
+        let pid = match (project_id, deployment_id) {
+            (Some(p), _) => Some(p),
+            (None, Some(d)) => sqlx::query_scalar::<_, i64>("SELECT project_id FROM deployments WHERE id = $1")
+                .bind(d)
+                .fetch_optional(&self.db)
+                .await
+                .ok()
+                .flatten(),
+            (None, None) => return true, // node-level message, not about an app
+        };
+        let Some(pid) = pid else { return false };
+        sqlx::query_scalar::<_, i64>(
+            "SELECT 1 FROM projects p WHERE p.id = $1 AND p.node_id = $2
+               AND ($3::BIGINT IS NULL OR EXISTS (SELECT 1 FROM deployments d WHERE d.id = $3 AND d.project_id = p.id))",
+        )
+        .bind(pid)
+        .bind(node_id)
+        .bind(deployment_id)
+        .fetch_optional(&self.db)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+    }
+
     pub async fn apply_remote_workloads_heartbeat(
         &self,
         node_id: i64,
@@ -1137,6 +1166,15 @@ impl ClusterManager {
         if workloads.is_empty() {
             return;
         }
+        // Only the node's own apps: usage figures for anything else are ignored.
+        let owned: std::collections::HashSet<i64> = sqlx::query_scalar::<_, i64>("SELECT id FROM projects WHERE node_id = $1")
+            .bind(node_id)
+            .fetch_all(&self.db)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let workloads: Vec<&NodeWorkloadPlacement> = workloads.iter().filter(|w| owned.contains(&w.project_id)).collect();
         let mut disk_guard = self.remote_disk_bytes.write().await;
         let mut telem_guard = self.remote_workload_telemetry.write().await;
         for w in workloads {
@@ -1178,10 +1216,18 @@ impl ClusterManager {
 
     pub async fn apply_remote_deploy_update(
         &self,
+        node_id: i64,
         logs: &Logs,
         cache: &AppCache,
         upd: DeployStateUpdate,
     ) {
+        if !self.node_owns(node_id, Some(upd.project_id), Some(upd.deployment_id)).await {
+            tracing::warn!(
+                "Ignored a deploy update from node #{node_id} for project #{} / deployment #{} it does not run",
+                upd.project_id, upd.deployment_id
+            );
+            return;
+        }
         // Control-plane timestamps (deployments, releases, projects) are Unix milliseconds,
         // matching crate::db::now() used by local deployments.
         let now = crate::db::now();
