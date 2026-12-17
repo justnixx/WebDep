@@ -1,6 +1,6 @@
 [package]
 name = "webdep"
-version = "3.6.20"
+version = "3.6.21"
 edition = "2021"
 
 [[bin]]
