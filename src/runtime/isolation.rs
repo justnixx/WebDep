@@ -50,7 +50,9 @@ pub const APP_HOME_DIR: &str = ".webdep-home";
 
 /// Creates the app's home folder (before `prepare` hands the folder to the app user) and returns it.
 pub fn ensure_app_home(work_dir: &Path) -> PathBuf {
-    let abs = std::path::absolute(work_dir).unwrap_or_else(|_| work_dir.to_path_buf());
+    let abs = std::fs::canonicalize(work_dir)
+        .or_else(|_| std::path::absolute(work_dir))
+        .unwrap_or_else(|_| work_dir.to_path_buf());
     let home = abs.join(APP_HOME_DIR);
     let _ = std::fs::create_dir_all(&home);
     home
@@ -149,7 +151,9 @@ fn wrap_with(plan: &Plan, app_cmd: &str, pid_namespace: bool) -> String {
     if let Some(visible_dir) = &plan.visible_dir {
         let visible = q(visible_dir);
         let visible_stage = q(&plan.visible_staging);
-        s.push_str(&format!("mkdir -p {visible_stage}\nmount --bind {visible} {visible_stage}\n"));
+        s.push_str(&format!(
+            "mkdir -p {visible_stage}\nmount --bind {visible} {visible_stage}\n"
+        ));
     }
     for root in &plan.hide_roots {
         s.push_str(&format!("mount -t tmpfs -o mode=0755 tmpfs {}\n", q(root)));
@@ -160,7 +164,9 @@ fn wrap_with(plan: &Plan, app_cmd: &str, pid_namespace: bool) -> String {
     if let Some(visible_dir) = &plan.visible_dir {
         let visible = q(visible_dir);
         let visible_stage = q(&plan.visible_staging);
-        s.push_str(&format!("mkdir -p {visible}\nmount --bind {visible_stage} {visible}\numount -l {visible_stage}\n"));
+        s.push_str(&format!(
+            "mkdir -p {visible}\nmount --bind {visible_stage} {visible}\numount -l {visible_stage}\n"
+        ));
     }
     s.push_str("mount -t tmpfs -o mode=1777 tmpfs /tmp\n");
     s.push_str(&format!("cd {}\n", q(&plan.work_dir)));
@@ -356,8 +362,11 @@ pub fn prepare_with_visible_dir(
             )));
         }
     }
-    let mut plan = Plan::new(&own, &work, &data, &cwd, key, identity);
-    plan.visible_dir = visible_dir;
+    let plan = Plan::new(&own, &work, &data, &cwd, key, identity);
+    let plan = match visible_dir {
+        Some(path) => plan.with_visible_dir(&path),
+        None => plan,
+    };
     Prepared { command: wrap(&plan, cmd), isolated: true, warning: None }
 }
 
@@ -466,6 +475,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn app_home_resolves_symlinked_current_directory() {
+        let dir = std::env::temp_dir().join(format!("webdep-app-home-{}", std::process::id()));
+        let release = dir.join("releases/rel-1");
+        let current = dir.join("current");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&release).unwrap();
+        std::os::unix::fs::symlink(&release, &current).unwrap();
+        let expected = std::fs::canonicalize(&release).unwrap().join(APP_HOME_DIR);
+
+        assert_eq!(ensure_app_home(&current), expected);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn p(s: &str) -> PathBuf {
@@ -527,17 +552,32 @@ mod tests {
             &p("/opt/webdep/data"),
             &p("/opt/webdep"),
             "app-7",
-            Identity { uid: 65534, gid: 65534 },
+            Identity {
+                uid: 65534,
+                gid: 65534,
+            },
         )
         .with_visible_dir(&p("/opt/webdep/data/containers/shop"));
         let cmd = wrap(&plan, "node server.js");
         let script = unquote(cmd.splitn(2, "-- sh -c ").nth(1).unwrap());
-        let carry = script.find("mount --bind '/opt/webdep/data/containers/shop'").unwrap();
-        let cover = script.find("mount -t tmpfs -o mode=0755 tmpfs '/opt/webdep'").unwrap();
-        let restore = script.find("mount --bind '/run/webdep-iso-visible-app-7-").unwrap();
+        let carry = script
+            .find("mount --bind '/opt/webdep/data/containers/shop'")
+            .unwrap();
+        let cover = script
+            .find("mount -t tmpfs -o mode=0755 tmpfs '/opt/webdep'")
+            .unwrap();
+        let restore = script
+            .find("mount --bind '/run/webdep-iso-visible-app-7-")
+            .unwrap();
         let app = script.find("exec setpriv").unwrap();
-        assert!(carry < cover, "the private data folder is carried aside before hiding data");
-        assert!(cover < restore && restore < app, "only the app data folder is restored before startup");
+        assert!(
+            carry < cover,
+            "the private data folder is carried aside before hiding data"
+        );
+        assert!(
+            cover < restore && restore < app,
+            "only the app data folder is restored before startup"
+        );
         assert!(script.contains("mkdir -p '/opt/webdep/data/containers/shop'"));
     }
 
