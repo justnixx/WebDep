@@ -140,8 +140,24 @@ pub async fn spawn_project_process_pure(
             // Same home folder the installs use (deployer/builder.rs), created before the hand-over.
             app_home = Some(super::isolation::ensure_app_home(&work_dir));
         }
-        let (own, work, inner, key) = (base_dir.clone(), work_dir.clone(), final_cmd.clone(), format!("app-{}", p.id));
-        if let Ok(prep) = tokio::task::spawn_blocking(move || super::isolation::prepare(&inner, &own, &work, &key)).await {
+        let (own, work, inner, key, container_root) = (
+            base_dir.clone(),
+            work_dir.clone(),
+            final_cmd.clone(),
+            format!("app-{}", p.id),
+            container.root_dir.clone(),
+        );
+        if let Ok(prep) = tokio::task::spawn_blocking(move || {
+            super::isolation::prepare_with_visible_dir(
+                &inner,
+                &own,
+                &work,
+                Some(&container_root),
+                &key,
+            )
+        })
+        .await
+        {
             if let Some(w) = prep.warning {
                 log_cb("system", "warn", &w);
             }

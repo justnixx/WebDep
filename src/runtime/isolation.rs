@@ -8,8 +8,8 @@
 //! * `unshare` gives it its own PID, mount, IPC and UTS namespaces: it cannot see or signal other
 //!   processes, and mount changes stay inside its namespace;
 //! * inside the mount namespace the panel's data folder and working folder are covered by an empty
-//!   tmpfs and only the app's own folder is bound back in, so other apps and the panel's secrets
-//!   do not exist for it; `/tmp` is private;
+//!   tmpfs and only the app's own folder and private container data folder are bound back in, so
+//!   other apps and the panel's secrets do not exist for it; `/tmp` is private;
 //! * it then drops to an unprivileged user (`WEBDEP_APP_UID` / `WEBDEP_APP_GID`, default 65534,
 //!   "nobody") with `setpriv --no-new-privs`, so it cannot undo any of this.
 //!
@@ -82,11 +82,15 @@ pub fn hide_roots(data_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
 pub struct Plan {
     /// The app's whole folder (kept visible to it).
     pub own_root: PathBuf,
+    /// The app's private persistent data folder (kept visible under the hidden data root).
+    pub visible_dir: Option<PathBuf>,
     /// Where the process starts.
     pub work_dir: PathBuf,
     pub hide_roots: Vec<PathBuf>,
     /// A path outside every hidden folder used for a moment to carry the app folder across.
     pub staging: PathBuf,
+    /// A unique path outside the hidden folders used to carry `visible_dir` across.
+    pub visible_staging: PathBuf,
     pub hostname: String,
     pub identity: Identity,
 }
@@ -96,12 +100,22 @@ impl Plan {
         let safe: String = app_key.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
         Plan {
             own_root: own_root.to_path_buf(),
+            visible_dir: None,
             work_dir: work_dir.to_path_buf(),
             hide_roots: hide_roots(data_dir, cwd),
             staging: PathBuf::from(format!("/run/webdep-iso-{safe}")),
+            visible_staging: PathBuf::from(format!(
+                "/run/webdep-iso-visible-{safe}-{}",
+                std::process::id()
+            )),
             hostname: format!("app-{safe}"),
             identity,
         }
+    }
+
+    pub fn with_visible_dir(mut self, visible_dir: &Path) -> Self {
+        self.visible_dir = Some(visible_dir.to_path_buf());
+        self
     }
 }
 
@@ -132,11 +146,21 @@ fn wrap_with(plan: &Plan, app_cmd: &str, pid_namespace: bool) -> String {
     if !covering.is_empty() {
         s.push_str(&format!("mkdir -p {stage}\nmount --bind {own} {stage}\n"));
     }
+    if let Some(visible_dir) = &plan.visible_dir {
+        let visible = q(visible_dir);
+        let visible_stage = q(&plan.visible_staging);
+        s.push_str(&format!("mkdir -p {visible_stage}\nmount --bind {visible} {visible_stage}\n"));
+    }
     for root in &plan.hide_roots {
         s.push_str(&format!("mount -t tmpfs -o mode=0755 tmpfs {}\n", q(root)));
     }
     if !covering.is_empty() {
         s.push_str(&format!("mkdir -p {own}\nmount --bind {stage} {own}\numount -l {stage}\n"));
+    }
+    if let Some(visible_dir) = &plan.visible_dir {
+        let visible = q(visible_dir);
+        let visible_stage = q(&plan.visible_staging);
+        s.push_str(&format!("mkdir -p {visible}\nmount --bind {visible_stage} {visible}\numount -l {visible_stage}\n"));
     }
     s.push_str("mount -t tmpfs -o mode=1777 tmpfs /tmp\n");
     s.push_str(&format!("cd {}\n", q(&plan.work_dir)));
@@ -274,6 +298,18 @@ pub struct Prepared {
 /// call it from `spawn_blocking`.
 #[cfg(target_os = "linux")]
 pub fn prepare(cmd: &str, own_root: &Path, work_dir: &Path, key: &str) -> Prepared {
+    prepare_with_visible_dir(cmd, own_root, work_dir, None, key)
+}
+
+/// Like `prepare`, but preserves one app-owned data directory inside the otherwise hidden data tree.
+#[cfg(target_os = "linux")]
+pub fn prepare_with_visible_dir(
+    cmd: &str,
+    own_root: &Path,
+    work_dir: &Path,
+    visible_dir: Option<&Path>,
+    key: &str,
+) -> Prepared {
     let unchanged = |warning| Prepared { command: cmd.to_string(), isolated: false, warning };
     let Some(identity) = configured() else {
         return unchanged(None);
@@ -288,10 +324,40 @@ pub fn prepare(cmd: &str, own_root: &Path, work_dir: &Path, key: &str) -> Prepar
     let cwd = std::env::current_dir().and_then(std::fs::canonicalize).unwrap_or_default();
     let data = std::env::var("DATA_DIR").unwrap_or_else(|_| "./data".to_string());
     let data = std::fs::canonicalize(cwd.join(data.trim_start_matches("./"))).unwrap_or_else(|_| cwd.join("data"));
+    let visible_dir = match visible_dir {
+        Some(path) => match std::fs::canonicalize(path) {
+            Ok(path) => {
+                let containers = std::fs::canonicalize(data.join("containers"))
+                    .unwrap_or_else(|_| data.join("containers"));
+                if !path.starts_with(&containers) {
+                    return unchanged(Some(format!(
+                        "App isolation could not expose its private data folder outside '{}'.",
+                        containers.display()
+                    )));
+                }
+                Some(path)
+            }
+            Err(e) => {
+                return unchanged(Some(format!(
+                    "App isolation could not resolve its private data folder '{}': {e}",
+                    path.display()
+                )));
+            }
+        },
+        None => None,
+    };
     if let Err(e) = hand_over(&own, identity) {
         return unchanged(Some(format!("App isolation could not give the app its folder ({e}), so this ran without it.")));
     }
-    let plan = Plan::new(&own, &work, &data, &cwd, key, identity);
+    if let Some(path) = &visible_dir {
+        if let Err(e) = hand_over(path, identity) {
+            return unchanged(Some(format!(
+                "App isolation could not give the app its private data folder ({e}), so this ran without it."
+            )));
+        }
+    }
+    let mut plan = Plan::new(&own, &work, &data, &cwd, key, identity);
+    plan.visible_dir = visible_dir;
     Prepared { command: wrap(&plan, cmd), isolated: true, warning: None }
 }
 
@@ -451,6 +517,28 @@ mod tests {
         let carry = script.find("--bind").unwrap();
         let cover = script.find("mode=0755").unwrap();
         assert!(carry < cover, "bind the app folder aside before covering its parent");
+    }
+
+    #[test]
+    fn wrapper_preserves_only_the_app_private_data_folder() {
+        let plan = Plan::new(
+            &p("/opt/webdep/data/sites/shop"),
+            &p("/opt/webdep/data/sites/shop/releases/rel-3"),
+            &p("/opt/webdep/data"),
+            &p("/opt/webdep"),
+            "app-7",
+            Identity { uid: 65534, gid: 65534 },
+        )
+        .with_visible_dir(&p("/opt/webdep/data/containers/shop"));
+        let cmd = wrap(&plan, "node server.js");
+        let script = unquote(cmd.splitn(2, "-- sh -c ").nth(1).unwrap());
+        let carry = script.find("mount --bind '/opt/webdep/data/containers/shop'").unwrap();
+        let cover = script.find("mount -t tmpfs -o mode=0755 tmpfs '/opt/webdep'").unwrap();
+        let restore = script.find("mount --bind '/run/webdep-iso-visible-app-7-").unwrap();
+        let app = script.find("exec setpriv").unwrap();
+        assert!(carry < cover, "the private data folder is carried aside before hiding data");
+        assert!(cover < restore && restore < app, "only the app data folder is restored before startup");
+        assert!(script.contains("mkdir -p '/opt/webdep/data/containers/shop'"));
     }
 
     /// Undoes `shell_quote` the way `sh` reads it: single-quoted runs and backslash-escaped quotes.
