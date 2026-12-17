@@ -107,7 +107,10 @@ pub(crate) async fn apply_caddy_handler(
             .write_config(&p, &all_projects)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-        let _ = state.caddy.reload();
+        state
+            .caddy
+            .reload()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     }
     state.cache.invalidate_all();
 

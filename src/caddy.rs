@@ -1,4 +1,6 @@
 use std::fs;
+#[cfg(unix)]
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -8,6 +10,30 @@ use crate::runtime::Runtime;
 /// Header of the master Caddyfile. No global options block: automatic HTTPS is Caddy's
 /// default, and `auto_https on` is not a valid value (Caddy rejects the whole file).
 const MASTER_HEADER: &str = "# WebDep — Master Multi-Website Caddyfile\n# Generated automatically for all hosted projects\n\n";
+
+fn with_webdep_import(contents: &str, caddy_dir: &Path) -> Option<String> {
+    let caddy_dir_str = caddy_dir.to_string_lossy();
+    if contents.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("import ") && line.contains(caddy_dir_str.as_ref())
+    }) {
+        return None;
+    }
+
+    let import_path = format!("{}/{}.caddy", caddy_dir.display(), "*")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let mut updated = contents.to_string();
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    if !updated.trim().is_empty() {
+        updated.push('\n');
+    }
+    updated.push_str("# WebDep panel sites\n");
+    updated.push_str(&format!("import \"{import_path}\"\n"));
+    Some(updated)
+}
 
 pub struct Caddy {
     caddy_dir: PathBuf,
@@ -203,7 +229,67 @@ impl Caddy {
     pub fn reload(&self) -> Result<(), String> {
         #[cfg(unix)]
         {
-            if Path::new("/etc/caddy/Caddyfile").exists() {
+            let system_caddyfile = Path::new("/etc/caddy/Caddyfile");
+            if system_caddyfile.exists() {
+                let caddy_dir = fs::canonicalize(&self.caddy_dir).map_err(|e| {
+                    format!(
+                        "Could not resolve WebDep Caddy config directory '{}': {e}",
+                        self.caddy_dir.display()
+                    )
+                })?;
+                let original = fs::read_to_string(system_caddyfile).map_err(|e| {
+                    format!(
+                        "Could not read system Caddyfile '{}': {e}",
+                        system_caddyfile.display()
+                    )
+                })?;
+                let updated = with_webdep_import(&original, &caddy_dir);
+                if let Some(updated) = &updated {
+                    let addition = updated
+                        .as_str()
+                        .strip_prefix(original.as_str())
+                        .unwrap_or(updated.as_str());
+                    fs::OpenOptions::new()
+                        .append(true)
+                        .open(system_caddyfile)
+                        .and_then(|mut file| file.write_all(addition.as_bytes()))
+                        .map_err(|e| {
+                            format!(
+                                "Could not add WebDep's site import to '{}': {e}",
+                                system_caddyfile.display()
+                            )
+                        })?;
+                }
+
+                let validation = Command::new("caddy")
+                    .args([
+                        "validate",
+                        "--config",
+                        system_caddyfile.to_str().unwrap_or("/etc/caddy/Caddyfile"),
+                        "--adapter",
+                        "caddyfile",
+                    ])
+                    .output()
+                    .map_err(|e| format!("Could not run Caddy config validation: {e}"))
+                    .and_then(|o| {
+                        if o.status.success() {
+                            Ok(())
+                        } else {
+                            Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+                        }
+                    });
+                if let Err(e) = validation {
+                    if updated.is_some() {
+                        if let Err(rollback_error) = fs::write(system_caddyfile, &original) {
+                            return Err(format!(
+                                "Caddy rejected the WebDep import ({e}); also failed to restore '{}': {rollback_error}",
+                                system_caddyfile.display()
+                            ));
+                        }
+                    }
+                    return Err(format!("Caddy rejected its system config: {e}"));
+                }
+
                 if let Ok(o) = Command::new("sudo")
                     .args(["-n", "systemctl", "reload", "caddy"])
                     .output()
@@ -212,6 +298,22 @@ impl Caddy {
                         return Ok(());
                     }
                 }
+
+                let out = Command::new("caddy")
+                    .args([
+                        "reload",
+                        "--config",
+                        system_caddyfile.to_str().unwrap_or("/etc/caddy/Caddyfile"),
+                        "--adapter",
+                        "caddyfile",
+                    ])
+                    .output()
+                    .map_err(|e| format!("Could not reload Caddy: {e}"))?;
+                return if out.status.success() {
+                    Ok(())
+                } else {
+                    Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+                };
             }
         }
 
@@ -293,6 +395,17 @@ mod tests {
         // `auto_https on` is rejected by Caddy and made the whole file fail to load.
         assert!(!master.contains("auto_https"));
         assert!(master.contains("app.example.com, www.example.com {"));
+    }
+
+    #[test]
+    fn system_caddyfile_import_preserves_existing_sites_and_is_idempotent() {
+        let caddy_dir = Path::new("/opt/webdep/data/caddy");
+        let existing = "dev.revvlabs.in {\n    reverse_proxy 127.0.0.1:4600\n}\n";
+        let updated = with_webdep_import(existing, caddy_dir).unwrap();
+
+        assert!(updated.starts_with(existing));
+        assert!(updated.contains("import \"/opt/webdep/data/caddy/*.caddy\""));
+        assert!(with_webdep_import(&updated, caddy_dir).is_none());
     }
 
     #[test]
