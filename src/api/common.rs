@@ -219,9 +219,9 @@ pub(crate) async fn security_middleware(
     };
 
     let mut res = next.run(req).await;
-    // Only a change that went through can make cached data stale. Rejected requests (signed out,
-    // bad CSRF token, 404, validation errors) must not flush it, or anyone could keep it empty.
-    if invalidate_cache && res.status().is_success() {
+    // Rejected requests (signed out, bad CSRF token, 404, validation errors) must not flush the
+    // cache, or anyone could keep it empty. A server error does: the change may be half done.
+    if invalidate_cache && !res.status().is_client_error() {
         state.cache.invalidate_all();
         if invalidate_sessions {
             state.auth.invalidate_sessions();

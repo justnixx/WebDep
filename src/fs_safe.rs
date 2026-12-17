@@ -50,7 +50,7 @@ pub fn write_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         if let Some(m) = mode {
             options.mode(m);
         }
@@ -70,13 +70,14 @@ pub fn write_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()
 
 /// Opens the regular file `path` for reading, refusing a symlink (which could point at any file
 /// root can read, such as `/etc/shadow` or the panel's own secrets) and anything not a file.
+/// `O_NONBLOCK` (no effect on regular files) keeps a named pipe from blocking the open forever.
 pub fn open_regular_file(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let f = options.open(path)?;
     if !f.metadata()?.is_file() {
@@ -183,14 +184,14 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     if fs::symlink_metadata(to).is_ok_and(|m| !m.is_file()) {
         remove_entry(to)?;
     }
-    let mut input = fs::File::open(from)?;
+    let mut input = open_regular_file(from)?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         // Refuses a symlink swapped in after the check above instead of writing through it.
-        options.custom_flags(libc::O_NOFOLLOW);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let mut output = options.open(to)?;
     io::copy(&mut input, &mut output)?;

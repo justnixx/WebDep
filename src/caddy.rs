@@ -11,6 +11,9 @@ use crate::runtime::Runtime;
 /// default, and `auto_https on` is not a valid value (Caddy rejects the whole file).
 const MASTER_HEADER: &str = "# WebDep — Master Multi-Website Caddyfile\n# Generated automatically for all hosted projects\n\n";
 
+/// `contents` (the system Caddyfile) with an import of WebDep's sites added, or `None` when it has
+/// one. Only Unix has a system Caddyfile to edit; tests run everywhere.
+#[cfg(any(unix, test))]
 fn with_webdep_import(contents: &str, caddy_dir: &Path) -> Option<String> {
     let caddy_dir_str = caddy_dir.to_string_lossy();
     if contents.lines().any(|line| {
@@ -229,6 +232,9 @@ impl Caddy {
     pub fn reload(&self) -> Result<(), String> {
         #[cfg(unix)]
         {
+            // One at a time: two reloads could both add the import, or undo each other's edit.
+            static SYSTEM_CADDYFILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _guard = SYSTEM_CADDYFILE.lock().unwrap_or_else(|e| e.into_inner());
             let system_caddyfile = Path::new("/etc/caddy/Caddyfile");
             if system_caddyfile.exists() {
                 let caddy_dir = fs::canonicalize(&self.caddy_dir).map_err(|e| {

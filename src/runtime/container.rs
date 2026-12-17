@@ -23,11 +23,12 @@ pub struct WebsiteContainer {
 fn copy_dir_files_if_missing(src_dir: &Path, dst_dir: &Path) {
     if let Ok(entries) = std::fs::read_dir(src_dir) {
         for entry in entries.flatten() {
-            let src = entry.path();
-            if src.is_file() {
+            // The folder comes from the app (or its repository) and the copy is made as root, then
+            // given to the app: a link such as `data/x -> /etc/shadow` must not be followed.
+            if entry.file_type().is_ok_and(|t| t.is_file()) {
                 let dst = dst_dir.join(entry.file_name());
-                if !dst.exists() {
-                    let _ = std::fs::copy(&src, &dst);
+                if std::fs::symlink_metadata(&dst).is_err() {
+                    let _ = crate::fs_safe::copy_one_file(&entry.path(), &dst);
                 }
             }
         }
@@ -52,6 +53,44 @@ pub fn resolve_data_dir() -> PathBuf {
     cwd.join("data")
 }
 
+/// The folders of a container that belong to the app. Everything else in it (`run/` with the log
+/// relay's socket and the recorded PIDs, `container.json`) is the panel's: an app that could write
+/// there could redirect what the panel reads and writes as root.
+pub const APP_SUBDIRS: &[&str] = &["db", "storage", "tmp", "home", "cache"];
+
+/// Keeps the container folder and its `run/` with the panel. Versions 3.6.18 and 3.6.19 gave them
+/// to the app user, so anything in `run/` that is not the panel's own is removed.
+#[cfg(unix)]
+fn keep_panel_dirs(root_dir: &Path, run_dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // SAFETY: geteuid/getegid have no preconditions.
+    let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+    let reclaim = |dir: &Path| -> std::io::Result<()> {
+        if std::fs::symlink_metadata(dir)?.uid() != uid {
+            std::os::unix::fs::lchown(dir, Some(uid), Some(gid))?;
+        }
+        Ok(())
+    };
+    if uid != 0 {
+        return Ok(());
+    }
+    // The container folder first: once it is the panel's, nothing in it can be swapped.
+    reclaim(root_dir)?;
+    let mode = std::fs::metadata(root_dir)?.permissions().mode();
+    if mode & 0o777 != 0o755 {
+        std::fs::set_permissions(root_dir, std::fs::Permissions::from_mode(0o755))?;
+    }
+    crate::fs_safe::make_real_dir(run_dir)?;
+    reclaim(run_dir)?;
+    for entry in std::fs::read_dir(run_dir)?.flatten() {
+        let path = entry.path();
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.uid() != uid) {
+            force_remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path).map(|_| true))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn ensure_container_with_port(p: &Project, port: u16) -> WebsiteContainer {
     let data_dir = resolve_data_dir();
     ensure_container_in_data_dir(&data_dir, p, port)
@@ -72,12 +111,14 @@ pub fn ensure_container_in_data_dir(data_dir: &Path, p: &Project, port: u16) -> 
     let cache_dir = root_dir.join("cache");
     let run_dir = root_dir.join("run");
 
-    let _ = std::fs::create_dir_all(&db_dir);
-    let _ = std::fs::create_dir_all(&storage_dir);
-    let _ = std::fs::create_dir_all(&tmp_dir);
-    let _ = std::fs::create_dir_all(&home_dir);
-    let _ = std::fs::create_dir_all(&cache_dir);
+    for sub in APP_SUBDIRS {
+        let _ = std::fs::create_dir_all(root_dir.join(sub));
+    }
     let _ = std::fs::create_dir_all(&run_dir);
+    #[cfg(unix)]
+    if let Err(e) = keep_panel_dirs(&root_dir, &run_dir) {
+        tracing::warn!("Could not take back the panel's folders in {}: {e}", root_dir.display());
+    }
 
     let container = WebsiteContainer {
         container_id: format!("webdep-ctr-{}-{}", p.id, safe_slug),
@@ -95,7 +136,7 @@ pub fn ensure_container_in_data_dir(data_dir: &Path, p: &Project, port: u16) -> 
 
     let manifest_path = root_dir.join("container.json");
     if let Ok(json_str) = serde_json::to_string_pretty(&container) {
-        let _ = std::fs::write(manifest_path, json_str);
+        let _ = crate::fs_safe::write_file(&manifest_path, json_str.as_bytes(), None);
     }
 
     container
@@ -336,7 +377,8 @@ pub fn link_work_dir_to_db_dir(work_dir: &Path, target_db_dir: &Path) {
 /// (mode 600) in the app's data directory so it survives restarts.
 fn app_auth_encryption_key(container: &WebsiteContainer) -> String {
     let key_file = container.db_dir.join(".webdep-auth-key");
-    if let Ok(existing) = std::fs::read_to_string(&key_file) {
+    // The app owns this folder: never read or write through a link it may have put here.
+    if let Ok(existing) = crate::fs_safe::read_to_string(&key_file) {
         let k = existing.trim();
         if k.len() == 64 && k.chars().all(|c| c.is_ascii_hexdigit()) {
             return k.to_string();
@@ -345,13 +387,10 @@ fn app_auth_encryption_key(container: &WebsiteContainer) -> String {
     let mut bytes = [0u8; 32];
     rand::Rng::fill(&mut rand::thread_rng(), &mut bytes);
     let fresh = hex::encode(bytes);
-    if let Err(e) = std::fs::create_dir_all(&container.db_dir).and_then(|_| std::fs::write(&key_file, &fresh)) {
-        tracing::error!("Could not save the app's encryption key to {}: {e}", key_file.display());
-    }
-    #[cfg(unix)]
+    if let Err(e) = std::fs::create_dir_all(&container.db_dir)
+        .and_then(|_| crate::fs_safe::write_file(&key_file, fresh.as_bytes(), Some(0o600)))
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600));
+        tracing::error!("Could not save the app's encryption key to {}: {e}", key_file.display());
     }
     fresh
 }
@@ -521,5 +560,28 @@ impl Runtime {
         container: &WebsiteContainer,
     ) -> (HashMap<String, String>, String) {
         build_container_env_pure(p, user_env, container)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The copy runs as root and ends up owned by the app: links must not be followed.
+    #[test]
+    fn data_folder_links_are_not_copied_into_the_container() {
+        let root = std::env::temp_dir().join(format!("webdep-ctr-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (work, db) = (root.join("work"), root.join("db"));
+        std::fs::create_dir_all(work.join("data")).unwrap();
+        std::fs::write(root.join("secret"), "top secret").unwrap();
+        std::fs::write(work.join("data/app.db"), "rows").unwrap();
+        std::os::unix::fs::symlink(root.join("secret"), work.join("data/stolen")).unwrap();
+
+        link_work_dir_to_db_dir(&work, &db);
+
+        assert_eq!(std::fs::read_to_string(db.join("app.db")).unwrap(), "rows");
+        assert!(std::fs::symlink_metadata(db.join("stolen")).is_err(), "a link's target must not be copied");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

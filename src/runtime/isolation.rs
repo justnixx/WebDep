@@ -307,7 +307,8 @@ pub fn prepare(cmd: &str, own_root: &Path, work_dir: &Path, key: &str) -> Prepar
     prepare_with_visible_dir(cmd, own_root, work_dir, None, key)
 }
 
-/// Like `prepare`, but preserves one app-owned data directory inside the otherwise hidden data tree.
+/// Like `prepare`, but keeps the app's container folder visible inside the otherwise hidden data
+/// tree. The app gets its data subfolders (`APP_SUBDIRS`); the folder itself stays with the panel.
 #[cfg(target_os = "linux")]
 pub fn prepare_with_visible_dir(
     cmd: &str,
@@ -356,10 +357,13 @@ pub fn prepare_with_visible_dir(
         return unchanged(Some(format!("App isolation could not give the app its folder ({e}), so this ran without it.")));
     }
     if let Some(path) = &visible_dir {
-        if let Err(e) = hand_over(path, identity) {
-            return unchanged(Some(format!(
-                "App isolation could not give the app its private data folder ({e}), so this ran without it."
-            )));
+        // Only the app's own subfolders: the container folder and `run/` stay with the panel.
+        for sub in super::container::APP_SUBDIRS {
+            if let Err(e) = hand_over(&path.join(sub), identity) {
+                return unchanged(Some(format!(
+                    "App isolation could not give the app its private data folder ({e}), so this ran without it."
+                )));
+            }
         }
     }
     let plan = Plan::new(&own, &work, &data, &cwd, key, identity);

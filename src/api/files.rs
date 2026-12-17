@@ -399,13 +399,15 @@ pub(crate) async fn download_in_root(
     rel_path: &str,
 ) -> Result<Response, (StatusCode, String)> {
     let file = tokio::fs::File::from_std(open_file_for_read(actor, root, rel_path).await?);
-    let len = file.metadata().await.map(|m| m.len()).unwrap_or(0);
+    let len = file.metadata().await.map_err(|e| crate::api::common::internal_err(&e))?.len();
     let file_name = std::path::Path::new(rel_path)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("download");
     // Stream it: a large file (a game world, a dump) must not be loaded into memory whole.
-    let stream = futures_util::stream::unfold(file, |mut f| async move {
+    // No more than the announced length, even when the file grows meanwhile (a live log).
+    let body = tokio::io::AsyncReadExt::take(file, len);
+    let stream = futures_util::stream::unfold(body, |mut f| async move {
         use tokio::io::AsyncReadExt;
         let mut buf = vec![0u8; 64 * 1024];
         match f.read(&mut buf).await {
@@ -789,6 +791,22 @@ mod tests {
 
         let with_env = make_user(&["files_write","env"]);
         assert!(ensure_file_env_access(&with_env, &[".env"]).is_ok());
+    }
+
+    /// A named pipe in an app's folder must be refused, not waited on.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn named_pipe_is_refused_without_blocking() {
+        let root = std::env::temp_dir().join(format!("webdep-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let pipe = std::ffi::CString::new(root.join("pipe").to_str().unwrap()).unwrap();
+        // SAFETY: `pipe` is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        let user = make_user(&["files"]);
+        let read = tokio::time::timeout(std::time::Duration::from_secs(5), super::read_file_in_root(&user, &root, "pipe"));
+        assert!(read.await.expect("must not block").is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]
