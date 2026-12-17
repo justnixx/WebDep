@@ -58,11 +58,11 @@ pub fn resolve_data_dir() -> PathBuf {
 /// there could redirect what the panel reads and writes as root.
 pub const APP_SUBDIRS: &[&str] = &["db", "storage", "tmp", "home", "cache"];
 
-/// Keeps the container folder and its `run/` with the panel. Versions 3.6.18 and 3.6.19 gave them
+/// Keeps the container folder and its `run/` with the panel. Versions 3.6.18 to 3.6.20 gave them
 /// to the app user, so anything in `run/` that is not the panel's own is removed.
 #[cfg(unix)]
 fn keep_panel_dirs(root_dir: &Path, run_dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::MetadataExt;
     // SAFETY: geteuid/getegid have no preconditions.
     let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
     let reclaim = |dir: &Path| -> std::io::Result<()> {
@@ -76,10 +76,6 @@ fn keep_panel_dirs(root_dir: &Path, run_dir: &Path) -> std::io::Result<()> {
     }
     // The container folder first: once it is the panel's, nothing in it can be swapped.
     reclaim(root_dir)?;
-    let mode = std::fs::metadata(root_dir)?.permissions().mode();
-    if mode & 0o777 != 0o755 {
-        std::fs::set_permissions(root_dir, std::fs::Permissions::from_mode(0o755))?;
-    }
     crate::fs_safe::make_real_dir(run_dir)?;
     reclaim(run_dir)?;
     for entry in std::fs::read_dir(run_dir)?.flatten() {
