@@ -14,6 +14,7 @@ pub mod relay;
 pub mod console;
 pub mod tree;
 pub mod maintenance;
+pub mod app_page;
 pub mod supervisor;
 
 pub use relay::AppProcess;

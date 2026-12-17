@@ -1142,11 +1142,8 @@ pub async fn execute_rpc(
                 if let Some(port) = p.port {
                     start_maintenance_server_in_map(
                         &exec.maintenance_shutdowns,
-                        p.id,
-                        &p.name,
-                        &p.slug,
+                        &p,
                         port,
-                        "Scheduled Maintenance • Developers Working",
                     );
                 }
                 exec.upsert_workload_from_project(&p, Some("maintenance"), None)

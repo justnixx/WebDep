@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::projects::Project;
-use crate::runtime::Runtime;
+use crate::runtime::app_page;
 
 /// Header of the master Caddyfile. No global options block: automatic HTTPS is Caddy's
 /// default, and `auto_https on` is not a valid value (Caddy rejects the whole file).
@@ -66,6 +66,65 @@ impl Caddy {
         }
     }
 
+    /// The part of a site's config that shows WebDep's page when the app does not answer. It only
+    /// handles errors Caddy makes itself (the app refused, dropped or never answered the request):
+    /// error pages the app sends are passed on untouched.
+    fn offline_block(&self, p: &Project, safe_slug: &str) -> String {
+        let dir = std::path::absolute(&self.caddy_dir).unwrap_or_else(|_| self.caddy_dir.clone());
+        let dir = dir.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+        let page = |matcher: &str, file: &str| {
+            format!(
+                "        handle {matcher} {{\n            root * \"{dir}\"\n            rewrite * /{safe_slug}-{file}.html\n            header Cache-Control \"no-store\"\n            header Retry-After 15\n            header X-WebDep-Page {file}\n            file_server\n        }}\n"
+            )
+        };
+        let gateway = "{err.status_code} in [502, 503, 504]";
+        let mut block = String::from("    handle_errors {\n");
+        if app_page::is_game(p) {
+            if app_page::refused_means_down(p) {
+                block.push_str(&format!(
+                    "        @refused expression `{gateway} && {{err.message}}.contains(\"connection refused\")`\n"
+                ));
+                block.push_str(&page("@refused", "offline"));
+            }
+            block.push_str(&format!("        @gateway expression `{gateway}`\n"));
+            block.push_str(&page("@gateway", "game"));
+        } else {
+            block.push_str(&format!("        @gateway expression `{gateway}`\n"));
+            block.push_str(&page("@gateway", "offline"));
+        }
+        block.push_str("    }\n");
+        block
+    }
+
+    /// Writes the pages `offline_block` points to.
+    fn write_offline_pages(&self, p: &Project) {
+        let _ = fs::write(self.caddy_dir.join(format!("{}-offline.html", p.slug)), app_page::render_offline(p));
+        if app_page::is_game(p) {
+            let _ = fs::write(self.caddy_dir.join(format!("{}-game.html", p.slug)), app_page::render_game_info(p));
+        }
+    }
+
+    /// Brings the site configs already on this server up to date with this version of WebDep (and
+    /// with the apps' current settings). Returns whether any changed, so Caddy needs a reload.
+    pub fn refresh_existing(&self, projects: &[Project]) -> bool {
+        let mut changed = false;
+        for p in projects {
+            let Ok(before) = fs::read_to_string(self.caddy_dir.join(format!("{}.caddy", p.slug))) else {
+                continue;
+            };
+            // Mid-move: the HTTP-only config stays until the move switches HTTPS on.
+            if before == self.generate_staging_http_config(p) {
+                continue;
+            }
+            if before == self.generate_config(p) {
+                self.write_offline_pages(p);
+            } else {
+                changed |= self.write_config(p, projects).is_ok();
+            }
+        }
+        changed
+    }
+
     /// Generates Caddyfile snippet for an individual project.
     /// In Caddy, automatic HTTPS via Let's Encrypt / ZeroSSL is 100% automatic for any domain!
     pub fn generate_config(&self, p: &Project) -> String {
@@ -114,6 +173,7 @@ impl Caddy {
             config.push_str(&format!("    tls {}\n", ssl_email));
         }
 
+        config.push_str(&self.offline_block(p, &safe_slug));
         config.push_str("}\n");
         config
     }
@@ -199,14 +259,7 @@ impl Caddy {
     }
 
     pub fn write_config(&self, p: &Project, all_projects: &[Project]) -> Result<PathBuf, std::io::Error> {
-        // Write static maintenance HTML snapshot for reference/fallback
-        let maint_html = Runtime::render_maintenance_html(
-            &p.name,
-            &p.slug,
-            "Scheduled Maintenance • Developers Working",
-        );
-        let maint_path = self.caddy_dir.join(format!("{}-maintenance.html", p.slug));
-        let _ = fs::write(&maint_path, maint_html);
+        self.write_offline_pages(p);
 
         let conf = self.generate_config(p);
         let path = self.caddy_dir.join(format!("{}.caddy", p.slug));
@@ -222,7 +275,9 @@ impl Caddy {
     pub fn remove_project_config(&self, slug: &str, remaining_projects: &[Project]) {
         if !slug.trim().is_empty() {
             let _ = fs::remove_file(self.caddy_dir.join(format!("{}.caddy", slug)));
-            let _ = fs::remove_file(self.caddy_dir.join(format!("{}-maintenance.html", slug)));
+            for page in ["maintenance", "offline", "game"] {
+                let _ = fs::remove_file(self.caddy_dir.join(format!("{slug}-{page}.html")));
+            }
         }
         let master_path = self.caddy_dir.join("Caddyfile");
         let _ = fs::write(&master_path, self.generate_master_caddyfile(remaining_projects));
@@ -347,10 +402,10 @@ impl Caddy {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn sample_project() -> Project {
+    pub(crate) fn sample_project() -> Project {
         Project {
             id: 10,
             name: "Shift Demo".to_string(),
@@ -412,6 +467,41 @@ mod tests {
         assert!(updated.starts_with(existing));
         assert!(updated.contains("import \"/opt/webdep/data/caddy/*.caddy\""));
         assert!(with_webdep_import(&updated, caddy_dir).is_none());
+    }
+
+    #[test]
+    fn stopped_apps_get_the_offline_page_and_games_are_not_called_down_wrongly() {
+        let dir = std::env::temp_dir().join("webdep-caddy-offline-test");
+        let _ = fs::remove_dir_all(&dir);
+        let caddy = Caddy::new(&dir);
+        let read = |f: &str| fs::read_to_string(dir.join("caddy").join(f)).unwrap();
+
+        let mut site = sample_project();
+        site.name = "<b>Shop</b> {{LOGO}}".into();
+        caddy.write_config(&site, std::slice::from_ref(&site)).unwrap();
+        assert!(read("shift-demo.caddy").contains("rewrite * /shift-demo-offline.html"));
+        assert!(read("shift-demo.caddy").contains("header X-WebDep-Page offline"), "the page's script looks for it");
+        let page = read("shift-demo-offline.html");
+        assert!(page.contains("<h1>&lt;b&gt;Shop&lt;/b&gt; {{LOGO}} is offline</h1>"), "the name is shown as plain text");
+        assert!(!page.contains("{{MESSAGE}}") && !page.contains("{{STATE}}") && !page.contains("{{RETRY}}"));
+        assert!(!caddy.refresh_existing(std::slice::from_ref(&site)), "nothing to reload when nothing changed");
+
+        // Minecraft listens on TCP, so a refused connection means it is down.
+        let mut game = sample_project();
+        game.project_kind = "service".into();
+        game.project_type = "game:minecraft-paper".into();
+        let conf = caddy.generate_config(&game);
+        assert!(conf.contains("connection refused") && conf.contains("-offline.html") && conf.contains("-game.html"));
+        // Valheim listens on UDP: Caddy is refused even while it runs.
+        game.project_type = "game:valheim".into();
+        let conf = caddy.generate_config(&game);
+        assert!(!conf.contains("-offline.html") && conf.contains("-game.html"));
+        assert!(caddy.refresh_existing(std::slice::from_ref(&game)), "an outdated config is rewritten");
+
+        caddy.remove_project_config("shift-demo", &[]);
+        assert!(!dir.join("caddy/shift-demo-offline.html").exists());
+        assert!(!dir.join("caddy/shift-demo-game.html").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

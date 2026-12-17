@@ -469,6 +469,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // then every 2 minutes; going over disk stops the app (see api/limit_watch.rs).
         tokio::spawn(crate::api::limit_watch::run(state.clone()));
 
+        // Sites set up by an older version get this version's config (such as the offline page).
+        let caddy_state = state.clone();
+        tokio::spawn(async move {
+            if let Ok(projects) = caddy_state.projects.list().await {
+                let _ = tokio::task::spawn_blocking(move || {
+                    if caddy_state.caddy.refresh_existing(&projects) {
+                        if let Err(e) = caddy_state.caddy.reload() {
+                            tracing::warn!("Could not reload Caddy after updating site configs: {e}");
+                        }
+                    }
+                })
+                .await;
+            }
+        });
+
         // Every website, service, database, node and the panel itself is checked once a minute for
         // the Uptime page (see api/uptime.rs).
         tokio::spawn(crate::api::uptime::run(state.clone()));
