@@ -92,3 +92,148 @@ struct UptimeTarget: Decodable, Identifiable {
         case targetId = "id"
     }
 }
+
+// MARK: - Databases
+
+/// A managed database. The panel also sends the password and connection URLs to privileged
+/// accounts; this type deliberately does not decode them, so the app never holds or shows them.
+struct ManagedDB: Decodable, Identifiable {
+    let id: Int
+    let name: String
+    let engine: String
+    let dbName: String?
+    let dbUser: String?
+    let port: Int
+    let accessMode: String?
+    let domain: String?
+    let status: String
+    let startedAt: Int?
+    let linkedProjectName: String?
+    let nodeId: Int?
+    let createdAt: Int?
+    let diskFormatted: String?
+
+    var isRunning: Bool { status == "running" }
+}
+
+struct DBBackupList: Decodable {
+    let items: [DBBackupItem]
+    let limit: Int?
+}
+
+struct DBBackupItem: Decodable, Identifiable {
+    let id: Int
+    let ts: Int
+    let size: Int
+    let note: String
+    let status: String
+    let error: String?
+    let locked: Bool
+    let createdBy: String?
+}
+
+struct DBLogs: Decodable {
+    let entries: [DBLogEntry]?
+}
+
+struct DBLogEntry: Decodable, Identifiable {
+    let id: Int
+    let ts: Int
+    let level: String
+    let message: String
+}
+
+// MARK: - Admin
+
+struct PanelUser: Decodable, Identifiable {
+    let id: Int
+    let username: String
+    let disabled: Bool
+    let isMainAdmin: Bool?
+    let totpEnabled: Bool?
+    let email: String?
+    let displayName: String?
+    let role: String?
+    let isAdmin: Bool?
+    let lastLoginAt: Int?
+
+    var name: String {
+        let shown = (displayName ?? "").trimmingCharacters(in: .whitespaces)
+        return shown.isEmpty ? username : shown
+    }
+    var admin: Bool { (isAdmin ?? false) || (isMainAdmin ?? false) || role == "admin" }
+}
+
+struct UserSessionList: Decodable {
+    let sessions: [UserSession]
+}
+
+struct UserSession: Decodable, Identifiable {
+    let ref: String
+    let createdAt: Int
+    let lastActiveAt: Int
+    let expiresAt: Int
+    let ip: String
+    let userAgent: String
+    let device: Bool
+    var id: String { ref }
+}
+
+struct AuditEntry: Decodable, Identifiable {
+    let id: Int
+    let ts: Int
+    let actor: String
+    let action: String
+    let target: String?
+    let detail: String?
+    let ip: String?
+}
+
+struct ClusterNodeInfo: Decodable, Identifiable {
+    let id: Int
+    let name: String
+    let displayName: String?
+    let region: String?
+    let status: String
+    let isLocal: Bool
+    let publicIp: String?
+    let nodeVersion: String?
+    let metrics: Metrics?
+    let projectCount: Int?
+    let databaseCount: Int?
+
+    struct Metrics: Decodable {
+        let cpuPct: Double?
+        let memUsed: Double?
+        let memTotal: Double?
+        let diskUsed: Double?
+        let diskTotal: Double?
+        let uptimeS: Double?
+    }
+
+    var title: String {
+        let shown = (displayName ?? "").trimmingCharacters(in: .whitespaces)
+        return shown.isEmpty ? name : shown
+    }
+}
+
+struct PanelVersion: Decodable {
+    let currentVersion: String?
+    let remoteVersion: String?
+    let hasUpdate: Bool?
+    let channel: String?
+    let currentIsBeta: Bool?
+    let updateInProgress: Bool?
+    let readyToRestart: Bool?
+    let checkError: String?
+}
+
+/// The panel mixes epoch seconds and milliseconds across endpoints.
+func epochDate(_ value: Int) -> Date {
+    Date(timeIntervalSince1970: value > 100_000_000_000 ? Double(value) / 1000 : Double(value))
+}
+
+func formatBytes(_ value: Double?) -> String {
+    guard let value, value >= 0 else { return "–" }
+    return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .file)
+}

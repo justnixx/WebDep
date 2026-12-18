@@ -9,22 +9,19 @@ struct BackupsView: View {
     @State private var starting = false
 
     var body: some View {
-        List {
-            if let error { Section { Text(error).foregroundStyle(.red) } }
-            Section {
-                Button {
-                    startBackup()
-                } label: {
-                    Label("Back up now", systemImage: "externaldrive.badge.plus")
-                }
-                .disabled(starting)
+        Screen {
+            if let error { ErrorBanner(text: error) }
+            Button { startBackup() } label: {
+                Label("Back up now", systemImage: "externaldrive.badge.plus")
             }
-            Section("Backups") {
-                if let backups, !backups.isEmpty {
-                    ForEach(backups) { BackupRow(backup: $0) }
-                } else if backups != nil {
-                    Text("No backups yet.").foregroundStyle(.secondary)
+            .buttonStyle(ActionButtonStyle())
+            .disabled(starting)
+            if let backups, !backups.isEmpty {
+                VStack(spacing: 10) {
+                    ForEach(backups) { item in Card { BackupRow(backup: item) } }
                 }
+            } else if backups != nil {
+                Card { Text("No backups yet.").foregroundStyle(.secondary) }
             }
         }
         .navigationTitle("\(title) backups")

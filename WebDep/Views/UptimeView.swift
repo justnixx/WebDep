@@ -13,18 +13,19 @@ struct UptimeView: View {
     ]
 
     var body: some View {
-        List {
-            if let error { Section { Text(error).foregroundStyle(.red) } }
+        Screen {
+            if let error { ErrorBanner(text: error) }
             ForEach(Self.groups, id: \.title) { group in
                 let rows = (targets ?? []).filter { group.kinds.contains($0.kind) }
                 if !rows.isEmpty {
-                    Section(group.title) {
-                        ForEach(rows) { UptimeRow(target: $0) }
+                    VStack(spacing: 10) {
+                        SectionTitle(group.title)
+                        ForEach(rows) { row in Card { UptimeRow(target: row) } }
                     }
                 }
             }
             if let targets, targets.isEmpty {
-                Text("Nothing is monitored yet.").foregroundStyle(.secondary)
+                Card { Text("Nothing is monitored yet.").foregroundStyle(.secondary) }
             }
         }
         .navigationTitle("Uptime")

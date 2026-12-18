@@ -13,6 +13,8 @@ struct RootView: View {
                 MainTabs()
             }
         }
+        // No scroll bars anywhere: the app stays visually quiet.
+        .scrollIndicators(.hidden)
     }
 }
 
@@ -39,8 +41,12 @@ struct MainTabs: View {
         TabView {
             NavigationStack { OverviewView() }
                 .tabItem { Label("Apps", systemImage: "square.stack.3d.up") }
+            NavigationStack { DatabasesView() }
+                .tabItem { Label("Databases", systemImage: "cylinder.split.1x2") }
             NavigationStack { UptimeView() }
                 .tabItem { Label("Uptime", systemImage: "waveform.path.ecg") }
+            NavigationStack { AdminView() }
+                .tabItem { Label("Admin", systemImage: "gearshape.2") }
         }
         .tint(Brand.blue)
     }

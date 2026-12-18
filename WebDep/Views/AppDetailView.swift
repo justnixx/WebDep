@@ -62,42 +62,72 @@ struct AppDetailView: View {
     }
 
     var body: some View {
-        List {
-            Section("Status") {
-                LabeledContent("State", value: item.app.running ? "Running" : "Stopped")
-                if let cpu = item.app.cpuPct { LabeledContent("CPU", value: String(format: "%.1f%%", cpu)) }
-                if let mem = item.app.memoryFormatted { LabeledContent("Memory", value: mem) }
-                if let disk = item.app.diskFormatted { LabeledContent("Disk", value: disk) }
-                if let ms = item.app.startedAt, item.app.running {
-                    LabeledContent("Started") {
-                        Text(Date(timeIntervalSince1970: Double(ms) / 1000), style: .relative)
+        Screen {
+            Card {
+                HStack(spacing: 14) {
+                    IconTile(systemName: "square.stack.3d.up.fill", tint: item.app.running ? Brand.blue : .gray)
+                        .scaleEffect(1.25)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.project.name).font(.title3.bold())
+                        HStack(spacing: 6) {
+                            StatusDot(color: item.app.running ? .green : .gray, glow: item.app.running)
+                            Text(item.app.running ? "Running" : "Stopped").font(.subheadline).foregroundStyle(.secondary)
+                            if let ms = item.app.startedAt, item.app.running {
+                                Text("· \(Date(timeIntervalSince1970: Double(ms) / 1000), style: .relative)")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    Spacer()
+                }
+            }
+
+            if item.app.cpuPct != nil || item.app.memoryFormatted != nil || item.app.diskFormatted != nil {
+                HStack(spacing: 12) {
+                    if let cpu = item.app.cpuPct { StatTile(title: "CPU", value: String(format: "%.1f%%", cpu), icon: "cpu", tint: Brand.cyan) }
+                    if let mem = item.app.memoryFormatted { StatTile(title: "Memory", value: mem, icon: "memorychip", tint: Brand.blue) }
+                    if let disk = item.app.diskFormatted { StatTile(title: "Disk", value: disk, icon: "internaldrive", tint: .indigo) }
+                }
+            }
+
+            if let notice { NoticeBanner(text: notice) }
+            if let failure { ErrorBanner(text: failure) }
+
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    if item.app.running {
+                        actionButton(.restart)
+                        actionButton(.stop, tint: .red)
+                    } else {
+                        actionButton(.start)
                     }
                 }
-            }
-            Section("Actions") {
-                if item.app.running {
-                    actionButton(.restart)
-                    actionButton(.stop)
-                } else {
-                    actionButton(.start)
+                HStack(spacing: 10) {
+                    if hasRepository { actionButton(.deploy) }
+                    actionButton(.backup)
                 }
-                if hasRepository { actionButton(.deploy) }
-                actionButton(.backup)
-                if let notice { Text(notice).font(.footnote).foregroundStyle(.green) }
-                if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
             }
-            Section("Details") {
-                if let kind = item.project.projectKind { LabeledContent("Kind", value: kind) }
-                if let type = item.project.projectType { LabeledContent("Type", value: type) }
-                if let branch = item.project.branch, !branch.isEmpty { LabeledContent("Branch", value: branch) }
-                if let sha = item.project.deployedSha, !sha.isEmpty { LabeledContent("Deployed", value: String(sha.prefix(8))) }
-                if let port = item.project.port { LabeledContent("Port", value: String(port)) }
-                ForEach(item.project.domains ?? [], id: \.self) { LabeledContent("Domain", value: $0) }
+
+            Card {
+                VStack(spacing: 10) {
+                    if let kind = item.project.projectKind { InfoRow(label: "Kind", value: kind.capitalized) }
+                    if let type = item.project.projectType { InfoRow(label: "Type", value: type) }
+                    if let branch = item.project.branch, !branch.isEmpty { InfoRow(label: "Branch", value: branch) }
+                    if let sha = item.project.deployedSha, !sha.isEmpty { InfoRow(label: "Deployed", value: String(sha.prefix(8))) }
+                    if let port = item.project.port { InfoRow(label: "Port", value: String(port)) }
+                    ForEach(item.project.domains ?? [], id: \.self) { InfoRow(label: "Domain", value: $0) }
+                }
             }
-            Section {
-                NavigationLink("Logs") { LogsView(projectID: item.id, title: item.project.name) }
-                NavigationLink("Backups") { BackupsView(projectID: item.id, title: item.project.name) }
+
+            VStack(spacing: 10) {
+                NavigationLink { LogsView(projectID: item.id, title: item.project.name) } label: {
+                    LinkRow(icon: "text.alignleft", title: "Logs")
+                }
+                NavigationLink { BackupsView(projectID: item.id, title: item.project.name) } label: {
+                    LinkRow(icon: "externaldrive", title: "Backups")
+                }
             }
+            .buttonStyle(.plain)
         }
         .navigationTitle(item.project.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -122,12 +152,13 @@ struct AppDetailView: View {
         !(item.project.repoUrl ?? "").trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    private func actionButton(_ action: AppAction) -> some View {
+    private func actionButton(_ action: AppAction, tint: Color = Brand.blue) -> some View {
         Button {
             if action.isGuarded { pending = action } else { run(action) }
         } label: {
             Label(action.title, systemImage: action.icon)
         }
+        .buttonStyle(ActionButtonStyle(tint: tint))
         .disabled(busy)
     }
 
@@ -181,10 +212,12 @@ struct LogsView: View {
                 }
                 .padding(.horizontal, 10)
             }
+            .scrollIndicators(.hidden)
             .onChange(of: stream.lines.last?.id) { _, last in
                 if let last { proxy.scrollTo(last, anchor: .bottom) }
             }
         }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .overlay { if stream.lines.isEmpty { placeholder } }
         .navigationTitle("\(title) logs")
         .navigationBarTitleDisplayMode(.inline)
