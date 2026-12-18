@@ -5,6 +5,7 @@ struct AuditView: View {
     @State private var entries: [AuditEntry]?
     @State private var error: String?
     @State private var search = ""
+    @State private var exportURL: URL?
 
     var body: some View {
         Screen {
@@ -29,6 +30,12 @@ struct AuditView: View {
                         }
                     }
                 }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let url = exportURL { ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Export as CSV") }
+                else { Button { Task { await prepareExport() } } label: { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Prepare export") }
             }
         }
         .navigationTitle("Audit log")
@@ -61,6 +68,17 @@ struct AuditView: View {
             error = nil
         } catch {
             self.error = describe(error) ?? self.error
+        }
+    }
+
+    private func prepareExport() async {
+        do {
+            let data = try await model.call { try await $0.send("GET", "/api/audit/export") }
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("webdep-audit.csv")
+            try data.write(to: file, options: .completeFileProtection)
+            exportURL = file
+        } catch {
+            self.error = describe(error)
         }
     }
 }

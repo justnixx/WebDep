@@ -6,10 +6,10 @@ The list comes from the panel's API routes (`src/api/mod.rs`), so it stays check
 ## Sign-in and account
 - ✅ Sign in with password and 2FA code, device token, sign out
 - ✅ Face ID lock, Face ID before risky actions
-- 🔜 Profile: display name, email
-- 🔜 Change password
-- 🔜 My sessions: list, sign out one, sign out all others
-- 🔜 Two-factor: set up (secret + otpauth link), enable, disable
+- ✅ Profile: display name, email
+- ✅ Change password
+- ✅ My sessions: list, sign out one, sign out all others
+- ✅ Two-factor: set up (secret + otpauth link), enable, disable
 - 🌐 Passkeys: need an associated domain for the panel's own address
 - 🌐 Self-registration and password-reset pages: public web pages
 
@@ -22,62 +22,65 @@ The list comes from the panel's API routes (`src/api/mod.rs`), so it stays check
 - ✅ Files: browse, view, edit, new folder, delete
 - ✅ Backups: create, restore, lock, delete
 - ✅ Limits (CPU, memory, disk, backups), delete app
-- 🔜 Create app (repository, branch, type, commands, domain, port)
-- 🔜 Edit app: name, repository, branch, commands, domains
-- 🔜 Detect project type, check for updates, fetch
-- 🔜 Port, extra ports, bind IP
-- 🔜 Live usage (CPU, RAM, disk, network)
-- 🔜 Commit history
-- 🔜 Dependencies
-- 🔜 Console: run a command
-- 🔜 Deploy key, webhook URL and secret rotation
-- 🔜 Releases: snapshot now, delete a release
-- 🔜 Web server (Caddy) config: view and apply
-- 🔜 Files: rename
-- 🔜 Move app to another node, migration status
-- 🔜 Per-app access: who can do what
-- 🌐 Binary file upload and download of backups: needs the Files app picker, next iteration
+- ✅ Create app (repository, branch, type, commands, domain, port)
+- ✅ Edit app: name, repository, branch, commands, domains
+- ✅ Check for updates and fetch (detection runs on the panel)
+- ✅ Port, extra ports, bind IP
+- ✅ Live usage (CPU, RAM, disk, network)
+- ✅ Commit history
+- ✅ Dependencies
+- ✅ Console: run a command
+- ✅ Deploy key, webhook URL and secret rotation
+- ✅ Releases: snapshot now, delete a release
+- ✅ Web server (Caddy) config: view and apply
+- ✅ Files: rename
+- ✅ Move app to another node, migration status
+- ✅ Per-app access: who can do what
+- 🔜 Upload files and download backups: needs the Files app picker
 
 ## Git
-- 🔜 Git connections (tokens): list, add, remove
-- 🔜 GitHub repository picker
-- 🔜 Per-app git access
+- ✅ Git connections (tokens): list, add, remove
+- ✅ GitHub repository picker
+- ✅ Link a git connection to an app (by credential)
 
 ## Databases
 - ✅ List, start, stop, restart, create
 - ✅ Logs, backups (create), limits
-- 🔜 Details and connection info (password only after Face ID, never stored)
-- 🔜 Backups: restore, lock, delete
-- 🔜 Port, extra ports, access mode and allowed IPs
-- 🔜 Link and unlink to an app
-- 🔜 Live usage
-- 🔜 Move to another node
-- 🔜 Files (read-only browser)
-- 🔜 Delete (type the name, Face ID)
+- ✅ Details and connection info (password only after Face ID, never stored)
+- ✅ Backups: restore, lock, delete
+- ✅ Port, extra ports
+- 🌐 Access mode, domain and allowed IPs: the panel locks them once a database exists
+- ✅ Link and unlink to an app
+- ✅ Live usage
+- ✅ Move to another node
+- ✅ Files (read-only browser)
+- ✅ Delete (type the name, Face ID)
 
 ## Monitoring
 - ✅ Uptime
-- 🔜 Resource monitor, network overview
-- 🔜 Limit alerts (events)
+- ✅ Resource monitor, network overview
+- ✅ Limit alerts (events)
 
 ## Admin
 - ✅ Panel version, restart
 - ✅ Users: list, create, disable, delete, sessions, 2FA reset
 - ✅ Audit log with search
 - ✅ Nodes: list with metrics
-- 🔜 Edit user: role, email, name, password, panel powers
-- 🔜 Reset link for a user
-- 🔜 Access requests: approve, reject, delete
-- 🔜 Per-app and per-database access grants
-- 🔜 Audit export (CSV share)
-- 🔜 Panel settings
-- 🔜 Update: channel, repository, check, install
-- 🔜 Panel backups: list, create
-- 🔜 Notification test
-- 🔜 Cache: stats, clear
-- 🔜 Limits overview
-- 🔜 Cluster: enroll tokens, node rename and delete, drain, evacuate, ports, IPs, firewall sync
+- ✅ Edit user: role, email, name, password, panel powers
+- ✅ Reset link for a user
+- ✅ Access requests: approve, reject, delete
+- ✅ Per-app and per-database access grants
+- ✅ Audit export (CSV share)
+- ✅ Panel settings
+- ✅ Update: channel, check, install
+- ✅ Update: change the source repository
+- ✅ Panel backups: list, create
+- ✅ Notification test
+- ✅ Cache: stats, clear
+- ✅ Limits overview
+- ✅ Cluster: join tokens, node rename, remove, drain, evacuate, firewall sync, ports and IPs (read only)
+- 🔜 Cluster: edit node ports and IPs
 - 🔜 Modules: list, install, update, uninstall, custom modules
-- 🔜 Fleet update
+- ✅ Fleet update
 - 🌐 Node agent websocket and enrollment: server-to-server
 - 🌐 GitHub webhook receiver: called by GitHub, not by people

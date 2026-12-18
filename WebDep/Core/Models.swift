@@ -383,3 +383,55 @@ struct GithubRepo: Decodable, Identifiable {
     let credentialId: Int?
     var id: String { fullName }
 }
+
+// MARK: - Account
+
+struct MeReply: Decodable {
+    let user: PanelUser
+    let activeSessions: Int?
+    let passkeyCount: Int?
+}
+
+struct MySessionList: Decodable {
+    let sessions: [UserSession]
+    let current: String?
+}
+
+struct TwoFactorSetup: Decodable {
+    let secret: String
+    let otpauthUrl: String
+}
+
+struct TwoFactorEnabled: Decodable {
+    let backupCodes: [String]
+}
+
+// MARK: - Cluster and requests
+
+struct EnrollToken: Decodable, Identifiable {
+    let id: Int
+    let label: String
+    let region: String
+    let expiresAt: Int
+    let usedAt: Int?
+    let createdAt: Int
+    var used: Bool { usedAt != nil }
+}
+
+struct EnrollCreated: Decodable {
+    let token: String
+    let label: String
+    let joinCommand: String
+    let serviceCommand: String?
+}
+
+struct AccountRequest: Decodable, Identifiable {
+    let id: Int
+    let email: String
+    let username: String
+    let displayName: String
+    let status: String
+    let reason: String?
+    let createdAt: Int
+    var pending: Bool { status == "pending" }
+}

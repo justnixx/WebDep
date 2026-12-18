@@ -75,6 +75,7 @@ struct UserDetailView: View {
     @State private var pending: Action?
     @State private var disabled: Bool
     @State private var confirmDelete = false
+    @State private var editing = false
     @State private var typedName = ""
     @Environment(\.dismiss) private var dismiss
 
@@ -142,7 +143,14 @@ struct UserDetailView: View {
                     }
                     .buttonStyle(ActionButtonStyle(tint: .red))
                 }
+                Button { editing = true } label: { Label("Edit account", systemImage: "pencil") }
+                    .buttonStyle(ActionButtonStyle())
                 if !(user.isMainAdmin ?? false) {
+                    NavigationLink { ResetLinkView(user: user) } label: {
+                        Label("Password reset link", systemImage: "link.badge.plus").appText(.subheadStrong).foregroundStyle(Brand.blue)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Brand.blue.opacity(0.13), in: RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
+                    }
                     Button { toggleDisabled() } label: {
                         Label(disabled ? "Enable account" : "Disable account", systemImage: disabled ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.xmark")
                     }
@@ -161,6 +169,7 @@ struct UserDetailView: View {
         } message: {
             Text("This removes the account and signs it out everywhere. Type \"\(user.username)\" to confirm.")
         }
+        .sheet(isPresented: $editing) { UserEditSheet(user: user) { await load() } }
         .navigationTitle(user.name)
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(

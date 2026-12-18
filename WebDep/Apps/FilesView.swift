@@ -6,12 +6,19 @@ struct FilesView: View {
     let projectID: Int
     let title: String
     var path = ""
+    /// Overrides the API prefix (for example a database's read-only files).
+    var scopeBase: String?
+    var readOnly = false
+
+    private var base: String { scopeBase ?? "/api/projects/\(projectID)" }
 
     @State private var list: FileList?
     @State private var error: String?
     @State private var newFolder = false
     @State private var folderName = ""
     @State private var pendingDelete: FileEntry?
+    @State private var renaming: FileEntry?
+    @State private var renameTo = ""
 
     var body: some View {
         Screen {
@@ -27,15 +34,20 @@ struct FilesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { newFolder = true } label: { Image(systemName: "folder.badge.plus") }
+                if !readOnly { Button { newFolder = true } label: { Image(systemName: "folder.badge.plus") }
                     .accessibilityLabel("New folder")
-                    .accessibilityIdentifier("files.newFolder")
+                    .accessibilityIdentifier("files.newFolder") }
             }
         }
         .alert("New folder", isPresented: $newFolder) {
             TextField("Name", text: $folderName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Create") { createFolder() }
             Button("Cancel", role: .cancel) { folderName = "" }
+        }
+        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("New name", text: $renameTo).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Rename") { rename() }
+            Button("Cancel", role: .cancel) { renaming = nil }
         }
         .confirmationDialog("Delete \(pendingDelete?.name ?? "")?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
             if let entry = pendingDelete { Button("Delete", role: .destructive) { delete(entry) } }
@@ -50,9 +62,9 @@ struct FilesView: View {
         let full = path.isEmpty ? entry.name : "\(path)/\(entry.name)"
         NavigationLink {
             if entry.isDir {
-                FilesView(projectID: projectID, title: title, path: full)
+                FilesView(projectID: projectID, title: title, path: full, scopeBase: scopeBase, readOnly: readOnly)
             } else {
-                FileEditorView(projectID: projectID, path: full)
+                FileEditorView(projectID: projectID, path: full, scopeBase: scopeBase, readOnly: readOnly)
             }
         } label: {
             Card {
@@ -72,7 +84,8 @@ struct FilesView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button(role: .destructive) { pendingDelete = entry } label: { Label("Delete", systemImage: "trash") }
+            if !readOnly { Button { renameTo = entry.name; renaming = entry } label: { Label("Rename", systemImage: "pencil") } }
+            if !readOnly { Button(role: .destructive) { pendingDelete = entry } label: { Label("Delete", systemImage: "trash") } }
         }
     }
 
@@ -90,7 +103,7 @@ struct FilesView: View {
         do {
             let id = projectID
             let p = path
-            list = try await model.call { try await $0.get(FileList.self, "/api/projects/\(id)/files", query: [URLQueryItem(name: "path", value: p)]) }
+            list = try await model.call { try await $0.get(FileList.self, "\(base)/files", query: [URLQueryItem(name: "path", value: p)]) }
             error = nil
         } catch {
             self.error = describe(error) ?? self.error
@@ -105,7 +118,24 @@ struct FilesView: View {
             do {
                 let id = projectID
                 let full = path.isEmpty ? name : "\(path)/\(name)"
-                try await model.call { try await $0.send("POST", "/api/projects/\(id)/files/mkdir", body: ["path": full]) }
+                try await model.call { try await $0.send("POST", "\(base)/files/mkdir", body: ["path": full]) }
+                await load()
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    private func rename() {
+        guard let entry = renaming else { return }
+        let name = renameTo.trimmingCharacters(in: .whitespaces)
+        renaming = nil
+        guard !name.isEmpty, name != entry.name else { return }
+        Task {
+            do {
+                let old = path.isEmpty ? entry.name : "\(path)/\(entry.name)"
+                let new = path.isEmpty ? name : "\(path)/\(name)"
+                try await model.call { try await $0.send("POST", "\(base)/files/rename", body: ["old_path": old, "new_path": new]) }
                 await load()
             } catch {
                 self.error = describe(error)
@@ -119,7 +149,7 @@ struct FilesView: View {
             do {
                 let id = projectID
                 let full = path.isEmpty ? entry.name : "\(path)/\(entry.name)"
-                try await model.call { try await $0.send("DELETE", "/api/projects/\(id)/files", query: [URLQueryItem(name: "path", value: full)]) }
+                try await model.call { try await $0.send("DELETE", "\(base)/files", query: [URLQueryItem(name: "path", value: full)]) }
                 await load()
             } catch {
                 self.error = describe(error)
@@ -132,6 +162,10 @@ struct FileEditorView: View {
     @Environment(AppModel.self) private var model
     let projectID: Int
     let path: String
+    var scopeBase: String?
+    var readOnly = false
+
+    private var base: String { scopeBase ?? "/api/projects/\(projectID)" }
 
     @State private var original: String?
     @State private var text = ""
@@ -146,7 +180,7 @@ struct FileEditorView: View {
             if original == nil && error == nil {
                 ProgressView().frame(maxHeight: .infinity)
             } else if original != nil {
-                TextEditor(text: $text)
+                TextEditor(text: readOnly ? .constant(text) : $text)
                     .appText(.monoFootnote)
                     .scrollContentBackground(.hidden)
                     .textInputAutocapitalization(.never)
@@ -161,7 +195,7 @@ struct FileEditorView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") { save() }
-                    .disabled(busy || original == nil || text == original)
+                    .disabled(readOnly || busy || original == nil || text == original)
                     .accessibilityIdentifier("files.save")
             }
         }
@@ -172,7 +206,7 @@ struct FileEditorView: View {
         do {
             let id = projectID
             let p = path
-            let file = try await model.call { try await $0.get(FileContent.self, "/api/projects/\(id)/files/content", query: [URLQueryItem(name: "path", value: p)]) }
+            let file = try await model.call { try await $0.get(FileContent.self, "\(base)/files/content", query: [URLQueryItem(name: "path", value: p)]) }
             original = file.content
             text = file.content
             error = nil
@@ -191,7 +225,7 @@ struct FileEditorView: View {
                 let id = projectID
                 let p = path
                 let t = text
-                try await model.call { try await $0.send("PUT", "/api/projects/\(id)/files/content", body: ["path": p, "content": t]) }
+                try await model.call { try await $0.send("PUT", "\(base)/files/content", body: ["path": p, "content": t]) }
                 original = t
                 notice = "Saved."
                 error = nil

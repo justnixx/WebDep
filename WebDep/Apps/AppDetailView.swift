@@ -140,6 +140,7 @@ struct AppDetailView: View {
                 SectionTitle("Configure")
                 Button { editing = true } label: { LinkRow(icon: "pencil", title: "Edit app") }
                 NavigationLink { AppNetworkView(projectID: id) } label: { LinkRow(icon: "network", title: "Network and domains") }
+                NavigationLink { AppMoveView(projectID: id, name: name) } label: { LinkRow(icon: "arrow.left.arrow.right", title: "Move to another node") }
                 NavigationLink { AppAccessView(scope: "project", id: id) } label: { LinkRow(icon: "person.2", title: "Who can access") }
                 NavigationLink { AppSettingsView(projectID: id, name: name) } label: { LinkRow(icon: "slider.horizontal.3", title: "Limits and more") }
             }

@@ -137,10 +137,25 @@ struct GitAccessView: View {
     @State private var secret: String?
     @State private var error: String?
     @State private var busy = false
+    @State private var credentials: [GitCredential] = []
+    @State private var linked: String?
 
     var body: some View {
         Screen {
             if let error { ErrorBanner(text: error) }
+            SectionTitle("GitHub token")
+            Card {
+                HStack {
+                    Text(linked.map { "Linked: \($0)" } ?? "No token linked").appText(.subhead)
+                    Spacer()
+                    Menu {
+                        ForEach(credentials) { c in Button(c.label.isEmpty ? c.githubLogin : c.label) { link(c.id) } }
+                        Button("Unlink", role: .destructive) { link(nil) }
+                    } label: { Text("Change").appText(.subheadStrong) }
+                }
+            }
+            Text("Link one of your git connections so the panel can pull a private repository. Add connections under Admin.")
+                .appText(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             SectionTitle("Deploy key")
             Text("Add this public key as a read-only deploy key on the repository so the panel can pull a private repository.")
                 .appText(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -166,6 +181,31 @@ struct GitAccessView: View {
         }
         .navigationTitle("Git and webhook")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            credentials = (try? await model.call { try await $0.get([GitCredential].self, "/api/git-credentials") }) ?? []
+            await refreshLink()
+        }
+    }
+
+    private func refreshLink() async {
+        let id = projectID
+        if let v = try? await model.call({ try await $0.get(JSONValue.self, "/api/projects/\(id)/git-access") }), case .object(let o) = v {
+            linked = (o["linked"]?.text == "Yes") ? (o["label"]?.text ?? "a token") : nil
+        }
+    }
+
+    private func link(_ credentialID: Int?) {
+        Task {
+            guard await model.authenticate(reason: "Change the linked GitHub token") else { return }
+            do {
+                let id = projectID
+                try await model.call { try await $0.send("PUT", "/api/projects/\(id)/git-access", body: ["credentialId": credentialID as Any? ?? NSNull()]) }
+                await refreshLink()
+                error = nil
+            } catch {
+                self.error = describe(error)
+            }
+        }
     }
 
     private var webhookURL: String {

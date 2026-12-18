@@ -10,6 +10,7 @@ struct NodesView: View {
             AsyncContent(value: nodes, error: error, isEmpty: { $0.isEmpty }, emptyTitle: "No nodes", emptyIcon: "server.rack", emptyMessage: "Add a node from the panel.", retry: { await load() }) { nodes in
                 VStack(spacing: 10) {
                     ForEach(nodes) { node in
+                        NavigationLink { NodeDetailView(node: node) } label: {
                         Card {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack(spacing: 12) {
@@ -35,8 +36,15 @@ struct NodesView: View {
                                     .appText(.caption).foregroundStyle(.secondary)
                             }
                         }
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { EnrollTokensView() } label: { Image(systemName: "plus") }.accessibilityLabel("Add a node")
             }
         }
         .navigationTitle("Nodes")

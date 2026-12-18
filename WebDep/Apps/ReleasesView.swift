@@ -12,6 +12,8 @@ struct ReleasesView: View {
     var body: some View {
         Screen {
             if let notice { NoticeBanner(text: notice) }
+            Button { snapshot() } label: { Label("Save a snapshot now", systemImage: "camera") }
+                .buttonStyle(ActionButtonStyle())
             AsyncContent(
                 value: releases, error: error, isEmpty: { $0.isEmpty }, emptyTitle: "No releases yet", emptyIcon: "clock.arrow.circlepath", emptyMessage: "Deploy the app to create the first release.",
                 retry: { await load() }
@@ -36,6 +38,8 @@ struct ReleasesView: View {
                                         Label("Roll back to this", systemImage: "arrow.uturn.backward")
                                     }
                                     .buttonStyle(ActionButtonStyle(tint: .orange))
+                                    Button(role: .destructive) { remove(rel) } label: { Label("Delete this release", systemImage: "trash") }
+                                        .buttonStyle(ActionButtonStyle(tint: .red))
                                 }
                             }
                         }
@@ -52,6 +56,33 @@ struct ReleasesView: View {
         }
         .refreshable { await load() }
         .task { await load() }
+    }
+
+    private func snapshot() {
+        Task {
+            guard await model.authenticate(reason: "Save a snapshot of \(title)") else { return }
+            do {
+                let id = projectID
+                try await model.call { try await $0.send("POST", "/api/projects/\(id)/releases", body: ["source": "snapshot", "note": "Snapshot from the iOS app"]) }
+                notice = "Snapshot saved."
+                await load()
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    private func remove(_ rel: ReleaseItem) {
+        Task {
+            guard await model.authenticate(reason: "Delete release \(rel.shortSha)") else { return }
+            do {
+                let id = projectID
+                try await model.call { try await $0.send("DELETE", "/api/projects/\(id)/releases/\(rel.id)") }
+                await load()
+            } catch {
+                self.error = describe(error)
+            }
+        }
     }
 
     private func rollback(_ rel: ReleaseItem) {

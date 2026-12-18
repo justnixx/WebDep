@@ -6,6 +6,9 @@ struct DatabaseBackupsView: View {
     @State private var items: [DBBackupItem]?
     @State private var error: String?
     @State private var starting = false
+    @State private var notice: String?
+    @State private var pendingRestore: DBBackupItem?
+    @State private var pendingDelete: DBBackupItem?
 
     var body: some View {
         Screen {
@@ -30,6 +33,17 @@ struct DatabaseBackupsView: View {
                                     if item.locked { Image(systemName: "lock.fill").appText(.caption).foregroundStyle(.secondary) }
                                     Spacer()
                                     badge(item)
+                                    if item.status == "complete" {
+                                        Menu {
+                                            Button { pendingRestore = item } label: { Label("Restore", systemImage: "arrow.counterclockwise") }
+                                            Button { setLock(item, !item.locked) } label: { Label(item.locked ? "Unlock" : "Lock", systemImage: item.locked ? "lock.open" : "lock") }
+                                            if !item.locked {
+                                                Button(role: .destructive) { pendingDelete = item } label: { Label("Delete", systemImage: "trash") }
+                                            }
+                                        } label: {
+                                            Image(systemName: "ellipsis.circle").foregroundStyle(.secondary).accessibilityLabel("More actions")
+                                        }
+                                    }
                                 }
                                 Text("\(epochDate(item.ts).formatted(date: .abbreviated, time: .shortened)) · \(formatBytes(Double(item.size)))")
                                     .appText(.caption).foregroundStyle(.secondary)
@@ -41,11 +55,20 @@ struct DatabaseBackupsView: View {
                     }
                 }
             }
-            Text("Restoring and deleting backups is done from the panel.")
-                .appText(.footnote).foregroundStyle(.secondary)
+            if let notice { NoticeBanner(text: notice) }
         }
         .navigationTitle("Backups")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Restore this backup?", isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }), titleVisibility: .visible) {
+            if let b = pendingRestore { Button("Restore", role: .destructive) { restore(b) } }
+        } message: {
+            Text("This replaces everything in the database with the backup. Apps using it may restart.")
+        }
+        .confirmationDialog("Delete this backup?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
+            if let b = pendingDelete { Button("Delete", role: .destructive) { remove(b) } }
+        } message: {
+            Text("This cannot be undone.")
+        }
         .refreshable { await load() }
         .task {
             while !Task.isCancelled {
@@ -71,6 +94,45 @@ struct DatabaseBackupsView: View {
             error = nil
         } catch {
             self.error = describe(error) ?? self.error
+        }
+    }
+
+    private func restore(_ b: DBBackupItem) {
+        Task {
+            guard await model.authenticate(reason: "Restore \(database.name)") else { return }
+            do {
+                let id = database.id
+                try await model.call { try await $0.send("POST", "/api/databases/\(id)/backups/restore", body: ["backupId": b.id]) }
+                notice = "Restore started."
+                error = nil
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    private func setLock(_ b: DBBackupItem, _ locked: Bool) {
+        Task {
+            do {
+                let id = database.id
+                try await model.call { try await $0.send("PUT", "/api/databases/\(id)/backups/\(b.id)/lock", body: ["locked": locked]) }
+                await load()
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    private func remove(_ b: DBBackupItem) {
+        Task {
+            guard await model.authenticate(reason: "Delete a backup of \(database.name)") else { return }
+            do {
+                let id = database.id
+                try await model.call { try await $0.send("DELETE", "/api/databases/\(id)/backups/\(b.id)") }
+                await load()
+            } catch {
+                self.error = describe(error)
+            }
         }
     }
 
