@@ -8,6 +8,12 @@ on:
     tags:
       - "v[0-9]*.[0-9]*.[0-9]*"
       - "!v*-*"
+  # Pull requests run the same tests, frontend checks and release builds as a push to main/develop,
+  # but never publish a release. They use the read-only token and no secrets (not pull_request_target).
+  pull_request:
+    branches:
+      - main
+      - develop
   workflow_dispatch:
     inputs:
       bump:
@@ -47,6 +53,7 @@ jobs:
       should_release: ${{ steps.meta.outputs.should_release }}
       short_sha: ${{ steps.meta.outputs.short_sha }}
       is_beta: ${{ steps.meta.outputs.is_beta }}
+      is_pr: ${{ steps.meta.outputs.is_pr }}
       commit_msg: ${{ steps.meta.outputs.commit_msg }}
     steps:
       - name: Checkout repository
@@ -86,6 +93,12 @@ jobs:
           IS_BETA="false"
           if [[ "$REF_TYPE" == "branch" && "$REF_NAME" == "develop" ]]; then
             IS_BETA="true"
+          fi
+
+          # Pull requests validate only: build everything, publish nothing.
+          IS_PR="false"
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            IS_PR="true"
           fi
 
           if [[ "$REF_TYPE" == "tag" ]]; then
@@ -152,6 +165,10 @@ jobs:
             NEXT_VER="${NEXT_VER}-beta.$(( ${LAST_BETA:-0} + 1 ))"
           fi
 
+          if [[ "$IS_PR" == "true" ]]; then
+            SHOULD_RELEASE="false"
+          fi
+
           RELEASE_TAG="${RELEASE_TAG:-v${NEXT_VER}}"
           echo "Resolved: next_ver=${NEXT_VER} release_tag=${RELEASE_TAG} prev_tag=${PREV_TAG} bump_kind=${BUMP_KIND} should_release=${SHOULD_RELEASE}"
 
@@ -163,6 +180,7 @@ jobs:
             echo "should_release=${SHOULD_RELEASE}"
             echo "short_sha=${SHORT_SHA}"
             echo "is_beta=${IS_BETA}"
+            echo "is_pr=${IS_PR}"
             echo "commit_msg<<EOF"
             echo "${SUBJECT}"
             echo "EOF"
@@ -190,12 +208,13 @@ jobs:
   sonar_gate:
     name: SonarCloud Quality Gate
     needs: meta_and_test
-    if: needs.meta_and_test.outputs.should_release == 'true'
+    if: needs.meta_and_test.outputs.should_release == 'true' || needs.meta_and_test.outputs.is_pr == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Wait for SonarCloud analysis & verify Quality Gate
-        # Beta (develop) builds are not gated on SonarCloud; stable releases from main still are.
-        if: needs.meta_and_test.outputs.is_beta != 'true'
+        # Beta (develop) builds and pull requests are not gated on SonarCloud (the gate checks the
+        # analysis of a pushed commit and needs a secret that fork PRs never get); stable releases from main still are.
+        if: needs.meta_and_test.outputs.is_beta != 'true' && needs.meta_and_test.outputs.is_pr != 'true'
         shell: bash
         env:
           SONAR_HOST_URL: https://sonarcloud.io
@@ -281,7 +300,7 @@ jobs:
   build:
     name: Build Static Binary (${{ matrix.asset_arch }})
     needs: [meta_and_test, sonar_gate]
-    if: needs.meta_and_test.outputs.should_release == 'true'
+    if: needs.meta_and_test.outputs.should_release == 'true' || needs.meta_and_test.outputs.is_pr == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
@@ -393,7 +412,7 @@ jobs:
   build_windows:
     name: Build Windows Binary (windows-x86_64)
     needs: [meta_and_test, sonar_gate]
-    if: needs.meta_and_test.outputs.should_release == 'true'
+    if: needs.meta_and_test.outputs.should_release == 'true' || needs.meta_and_test.outputs.is_pr == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
