@@ -54,16 +54,16 @@ final class AppModel {
     }
 
     /// Face ID or Touch ID, falling back to the device passcode. A phone with no passcode set
-    /// cannot prompt, so it opens without one.
-    func unlock() async {
+    /// cannot prompt, so it passes without one.
+    func authenticate(reason: String) async -> Bool {
         let context = LAContext()
         var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            isLocked = false
-            return
-        }
-        let ok = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock WebDep")) ?? false
-        if ok { isLocked = false }
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return true }
+        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+    }
+
+    func unlock() async {
+        if await authenticate(reason: "Unlock WebDep") { isLocked = false }
     }
 
     /// Runs a panel call. A 401 means the token was revoked or expired, so the app signs out.

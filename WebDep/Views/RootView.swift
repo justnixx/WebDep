@@ -10,7 +10,7 @@ struct RootView: View {
             } else if model.isLocked {
                 LockView()
             } else {
-                NavigationStack { OverviewView() }
+                MainTabs()
             }
         }
     }
@@ -27,5 +27,16 @@ struct LockView: View {
                 .buttonStyle(.borderedProminent)
         }
         .task { await model.unlock() }
+    }
+}
+
+struct MainTabs: View {
+    var body: some View {
+        TabView {
+            NavigationStack { OverviewView() }
+                .tabItem { Label("Apps", systemImage: "square.stack.3d.up") }
+            NavigationStack { UptimeView() }
+                .tabItem { Label("Uptime", systemImage: "waveform.path.ecg") }
+        }
     }
 }

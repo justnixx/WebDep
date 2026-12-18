@@ -42,3 +42,36 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(o.summary?.totalWorkloadsCount, 2)
     }
 }
+
+final class Phase3DecodingTests: XCTestCase {
+    func testUptimeDecodes() throws {
+        let json = """
+        {"computedAt":1,"intervalS":60,"targets":[{"kind":"website","id":7,"name":"Blog","sub":"node","nodeId":null,
+         "state":"up","detail":"","latencyMs":12,"lastCheckedAt":1,"uptime24h":99.5,"uptime7d":null,"uptime30d":100.0,
+         "bar":[100.0,null,50.0]}]}
+        """
+        let r = try JSONCoding.decoder.decode(UptimeResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(r.targets.first?.id, "website-7")
+        XCTAssertEqual(r.targets.first?.uptime24h, 99.5)
+        XCTAssertNil(r.targets.first?.uptime7d)
+        XCTAssertEqual(r.targets.first?.bar.count, 3)
+        XCTAssertNil(r.targets[0].bar[1])
+    }
+
+    func testBackupDecodes() throws {
+        let json = """
+        [{"id":4,"ts":1700000000000,"kind":"full-snapshot","size":2048,"note":"Manual","status":"complete",
+          "error":"","locked":true,"createdBy":"admin","format":"archive","fileCount":3}]
+        """
+        let list = try JSONCoding.decoder.decode([BackupItem].self, from: Data(json.utf8))
+        XCTAssertEqual(list.first?.status, "complete")
+        XCTAssertTrue(list.first?.locked ?? false)
+    }
+
+    func testGuardedActions() {
+        XCTAssertTrue(AppAction.stop.isGuarded)
+        XCTAssertTrue(AppAction.deploy.isGuarded)
+        XCTAssertFalse(AppAction.start.isGuarded)
+        XCTAssertFalse(AppAction.backup.isGuarded)
+    }
+}

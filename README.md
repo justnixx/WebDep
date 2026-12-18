@@ -29,6 +29,13 @@ only for addresses on the local network.
 
 ## Screens
 
-Connect, lock, overview (server summary and app list, refreshed every 10 s), app detail, live
-logs (server-sent events with automatic reconnect). Start/stop/restart, backups and push
-notifications come in later phases.
+- **Apps:** server summary and app list, refreshed every 10 s. App detail shows status and has
+  Start, Stop, Restart, Deploy latest and Back up now. Stop, Restart and Deploy ask to confirm
+  and then need Face ID (or the passcode).
+- **Logs:** live over server-sent events with automatic reconnect.
+- **Backups:** list with status, size and lock; start a new one. Restore and delete stay in the
+  web panel on purpose.
+- **Uptime:** every monitored app, service, database and node with a 24 h bar and 24 h / 30 d
+  percentages, refreshed every 30 s.
+
+Push notifications come in a later phase.
