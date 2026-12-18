@@ -7,6 +7,9 @@ pub struct Session {
     pub expires_at: i64,
     pub last_active_at: i64,
     pub csrf_token: String,
+    /// Paired device (mobile app): long-lived, never expires from idleness.
+    #[serde(default)]
+    pub device: bool,
 }
 
 

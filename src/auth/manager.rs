@@ -10,6 +10,9 @@ use super::session::Session;
 use super::totp::{sync_real_utc_offset, verify_totp_code};
 use super::user::{User, USER_COLUMNS};
 
+/// A paired device stays signed in this long (90 days) unless its owner revokes it first.
+pub const DEVICE_SESSION_TTL_S: u64 = 60 * 60 * 24 * 90;
+
 pub const ACCESS_REVOKE_CHANNEL: &str = "webdep_access_revoke";
 
 /// A session as shown to its owner or an admin (never the secret id itself).
@@ -23,6 +26,7 @@ pub struct SessionInfo {
     pub expires_at: i64,
     pub ip: String,
     pub user_agent: String,
+    pub device: bool,
 }
 
 /// What the database stores for a session: the SHA-256 of the id in the browser's cookie. A
@@ -549,10 +553,11 @@ impl Auth {
         Some((user, hash))
     }
 
-    fn is_idle_expired(&self, last_active_at: i64, now_s: u64) -> bool {
+    fn is_idle_expired(&self, sess: &Session, now_s: u64) -> bool {
         self.session_idle_timeout_s > 0
-            && last_active_at > 0
-            && (now_s as i64).saturating_sub(last_active_at) > (self.session_idle_timeout_s as i64)
+            && !sess.device
+            && sess.last_active_at > 0
+            && (now_s as i64).saturating_sub(sess.last_active_at) > (self.session_idle_timeout_s as i64)
     }
 
     #[cfg(test)]
@@ -562,15 +567,24 @@ impl Auth {
 
     /// Creates a session and records where it started (shown in the sessions list).
     pub async fn create_session_with_meta(&self, user_id: i64, ip: &str, user_agent: &str) -> Result<Session, sqlx::Error> {
+        self.insert_session(user_id, ip, user_agent, self.session_ttl_s, false).await
+    }
+
+    /// A long-lived session for a paired device, sent as `Authorization: Bearer <id>`.
+    pub async fn create_device_session(&self, user_id: i64, ip: &str, label: &str) -> Result<Session, sqlx::Error> {
+        self.insert_session(user_id, ip, label, DEVICE_SESSION_TTL_S, true).await
+    }
+
+    async fn insert_session(&self, user_id: i64, ip: &str, user_agent: &str, ttl_s: u64, device: bool) -> Result<Session, sqlx::Error> {
         let session_id = random_token(32);
         let csrf_token = random_token(24);
         let now_s = Self::now_secs();
-        let expires_at = (now_s + self.session_ttl_s) as i64;
+        let expires_at = (now_s + ttl_s) as i64;
         let last_active_at = now_s as i64;
 
         sqlx::query(
-            "INSERT INTO sessions(id, user_id, expires_at, last_active_at, csrf_token, created_at, ip, user_agent)
-             VALUES($1, $2, $3, $4, $5, $4, $6, $7)",
+            "INSERT INTO sessions(id, user_id, expires_at, last_active_at, csrf_token, created_at, ip, user_agent, device)
+             VALUES($1, $2, $3, $4, $5, $4, $6, $7, $8)",
         )
         .bind(session_key(&session_id))
         .bind(user_id)
@@ -579,6 +593,7 @@ impl Auth {
         .bind(&csrf_token)
         .bind(ip.chars().take(64).collect::<String>())
         .bind(user_agent.chars().take(200).collect::<String>())
+        .bind(device)
         .execute(&self.db)
         .await?;
 
@@ -590,6 +605,7 @@ impl Auth {
             expires_at,
             last_active_at,
             csrf_token,
+            device,
         })
     }
 
@@ -628,7 +644,7 @@ impl Auth {
             if let Ok(cache) = self.session_cache.read() {
                 if let Some((sess, usr, cached_until)) = cache.get(session_id) {
                     if *cached_until > now_s && sess.expires_at > (now_s as i64) && !usr.disabled {
-                        if self.is_idle_expired(sess.last_active_at, now_s) {
+                        if self.is_idle_expired(sess, now_s) {
                             CacheCheck::Expired
                         } else {
                             CacheCheck::Hit(sess.clone(), usr.clone())
@@ -664,7 +680,7 @@ impl Auth {
         }
 
         let row = sqlx::query(
-            "SELECT id, user_id, expires_at, last_active_at, csrf_token FROM sessions WHERE id = $1 AND expires_at > $2",
+            "SELECT id, user_id, expires_at, last_active_at, csrf_token, device FROM sessions WHERE id = $1 AND expires_at > $2",
         )
         .bind(session_key(session_id))
         .bind(now_s as i64)
@@ -679,11 +695,12 @@ impl Auth {
             expires_at: row.try_get(2).ok()?,
             last_active_at: row.try_get(3).ok()?,
             csrf_token: row.try_get(4).ok()?,
+            device: row.try_get(5).ok()?,
         };
         // Loads profile and grants; a grant load failure denies the session.
         let user = self.get_user_by_id(session.user_id).await?;
         let mut valid = (!user.disabled).then_some((session, user))?;
-        if self.is_idle_expired(valid.0.last_active_at, now_s) {
+        if self.is_idle_expired(&valid.0, now_s) {
             self.delete_session(session_id).await;
             return None;
         }
@@ -720,8 +737,8 @@ impl Auth {
     /// Live sessions of a user. Session ids are secrets, so each is identified by a short hash.
     pub async fn list_user_sessions(&self, user_id: i64) -> Vec<SessionInfo> {
         let now = Self::now_secs() as i64;
-        let rows: Vec<(String, i64, i64, i64, String, String)> = sqlx::query_as(
-            "SELECT id, created_at, last_active_at, expires_at, ip, user_agent FROM sessions
+        let rows: Vec<(String, i64, i64, i64, String, String, bool)> = sqlx::query_as(
+            "SELECT id, created_at, last_active_at, expires_at, ip, user_agent, device FROM sessions
              WHERE user_id = $1 AND expires_at > $2 ORDER BY last_active_at DESC",
         )
         .bind(user_id)
@@ -730,13 +747,14 @@ impl Auth {
         .await
         .unwrap_or_default();
         rows.into_iter()
-            .map(|(id, created_at, last_active_at, expires_at, ip, user_agent)| SessionInfo {
+            .map(|(id, created_at, last_active_at, expires_at, ip, user_agent, device)| SessionInfo {
                 session_ref: session_ref(&id),
                 created_at,
                 last_active_at,
                 expires_at,
                 ip,
                 user_agent,
+                device,
             })
             .collect()
     }
@@ -935,14 +953,14 @@ impl Auth {
         let now_s = Self::now_secs();
         let idle_cutoff = (now_s as i64).saturating_sub(self.session_idle_timeout_s as i64);
         if let Ok(mut cache) = self.session_cache.write() {
-            cache.retain(|_, (sess, _, exp)| *exp > now_s && !self.is_idle_expired(sess.last_active_at, now_s));
+            cache.retain(|_, (sess, _, exp)| *exp > now_s && !self.is_idle_expired(sess, now_s));
         }
         let _ = sqlx::query("DELETE FROM sessions WHERE expires_at <= $1")
             .bind(now_s as i64)
             .execute(&self.db)
             .await;
         if self.session_idle_timeout_s > 0 {
-            let _ = sqlx::query("DELETE FROM sessions WHERE last_active_at > 0 AND last_active_at <= $1")
+            let _ = sqlx::query("DELETE FROM sessions WHERE NOT device AND last_active_at > 0 AND last_active_at <= $1")
                 .bind(idle_cutoff)
                 .execute(&self.db)
                 .await;
@@ -1063,6 +1081,36 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert!(auth.revoke_session_by_ref(1, &listed[0].session_ref).await);
         assert!(auth.get_session(&sess.id).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn device_sessions_outlive_the_idle_timeout_and_can_be_revoked() {
+        let db = crate::pg_control::test_db::isolated_pool().await;
+        let auth = Auth::with_timeouts(db.clone(), 3600, 120);
+        auth.ensure_admin().await;
+
+        let web = auth.create_session(1).await.unwrap();
+        let dev = auth.create_device_session(1, "203.0.113.5", "WebDep app: iPhone").await.unwrap();
+        assert!(dev.device && !web.device);
+        assert!(dev.expires_at > web.expires_at);
+
+        // Idle for far longer than the idle timeout: the browser session dies, the device lives.
+        let old = Auth::now_secs() as i64 - 10_000;
+        sqlx::query("UPDATE sessions SET last_active_at = $1")
+            .bind(old)
+            .execute(&db)
+            .await
+            .unwrap();
+        auth.invalidate_sessions();
+        auth.purge_expired_sessions().await;
+        assert!(auth.get_session(&web.id).await.is_none());
+        assert!(auth.get_session(&dev.id).await.is_some());
+
+        let listed = auth.list_user_sessions(1).await;
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].device);
+        assert!(auth.revoke_session_by_ref(1, &listed[0].session_ref).await);
+        assert!(auth.get_session(&dev.id).await.is_none());
     }
 
     #[tokio::test]

@@ -196,7 +196,7 @@ pub(crate) async fn security_middleware(
                     return res;
                 }
 
-                if is_mutating && path != "/api/auth/logout" {
+                if is_mutating && path != "/api/auth/logout" && !is_bearer_only(req.headers()) {
                     let csrf_hdr = req
                         .headers()
                         .get("x-csrf-token")
@@ -286,7 +286,13 @@ pub(crate) async fn axum_static_fallback(headers: HeaderMap, uri: axum::http::Ur
 // ---------------------------------------------------------------------------
 // Helpers: Session Cookie
 // ---------------------------------------------------------------------------
+/// The session id of a request: the browser cookie, or `Authorization: Bearer <id>` from a paired
+/// device (the mobile app). The cookie wins when both are present.
 pub(crate) fn extract_session_id(headers: &HeaderMap) -> Option<String> {
+    cookie_session_id(headers).or_else(|| bearer_session_id(headers))
+}
+
+fn cookie_session_id(headers: &HeaderMap) -> Option<String> {
     headers
         .get(header::COOKIE)?
         .to_str()
@@ -294,14 +300,21 @@ pub(crate) fn extract_session_id(headers: &HeaderMap) -> Option<String> {
         .split(';')
         .find_map(|part| {
             let (key, val) = part.trim().split_once('=')?;
-            
-            
-            if key == "nd_session" {
-                Some(val.to_string())
-            } else {
-                None
-            }
+            (key == "nd_session").then(|| val.to_string())
         })
+}
+
+fn bearer_session_id(headers: &HeaderMap) -> Option<String> {
+    let auth = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let token = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer "))?.trim();
+    (!token.is_empty()).then(|| token.to_string())
+}
+
+/// True when the request authenticates with a bearer token and no cookie. A browser never adds an
+/// `Authorization` header by itself, so such a request cannot be a cross-site forgery and needs no
+/// CSRF token.
+pub(crate) fn is_bearer_only(headers: &HeaderMap) -> bool {
+    cookie_session_id(headers).is_none() && bearer_session_id(headers).is_some()
 }
 
 pub(crate) async fn current_user(state: &AppState, headers: &HeaderMap) -> Option<User> {

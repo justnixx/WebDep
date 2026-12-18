@@ -275,6 +275,45 @@ pub(crate) async fn me_handler(
 }
 
 #[derive(Deserialize)]
+pub(crate) struct DeviceTokenPayload {
+    name: String,
+}
+
+/// Pairs a device: a long-lived bearer token for the mobile app. The app signs in normally (with
+/// 2FA when enabled), asks for the token, then signs that browser-style session out. A device
+/// token cannot mint another one, so a stolen phone cannot keep access alive after revocation.
+pub(crate) async fn device_token_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<DeviceTokenPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let session_id = extract_session_id(&headers).ok_or((StatusCode::UNAUTHORIZED, "Sign in first.".to_string()))?;
+    let (session, user) = state
+        .auth
+        .get_session(&session_id)
+        .await
+        .ok_or((StatusCode::UNAUTHORIZED, "Sign in first.".to_string()))?;
+    if session.device {
+        return Err((StatusCode::FORBIDDEN, "A paired device cannot pair another device. Sign in with your password.".to_string()));
+    }
+    let name: String = payload.name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+    if name.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Give the device a name.".to_string()));
+    }
+    let device = state
+        .auth
+        .create_device_session(user.id, &client_ip(&headers), &format!("WebDep app: {name}"))
+        .await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Failed to create device token".to_string()))?;
+    log_audit(&state, &user.username, "auth.device_pair", Some(&user.username), Some(&format!("Paired device \"{name}\""))).await;
+    Ok(Json(serde_json::json!({
+        "token": device.id,
+        "expiresAt": device.expires_at,
+        "ref": crate::auth::manager::session_ref(&crate::auth::manager::session_key(&device.id)),
+    })))
+}
+
+#[derive(Deserialize)]
 pub(crate) struct PresencePayload {
     state: String,
 }
