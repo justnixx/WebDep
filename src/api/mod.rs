@@ -196,6 +196,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/system/version", get(system_version_handler))
         .route("/api/system/update/status", get(system_update_status_handler))
         .route("/api/system/update/repo", post(system_update_repo_handler))
+        .route("/api/system/update/channel", get(get_update_channel_handler).put(set_update_channel_handler))
         .route("/api/system/update", post(system_update_handler))
         .route("/api/theme", get(get_public_theme_handler))
         .route("/api/settings", get(get_settings_handler).put(update_settings_handler).patch(update_settings_handler))

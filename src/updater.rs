@@ -59,6 +59,12 @@ pub struct GitVersionInfo {
     pub published_at: Option<String>,
     pub update_source: String,
     pub check_error: Option<String>,
+    /// Selected release channel: "stable" (main) or "beta" (develop pre-releases).
+    pub channel: String,
+    /// True when the installed build is a beta pre-release.
+    pub current_is_beta: bool,
+    /// True when the offered release is older than the installed build (e.g. beta -> older stable).
+    pub is_downgrade: bool,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +94,7 @@ struct GhReleaseResponse {
     published_at: Option<String>,
     body: Option<String>,
     draft: Option<bool>,
+    prerelease: Option<bool>,
     assets: Vec<GhReleaseAsset>,
 }
 
@@ -95,6 +102,7 @@ struct GhReleaseResponse {
 struct CachedReleaseCheck {
     fetched_at: Instant,
     repo_slug: String,
+    channel: String,
     result: Result<GhReleaseResponse, String>,
 }
 
@@ -127,6 +135,51 @@ fn parse_semver(s: &str) -> Option<(u64, u64, u64)> {
     let minor = parts.next()?.parse().ok()?;
     let patch = parts.next()?.parse().ok()?;
     Some((major, minor, patch))
+}
+
+pub const CHANNEL_STABLE: &str = "stable";
+pub const CHANNEL_BETA: &str = "beta";
+
+/// Only "beta" selects the beta channel; anything else (including unset) is stable.
+pub fn normalize_channel(s: &str) -> &'static str {
+    if s.trim().eq_ignore_ascii_case(CHANNEL_BETA) {
+        CHANNEL_BETA
+    } else {
+        CHANNEL_STABLE
+    }
+}
+
+/// Orderable release version: `MAJOR.MINOR.PATCH` plus a pre-release rank. A `-beta.N` suffix
+/// ranks N; everything else (stable tags, local builds like "3.0.1-7bdfc49") ranks above every
+/// beta of the same core version.
+fn parse_release_version(s: &str) -> Option<(u64, u64, u64, u64)> {
+    let (major, minor, patch) = parse_semver(s)?;
+    let pre = s
+        .find("-beta.")
+        .and_then(|i| {
+            let digits: String = s[i + 6..].chars().take_while(|c| c.is_ascii_digit()).collect();
+            digits.parse::<u64>().ok()
+        })
+        .unwrap_or(u64::MAX);
+    Some((major, minor, patch, pre))
+}
+
+fn is_beta_version(s: &str) -> bool {
+    s.contains("-beta.")
+}
+
+/// Whether a GitHub release belongs to `channel`: beta = published pre-release tagged `vX.Y.Z-beta.N`
+/// (only produced by the `develop` workflow); stable = non-draft, non-prerelease, non-beta tag.
+fn release_in_channel(rel: &GhReleaseResponse, channel: &str) -> bool {
+    if rel.draft.unwrap_or(false) {
+        return false;
+    }
+    let pre = rel.prerelease.unwrap_or(false);
+    if normalize_channel(channel) == CHANNEL_BETA {
+        pre && is_beta_version(&rel.tag_name) && parse_release_version(&rel.tag_name).is_some()
+    } else {
+        !pre && !is_beta_version(&rel.tag_name)
+    }
 }
 
 fn current_arch_asset_name() -> Option<&'static str> {
@@ -250,6 +303,20 @@ fn read_git_origin_slug() -> Option<&'static str> {
         .as_deref()
 }
 
+async fn resolve_channel_from_db(db: Option<&DbPool>) -> &'static str {
+    if let Some(pool) = db {
+        if let Ok(Some(val)) = sqlx::query_scalar::<_, String>(
+            "SELECT value FROM settings WHERE key = 'update_channel'",
+        )
+        .fetch_optional(pool)
+        .await
+        {
+            return normalize_channel(&val);
+        }
+    }
+    CHANNEL_STABLE
+}
+
 async fn resolve_repo_slug_from_db(db: Option<&DbPool>) -> String {
     if let Some(pool) = db {
         if let Ok(Some(val)) = sqlx::query_scalar::<_, String>(
@@ -369,6 +436,53 @@ fn fetch_github_release(
     repo_slug: &str,
     tag: Option<&str>,
     token: Option<&str>,
+    channel: &str,
+) -> Result<GhReleaseResponse, String> {
+    let beta = normalize_channel(channel) == CHANNEL_BETA;
+    if beta && tag.map(|t| t.trim().is_empty()).unwrap_or(true) {
+        return fetch_latest_beta_release(repo_slug, token);
+    }
+    let rel = fetch_github_release_raw(repo_slug, tag, token)?;
+    // An explicit tag must belong to the selected channel (no stable<->beta mix-ups via the API).
+    if !release_in_channel(&rel, channel) {
+        return Err(format!(
+            "Release '{}' is not a {} release.",
+            rel.tag_name,
+            normalize_channel(channel)
+        ));
+    }
+    Ok(rel)
+}
+
+/// Newest `-beta.N` pre-release (cut from `develop`) among the most recent releases.
+fn fetch_latest_beta_release(repo_slug: &str, token: Option<&str>) -> Result<GhReleaseResponse, String> {
+    let url = format!("https://api.github.com/repos/{}/releases?per_page=50", repo_slug);
+    let (status, body) = curl_get_text(&url, token, "application/vnd.github+json", 12)?;
+    match status {
+        200 => {
+            let list = serde_json::from_str::<Vec<GhReleaseResponse>>(&body)
+                .map_err(|e| format!("Invalid JSON from GitHub Releases API: {}", e))?;
+            list.into_iter()
+                .filter(|r| release_in_channel(r, CHANNEL_BETA))
+                .max_by_key(|r| parse_release_version(&r.tag_name))
+                .ok_or_else(|| {
+                    format!(
+                        "No beta release found for '{}' yet. Beta builds are published when develop is pushed.",
+                        repo_slug
+                    )
+                })
+        }
+        403 | 429 => Err(
+            "GitHub API rate limit or permission error (403/429). Configure a GitHub token in Settings if this repository is private or rate-limited.".to_string()
+        ),
+        _ => Err(format!("GitHub Releases API returned HTTP {}", status)),
+    }
+}
+
+fn fetch_github_release_raw(
+    repo_slug: &str,
+    tag: Option<&str>,
+    token: Option<&str>,
 ) -> Result<GhReleaseResponse, String> {
     let url = match tag {
         Some(t) if !t.trim().is_empty() => format!(
@@ -429,11 +543,11 @@ impl Updater {
         self.status.lock().unwrap().clone()
     }
 
-    async fn get_latest_release_cached(&self, repo_slug: &str, force_refresh: bool) -> Result<GhReleaseResponse, String> {
+    async fn get_latest_release_cached(&self, repo_slug: &str, channel: &str, force_refresh: bool) -> Result<GhReleaseResponse, String> {
         if !force_refresh {
             if let Ok(guard) = self.release_cache.lock() {
                 if let Some(cached) = guard.as_ref() {
-                    if cached.repo_slug == repo_slug && cached.fetched_at.elapsed() < RELEASE_CACHE_TTL {
+                    if cached.repo_slug == repo_slug && cached.channel == channel && cached.fetched_at.elapsed() < RELEASE_CACHE_TTL {
                         return cached.result.clone();
                     }
                 }
@@ -442,8 +556,9 @@ impl Updater {
 
         let token = resolve_github_token_from_db(self.db.as_ref()).await;
         let slug_owned = repo_slug.to_string();
+        let channel_owned = channel.to_string();
         let result = tokio::task::spawn_blocking(move || {
-            fetch_github_release(&slug_owned, None, token.as_deref())
+            fetch_github_release(&slug_owned, None, token.as_deref(), &channel_owned)
         })
         .await
         .map_err(|e| format!("Failed to check releases: {}", e))?;
@@ -452,6 +567,7 @@ impl Updater {
             *guard = Some(CachedReleaseCheck {
                 fetched_at: Instant::now(),
                 repo_slug: repo_slug.to_string(),
+                channel: channel.to_string(),
                 result: result.clone(),
             });
         }
@@ -470,6 +586,7 @@ impl Updater {
         let commit_message = env!("WEBDEP_COMMIT_MSG").to_string();
 
         let repo_slug = resolve_repo_slug_from_db(self.db.as_ref()).await;
+        let channel = resolve_channel_from_db(self.db.as_ref()).await;
         let remote_url = format!("https://github.com/{}", repo_slug);
         let desired_asset = display_asset_name();
 
@@ -483,7 +600,7 @@ impl Updater {
             asset_size_bytes,
             published_at,
             check_error,
-        ) = match self.get_latest_release_cached(&repo_slug, force_refresh).await {
+        ) = match self.get_latest_release_cached(&repo_slug, channel, force_refresh).await {
             Ok(rel) => {
                 let sha = extract_short_sha_from_release(&rel);
                 let matched_asset = rel
@@ -517,11 +634,12 @@ impl Updater {
         };
         // Compare release versions when both sides have one: offer only a strictly newer release.
         // (A locally built v3.0.1 is tagged like "v3.0.1-7bdfc49" and must not see v3.0.1 as new.)
-        let version_cmp = remote_tag
-            .as_deref()
-            .and_then(parse_semver)
-            .zip(parse_semver(&current_version))
-            .map(|(remote, current)| remote > current);
+        let remote_ver = remote_tag.as_deref().and_then(parse_release_version);
+        let current_ver = parse_release_version(&current_version);
+        let version_cmp = remote_ver.zip(current_ver).map(|(remote, current)| remote > current);
+        // Switching beta -> stable never downgrades on its own; flag it so the UI can warn.
+        let is_downgrade = branch_build.is_none()
+            && remote_ver.zip(current_ver).map(|(r, c)| r < c).unwrap_or(false);
         let has_update = branch_build.is_none() && match (version_cmp, &remote_tag, &remote_commit) {
             (Some(newer), _, _) => newer,
             (None, Some(r_tag), Some(r_sha))
@@ -532,6 +650,8 @@ impl Updater {
             (None, Some(r_tag), _) => r_tag != &current_release_tag,
             _ => false,
         };
+
+        let current_is_beta = is_beta_version(&current_version);
 
         GitVersionInfo {
             current_commit,
@@ -553,6 +673,9 @@ impl Updater {
             published_at,
             update_source: "github_release".to_string(),
             check_error,
+            channel: channel.to_string(),
+            current_is_beta,
+            is_downgrade,
         }
     }
 
@@ -602,6 +725,31 @@ impl Updater {
         }
 
         Ok(format!("https://github.com/{}", slug))
+    }
+
+    pub async fn get_channel(&self) -> &'static str {
+        resolve_channel_from_db(self.db.as_ref()).await
+    }
+
+    pub async fn set_channel(&self, input: &str) -> Result<&'static str, String> {
+        let wanted = input.trim().to_ascii_lowercase();
+        if wanted != CHANNEL_STABLE && wanted != CHANNEL_BETA {
+            return Err("Channel must be 'stable' or 'beta'".to_string());
+        }
+        let channel = normalize_channel(&wanted);
+        let pool = self.db.as_ref().ok_or("Settings database unavailable")?;
+        sqlx::query(
+            "INSERT INTO settings(key, value) VALUES('update_channel', $1) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(channel)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("Failed to save update channel: {}", e))?;
+        if let Ok(mut guard) = self.release_cache.lock() {
+            *guard = None;
+        }
+        Ok(channel)
     }
 
     pub async fn get_repo_and_token(&self) -> (String, Option<String>) {
@@ -696,8 +844,9 @@ impl Updater {
         let cache_arc = self.release_cache.clone();
         let repo_slug = resolve_repo_slug_from_db(self.db.as_ref()).await;
         let token = resolve_github_token_from_db(self.db.as_ref()).await;
+        let channel = resolve_channel_from_db(self.db.as_ref()).await;
         tokio::task::spawn_blocking(move || {
-            Self::run_update_pipeline(status_arc, cache_arc, repo_slug, token, tag_override);
+            Self::run_update_pipeline(status_arc, cache_arc, repo_slug, token, tag_override, channel);
         });
 
         Ok(())
@@ -736,11 +885,13 @@ impl Updater {
         repo_slug: String,
         token: Option<String>,
         tag_override: Option<String>,
+        channel: &'static str,
     ) {
         let tag_opt = perform_binary_swap_sync(
             &repo_slug,
             tag_override.as_deref(),
             token.as_deref(),
+            channel,
             true,
             Some(&status_arc),
         );
@@ -788,7 +939,13 @@ pub fn feature_branch_build() -> Option<String> {
         return None;
     }
     let branch = env!("WEBDEP_GIT_BRANCH").trim();
-    if branch.is_empty() || matches!(branch, "HEAD" | "main" | "master") || branch.starts_with('v') {
+    // Beta release builds come from CI on `develop`; local develop builds keep the stable version.
+    let is_beta_release_build = branch == "develop" && is_beta_version(env!("WEBDEP_VERSION"));
+    if branch.is_empty()
+        || matches!(branch, "HEAD" | "main" | "master")
+        || branch.starts_with('v')
+        || is_beta_release_build
+    {
         None
     } else {
         Some(branch.to_string())
@@ -797,7 +954,7 @@ pub fn feature_branch_build() -> Option<String> {
 
 pub fn feature_branch_update_message(branch: &str) -> String {
     format!(
-        "This panel was built from the '{branch}' branch. One-click updates install the latest release from main, which would replace this build. Update it by pulling '{branch}' and rebuilding (or set WEBDEP_ALLOW_RELEASE_UPDATE=true)."
+        "This panel was built from the '{branch}' branch. One-click updates install the latest release from the selected channel, which would replace this build. Update it by pulling '{branch}' and rebuilding (or set WEBDEP_ALLOW_RELEASE_UPDATE=true)."
     )
 }
 
@@ -805,6 +962,7 @@ pub fn perform_binary_swap_sync(
     repo_slug: &str,
     tag_override: Option<&str>,
     token: Option<&str>,
+    channel: &str,
     backup_dotenv: bool,
     status_arc: Option<&Arc<Mutex<UpdateStatus>>>,
 ) -> Result<String, String> {
@@ -859,7 +1017,7 @@ pub fn perform_binary_swap_sync(
     set_step("Fetching latest GitHub Release metadata...", 25);
     append_log(&format!("[GitHub] Checking releases on {}...", repo_slug));
 
-    let release = fetch_github_release(repo_slug, tag_override, token)?;
+    let release = fetch_github_release(repo_slug, tag_override, token, channel)?;
     let target_asset = release
         .assets
         .iter()
@@ -1258,6 +1416,7 @@ ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff *dist/webdep3-l
             published_at: None,
             body: None,
             draft: Some(false),
+            prerelease: Some(false),
             assets: vec![],
         };
         assert_eq!(extract_short_sha_from_release(&rel).as_deref(), Some("4db0a40"));
@@ -1268,6 +1427,65 @@ ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff *dist/webdep3-l
             ..rel
         };
         assert_eq!(extract_short_sha_from_release(&tagged).as_deref(), Some("abc1234"));
+    }
+
+    fn gh_release(tag: &str, prerelease: bool, draft: bool) -> GhReleaseResponse {
+        GhReleaseResponse {
+            tag_name: tag.to_string(),
+            name: None,
+            html_url: String::new(),
+            target_commitish: None,
+            published_at: None,
+            body: None,
+            draft: Some(draft),
+            prerelease: Some(prerelease),
+            assets: vec![],
+        }
+    }
+
+    #[test]
+    fn test_release_version_orders_betas_below_their_stable() {
+        let v = |s: &str| parse_release_version(s).unwrap();
+        assert!(v("v3.5.2-beta.1") < v("v3.5.2-beta.2"));
+        assert!(v("v3.5.2-beta.10") > v("v3.5.2-beta.9"));
+        assert!(v("v3.5.2-beta.9") < v("v3.5.2"));
+        assert!(v("3.5.1") < v("v3.5.2-beta.1"));
+        assert!(v("v3.0.1-7bdfc49") == v("v3.0.1"));
+    }
+
+    #[test]
+    fn test_release_in_channel_separates_stable_and_beta() {
+        let stable = gh_release("v3.5.2", false, false);
+        let beta = gh_release("v3.5.3-beta.1", true, false);
+        let draft_beta = gh_release("v3.5.3-beta.2", true, true);
+        let mislabeled = gh_release("v3.5.3-beta.3", false, false);
+        assert!(release_in_channel(&stable, "stable"));
+        assert!(!release_in_channel(&stable, "beta"));
+        assert!(release_in_channel(&beta, "beta"));
+        assert!(!release_in_channel(&beta, "stable"));
+        assert!(!release_in_channel(&draft_beta, "beta"));
+        assert!(!release_in_channel(&mislabeled, "beta"));
+        assert!(!release_in_channel(&mislabeled, "stable"));
+    }
+
+    #[test]
+    fn test_normalize_channel_defaults_to_stable() {
+        assert_eq!(normalize_channel("beta"), "beta");
+        assert_eq!(normalize_channel(" BETA "), "beta");
+        assert_eq!(normalize_channel("nightly"), "stable");
+        assert_eq!(normalize_channel(""), "stable");
+    }
+
+    #[tokio::test]
+    async fn test_set_channel_persists_and_rejects_unknown() {
+        let db = crate::pg_control::test_db::isolated_pool().await;
+        let updater = Updater::with_db(db);
+        assert_eq!(updater.get_channel().await, "stable");
+        assert_eq!(updater.set_channel("beta").await.unwrap(), "beta");
+        assert_eq!(updater.get_channel().await, "beta");
+        assert!(updater.set_channel("nightly").await.is_err());
+        assert_eq!(updater.get_channel().await, "beta");
+        assert_eq!(updater.set_channel("stable").await.unwrap(), "stable");
     }
 
     #[tokio::test]

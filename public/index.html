@@ -1974,6 +1974,17 @@
                 </button>
               </div>
 
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <select class="form-control" id="platform-update-channel-select"
+                  style="flex: 1; min-width: 0; font-size: 12px;" aria-label="Release channel"
+                  onchange="changePlatformChannel(this.value)">
+                  <option value="stable">Stable (releases from main)</option>
+                  <option value="beta">Beta (pre-releases from develop)</option>
+                </select>
+              </div>
+              <div id="platform-channel-note"
+                style="font-size: 11.5px; color: var(--text-dim); display: none;"></div>
+
               <div class="project-card-actions" style="justify-content: space-between;">
                 <span class="badge badge-neutral" style="font-size: 10.5px; gap: 4px;" title="Preserves data/ and .env"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="20 6 9 17 4 12"></polyline></svg>Safe (data/ &amp; .env)</span>
                 <div style="display: flex; align-items: center; gap: 6px; margin-left: auto;">

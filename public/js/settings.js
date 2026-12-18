@@ -396,6 +396,7 @@ export async function loadSystemVersionInfo(quiet = false, forceRefresh = false)
         ? `${latest} is available`
         : (latest ? 'You are on the latest release' : 'Checking for releases...');
     }
+    renderChannelNote(v);
     if (repoInput && document.activeElement !== repoInput && v.remote_url) {
       repoInput.value = v.remote_url;
     }
@@ -428,6 +429,55 @@ export async function loadSystemVersionInfo(quiet = false, forceRefresh = false)
   } catch (err) {
     if (!quiet) toast(`Could not load version info: ${err.message}`, 'warning');
     return null;
+  }
+}
+
+// Channel selector state: last channel confirmed by the server, so a cancelled switch can revert.
+let activeUpdateChannel = 'stable';
+
+function renderChannelNote(v) {
+  const sel = document.getElementById('platform-update-channel-select');
+  const note = document.getElementById('platform-channel-note');
+  if (v.channel) {
+    activeUpdateChannel = v.channel;
+    if (sel) sel.value = v.channel;
+  }
+  if (!note) return;
+  let text = '';
+  if (v.channel === 'beta') {
+    text = 'Beta builds may be unstable. They are pre-releases cut from the develop branch.';
+  } else if (v.is_downgrade) {
+    text = `The latest stable release (${releaseVersionLabel(v.remote_tag)}) is older than your installed beta (${releaseVersionLabel(v.current_version ? `v${v.current_version}` : '')}). No automatic downgrade; installing it is a downgrade and may not work with data written by the newer build.`;
+  } else if (v.current_is_beta && !v.has_update) {
+    text = 'You are on a beta build. Stable will be offered once a newer stable release is published.';
+  }
+  note.textContent = text;
+  note.style.display = text ? 'block' : 'none';
+}
+
+export async function changePlatformChannel(channel) {
+  const sel = document.getElementById('platform-update-channel-select');
+  if (channel === activeUpdateChannel) return;
+  const toBeta = channel === 'beta';
+  const ok = await showConfirmDialog({
+    title: toBeta ? 'Switch to the beta channel?' : 'Switch to the stable channel?',
+    message: toBeta
+      ? '<strong>Beta builds may be unstable.</strong> They are pre-releases from the <code>develop</code> branch and can contain bugs or breaking changes. You can switch back to stable at any time, but WebDep will not downgrade automatically.'
+      : 'Updates will come from stable releases (<code>main</code>) only. Your installed beta stays in place: it is <strong>not</strong> downgraded automatically. If the latest stable release is older than your beta, you will be warned before installing it.',
+    confirmText: toBeta ? 'Switch to Beta' : 'Switch to Stable',
+    danger: toBeta,
+  });
+  if (!ok) {
+    if (sel) sel.value = activeUpdateChannel;
+    return;
+  }
+  try {
+    await api('/api/system/update/channel', { method: 'PUT', body: { channel } });
+    toast(`Update channel set to ${channel}.`, 'success');
+    await loadSystemVersionInfo(true, true);
+  } catch (err) {
+    if (sel) sel.value = activeUpdateChannel;
+    toast(`Failed to change update channel: ${err.message}`, 'error');
   }
 }
 
@@ -484,13 +534,16 @@ export async function startPlatformUpdate() {
   const assetMeta = v?.asset_name
     ? `${escapeHtml(v.asset_name)}${v.asset_size_bytes ? ` (${(v.asset_size_bytes / (1024 * 1024)).toFixed(1)} MB)` : ''}`
     : 'prebuilt Linux release binary';
+  const downgradeWarning = v?.is_downgrade
+    ? '<br><br><strong style="color:var(--danger);">Downgrade warning:</strong> this release is older than the installed build and may not work with newer data.'
+    : '';
 
   const ok = await showConfirmDialog({
     title: 'Update WebDep from GitHub Release',
     message: `Download and install release <strong>${escapeHtml(targetLabel)}</strong> (${assetMeta})?<br><br>
     &bull; <strong style="color:var(--success);">Preserves data:</strong> Your <code>data/</code> folder (databases, hosted websites, services, logs) and <code>.env</code> secrets stay untouched.<br>
     &bull; <strong style="color:var(--accent-light);">Instant binary update:</strong> Downloads prebuilt CI binary, verifies its SHA-256 checksum, and runs a smoke test before swapping (no on-server Rust compilation).<br>
-    &bull; <strong style="color:var(--text-main);">Automatic restart:</strong> Swaps atomically with rollback protection and restarts the panel cleanly.`,
+    &bull; <strong style="color:var(--text-main);">Automatic restart:</strong> Swaps atomically with rollback protection and restarts the panel cleanly.${downgradeWarning}`,
     confirmText: 'Download & Apply Release',
     danger: false,
   });
@@ -688,6 +741,7 @@ window.renderSecurityStatusSummary = renderSecurityStatusSummary;
 window.loadAuditView = loadAuditView;
 window.loadSystemVersionInfo = loadSystemVersionInfo;
 window.savePlatformUpdateRepo = savePlatformUpdateRepo;
+window.changePlatformChannel = changePlatformChannel;
 window.checkPlatformUpdates = checkPlatformUpdates;
 window.startPlatformUpdate = startPlatformUpdate;
 window.copyUpdateLogs = copyUpdateLogs;
