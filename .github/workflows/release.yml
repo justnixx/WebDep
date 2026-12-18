@@ -4,8 +4,10 @@ on:
   push:
     branches:
       - main
+      - develop
     tags:
       - "v[0-9]*.[0-9]*.[0-9]*"
+      - "!v*-*"
   workflow_dispatch:
     inputs:
       bump:
@@ -44,6 +46,7 @@ jobs:
       bump_kind: ${{ steps.meta.outputs.bump_kind }}
       should_release: ${{ steps.meta.outputs.should_release }}
       short_sha: ${{ steps.meta.outputs.short_sha }}
+      is_beta: ${{ steps.meta.outputs.is_beta }}
       commit_msg: ${{ steps.meta.outputs.commit_msg }}
     steps:
       - name: Checkout repository
@@ -79,6 +82,11 @@ jobs:
           SHOULD_RELEASE="true"
           BUMP_KIND="patch"
           NEXT_VER=""
+          # Pushes/dispatches on develop publish beta pre-releases (vX.Y.Z-beta.N); main publishes stable.
+          IS_BETA="false"
+          if [[ "$REF_TYPE" == "branch" && "$REF_NAME" == "develop" ]]; then
+            IS_BETA="true"
+          fi
 
           if [[ "$REF_TYPE" == "tag" ]]; then
             CLEAN_TAG="${REF_NAME#v}"
@@ -134,6 +142,16 @@ jobs:
             esac
           fi
 
+          if [[ "$IS_BETA" == "true" ]]; then
+            if [[ "$BUMP_KIND" == "current" ]]; then
+              echo "Error: bump 'current' is not valid for beta releases" >&2
+              exit 1
+            fi
+            # Beta N counts up per target version; stable tags are never matched here.
+            LAST_BETA=$(git tag -l "v${NEXT_VER}-beta.*" | sed 's/.*-beta\.//' | grep -E '^[0-9]+$' | sort -n | tail -n1 || true)
+            NEXT_VER="${NEXT_VER}-beta.$(( ${LAST_BETA:-0} + 1 ))"
+          fi
+
           RELEASE_TAG="${RELEASE_TAG:-v${NEXT_VER}}"
           echo "Resolved: next_ver=${NEXT_VER} release_tag=${RELEASE_TAG} prev_tag=${PREV_TAG} bump_kind=${BUMP_KIND} should_release=${SHOULD_RELEASE}"
 
@@ -144,6 +162,7 @@ jobs:
             echo "bump_kind=${BUMP_KIND}"
             echo "should_release=${SHOULD_RELEASE}"
             echo "short_sha=${SHORT_SHA}"
+            echo "is_beta=${IS_BETA}"
             echo "commit_msg<<EOF"
             echo "${SUBJECT}"
             echo "EOF"
@@ -175,6 +194,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Wait for SonarCloud analysis & verify Quality Gate
+        # Beta (develop) builds are not gated on SonarCloud; stable releases from main still are.
+        if: needs.meta_and_test.outputs.is_beta != 'true'
         shell: bash
         env:
           SONAR_HOST_URL: https://sonarcloud.io
@@ -481,10 +502,11 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           NEXT_VER: ${{ needs.meta_and_test.outputs.next_ver }}
           RELEASE_TAG: ${{ needs.meta_and_test.outputs.release_tag }}
+          IS_BETA: ${{ needs.meta_and_test.outputs.is_beta }}
           TARGET_SHA: ${{ github.sha }}
         run: |
           TAG_TARGET="${TARGET_SHA}"
-          if [[ "${REF_TYPE}" != "tag" ]]; then
+          if [[ "${REF_TYPE}" != "tag" && "${IS_BETA}" != "true" ]]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             awk -v v="$NEXT_VER" '
@@ -513,15 +535,22 @@ jobs:
             fi
           fi
 
+          # Beta pre-releases must never become "latest": stable installs resolve /releases/latest.
+          if [[ "${IS_BETA}" == "true" ]]; then
+            CHANNEL_FLAGS=(--prerelease --latest=false)
+          else
+            CHANNEL_FLAGS=(--prerelease=false --latest)
+          fi
+
           if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release-artifacts/* --clobber --repo "$GH_REPO"
-            gh release edit "$RELEASE_TAG" --title "${RELEASE_TAG}" --notes-file release_notes.md --latest --repo "$GH_REPO"
+            gh release edit "$RELEASE_TAG" --title "${RELEASE_TAG}" --notes-file release_notes.md "${CHANNEL_FLAGS[@]}" --repo "$GH_REPO"
           else
             gh release create "$RELEASE_TAG" \
               --repo "$GH_REPO" \
               --target "${TAG_TARGET}" \
               --title "${RELEASE_TAG}" \
               --notes-file release_notes.md \
-              --latest \
+              "${CHANNEL_FLAGS[@]}" \
               release-artifacts/*
           fi
