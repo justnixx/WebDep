@@ -68,13 +68,13 @@ struct AppDetailView: View {
                     IconTile(systemName: "square.stack.3d.up.fill", tint: item.app.running ? Brand.blue : .gray)
                         .scaleEffect(1.25)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(item.project.name).font(.title3.bold())
+                        Text(item.project.name).appText(.title)
                         HStack(spacing: 6) {
                             StatusDot(color: item.app.running ? .green : .gray, glow: item.app.running)
-                            Text(item.app.running ? "Running" : "Stopped").font(.subheadline).foregroundStyle(.secondary)
+                            Text(item.app.running ? "Running" : "Stopped").appText(.subhead).foregroundStyle(.secondary)
                             if let ms = item.app.startedAt, item.app.running {
                                 Text("· \(Date(timeIntervalSince1970: Double(ms) / 1000), style: .relative)")
-                                    .font(.subheadline).foregroundStyle(.secondary)
+                                    .appText(.subhead).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -125,6 +125,12 @@ struct AppDetailView: View {
                 }
                 NavigationLink { BackupsView(projectID: item.id, title: item.project.name) } label: {
                     LinkRow(icon: "externaldrive", title: "Backups")
+                }
+                NavigationLink { DeploymentsView(projectID: item.id, title: item.project.name) } label: {
+                    LinkRow(icon: "shippingbox", title: "Deployments")
+                }
+                NavigationLink { FilesView(projectID: item.id, title: item.project.name) } label: {
+                    LinkRow(icon: "folder", title: "Files")
                 }
                 NavigationLink { EnvVarsView(projectID: item.id, title: item.project.name) } label: {
                     LinkRow(icon: "key.horizontal", title: "Environment")
@@ -200,68 +206,5 @@ struct AppDetailView: View {
         guard let overview = try? await model.call({ try await $0.get(Overview.self, "/api/overview") }),
               let fresh = overview.projects.first(where: { $0.id == item.id }) else { return }
         item = fresh
-    }
-}
-
-struct LogsView: View {
-    @Environment(AppModel.self) private var model
-    let projectID: Int
-    let title: String
-    @State private var stream = LogStream()
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(stream.lines) { line in
-                        Text(line.message)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(color(for: line.level))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id(line.id)
-                    }
-                }
-                .padding(.horizontal, 10)
-            }
-            .scrollIndicators(.hidden)
-            .onChange(of: stream.lines.last?.id) { _, last in
-                if let last { proxy.scrollTo(last, anchor: .bottom) }
-            }
-        }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .overlay { if stream.lines.isEmpty { placeholder } }
-        .navigationTitle("\(title) logs")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { statusLabel }
-        }
-        .task {
-            guard let client = model.client else { return }
-            await stream.run(client: client, projectID: projectID)
-        }
-    }
-
-    @ViewBuilder private var placeholder: some View {
-        switch stream.state {
-        case .connecting, .reconnecting: ProgressView()
-        case .live: Text("No log lines yet.").foregroundStyle(.secondary)
-        case .ended(let reason): Text(reason).foregroundStyle(.secondary)
-        }
-    }
-
-    @ViewBuilder private var statusLabel: some View {
-        switch stream.state {
-        case .live: Label("Live", systemImage: "circle.fill").font(.caption).foregroundStyle(.green)
-        case .connecting, .reconnecting: Label("Connecting", systemImage: "circle.dotted").font(.caption).foregroundStyle(.orange)
-        case .ended: Label("Stopped", systemImage: "circle").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private func color(for level: String) -> Color {
-        switch level.lowercased() {
-        case "error", "fatal": return .red
-        case "warn", "warning": return .orange
-        default: return .primary
-        }
     }
 }

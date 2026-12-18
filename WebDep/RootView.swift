@@ -25,7 +25,7 @@ struct LockView: View {
         VStack(spacing: 16) {
             Image("Logo").resizable().scaledToFit().frame(width: 84, height: 84)
                 .shadow(color: Brand.blue.opacity(0.35), radius: 16, y: 6)
-            Text("WebDep is locked").font(.title3.bold())
+            Text("WebDep is locked").appText(.title)
             Button { Task { await model.unlock() } } label: {
                 Label("Unlock", systemImage: "faceid")
             }

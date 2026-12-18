@@ -11,7 +11,7 @@ struct OverviewView: View {
             VStack(spacing: 18) {
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote).foregroundStyle(.red)
+                        .appText(.footnote).foregroundStyle(.red)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let summary = overview?.summary {
@@ -26,7 +26,7 @@ struct OverviewView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Apps").font(.title3.bold())
+                    Text("Apps").appText(.title)
                     if let projects = overview?.projects, !projects.isEmpty {
                         ForEach(projects) { item in
                             NavigationLink(value: item.project.id) {
@@ -34,7 +34,7 @@ struct OverviewView: View {
                                     HStack {
                                         AppRow(item: item)
                                         Spacer()
-                                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+                                        Image(systemName: "chevron.right").appText(.footnoteStrong).foregroundStyle(.tertiary)
                                     }
                                 }
                             }
@@ -82,22 +82,6 @@ struct OverviewView: View {
     }
 }
 
-struct StatTile: View {
-    let title: String
-    let value: String
-    let icon: String
-    let tint: Color
-
-    var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 6) {
-                Image(systemName: icon).foregroundStyle(tint)
-                Text(value).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                Text(title).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
 
 struct AppRow: View {
     let item: OverviewProject
@@ -107,8 +91,8 @@ struct AppRow: View {
             Circle().fill(item.app.running ? Color.green : Color.gray).frame(width: 10, height: 10)
                 .shadow(color: item.app.running ? .green.opacity(0.6) : .clear, radius: 4)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.project.name).font(.body)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                Text(item.project.name).appText(.body)
+                Text(subtitle).appText(.caption).foregroundStyle(.secondary)
             }
         }
     }

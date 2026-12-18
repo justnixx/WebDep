@@ -13,14 +13,15 @@ struct BackupsView: View {
 
     var body: some View {
         Screen {
-            if let error { ErrorBanner(text: error) }
             if let notice { NoticeBanner(text: notice) }
-            Button { startBackup() } label: {
+            Button {
+                startBackup()
+            } label: {
                 Label("Back up now", systemImage: "externaldrive.badge.plus")
             }
             .buttonStyle(ActionButtonStyle())
             .disabled(starting)
-            if let backups, !backups.isEmpty {
+            AsyncContent(value: backups, error: error, isEmpty: { $0.isEmpty }, emptyTitle: "No backups yet", emptyIcon: "externaldrive", emptyMessage: "Back up now to create one.", retry: { await load() }) { backups in
                 VStack(spacing: 10) {
                     ForEach(backups) { item in
                         Card {
@@ -28,23 +29,31 @@ struct BackupsView: View {
                                 BackupRow(backup: item)
                                 if item.status == "complete" {
                                     Menu {
-                                        Button { pendingRestore = item } label: { Label("Restore", systemImage: "arrow.counterclockwise") }
-                                        Button { setLock(item, !item.locked) } label: {
+                                        Button {
+                                            pendingRestore = item
+                                        } label: {
+                                            Label("Restore", systemImage: "arrow.counterclockwise")
+                                        }
+                                        Button {
+                                            setLock(item, !item.locked)
+                                        } label: {
                                             Label(item.locked ? "Unlock" : "Lock", systemImage: item.locked ? "lock.open" : "lock")
                                         }
                                         if !item.locked {
-                                            Button(role: .destructive) { pendingDelete = item } label: { Label("Delete", systemImage: "trash") }
+                                            Button(role: .destructive) {
+                                                pendingDelete = item
+                                            } label: {
+                                                Label("Delete", systemImage: "trash")
+                                            }
                                         }
                                     } label: {
-                                        Image(systemName: "ellipsis.circle").foregroundStyle(.secondary).padding(.leading, 6)
+                                        Image(systemName: "ellipsis.circle").foregroundStyle(.secondary).padding(.leading, 6).accessibilityLabel("More actions")
                                     }
                                 }
                             }
                         }
                     }
                 }
-            } else if backups != nil {
-                Card { Text("No backups yet.").foregroundStyle(.secondary) }
             }
         }
         .navigationTitle("\(title) backups")
@@ -60,7 +69,6 @@ struct BackupsView: View {
             Text("This cannot be undone.")
         }
         .refreshable { await load() }
-        .overlay { if backups == nil && error == nil { ProgressView() } }
         .task {
             // Poll faster while a backup is being built.
             while !Task.isCancelled {
@@ -143,14 +151,14 @@ struct BackupRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(backup.note.isEmpty ? "Backup" : backup.note).lineLimit(1)
-                if backup.locked { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary) }
+                if backup.locked { Image(systemName: "lock.fill").appText(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 statusBadge
             }
             Text("\(backup.date.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: Int64(backup.size), countStyle: .file))")
-                .font(.caption).foregroundStyle(.secondary)
+                .appText(.caption).foregroundStyle(.secondary)
             if backup.status == "failed", let error = backup.error, !error.isEmpty {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error).appText(.caption).foregroundStyle(.red)
             }
         }
     }

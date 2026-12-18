@@ -278,3 +278,44 @@ struct ProjectSettings: Decodable {
 
     var inMaintenance: Bool { appStatus == "maintenance" }
 }
+
+// MARK: - Files and deployments
+
+struct FileList: Decodable {
+    let path: String
+    let entries: [FileEntry]
+}
+
+struct FileEntry: Decodable, Identifiable, Hashable {
+    let name: String
+    let isDir: Bool
+    let size: Int
+    let modified: Int
+    var id: String { name }
+}
+
+struct FileContent: Decodable {
+    let path: String
+    let content: String
+}
+
+struct DeploymentItem: Decodable, Identifiable {
+    let id: Int
+    let kind: String
+    let status: String
+    let stage: String?
+    let sha: String?
+    let trigger: String?
+    let actor: String?
+    let error: String?
+    let startedAt: Int
+    let finishedAt: Int?
+
+    var isRunning: Bool { status == "running" || status == "queued" || status == "pending" }
+    var failed: Bool { status == "failed" }
+}
+
+struct DeploymentDetail: Decodable {
+    let deployment: DeploymentItem
+    let logs: [DBLogEntry]
+}

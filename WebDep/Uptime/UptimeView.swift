@@ -58,12 +58,12 @@ struct UptimeRow: View {
                 Circle().fill(stateColor).frame(width: 10, height: 10)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(target.name)
-                    Text(target.sub).font(.caption).foregroundStyle(.secondary)
+                    Text(target.sub).appText(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 1) {
-                    Text(percent(target.uptime24h)).font(.subheadline.monospacedDigit())
-                    Text("30d \(percent(target.uptime30d))").font(.caption2).foregroundStyle(.secondary)
+                    Text(percent(target.uptime24h)).appText(.subheadNumeric)
+                    Text("30d \(percent(target.uptime30d))").appText(.micro).foregroundStyle(.secondary)
                 }
             }
             UptimeBar(slots: target.bar)

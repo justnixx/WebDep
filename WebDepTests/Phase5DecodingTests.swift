@@ -43,3 +43,30 @@ final class Phase5DecodingTests: XCTestCase {
         XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer t")
     }
 }
+
+final class Phase6DecodingTests: XCTestCase {
+    private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try JSONCoding.decoder.decode(T.self, from: Data(json.utf8))
+    }
+
+    func testFileListAndContent() throws {
+        let list = try decode(FileList.self, #"{"path":"src","entries":[{"name":"app","is_dir":true,"size":0,"modified":1},{"name":"a.js","is_dir":false,"size":12,"modified":2}]}"#)
+        XCTAssertEqual(list.entries.count, 2)
+        XCTAssertTrue(list.entries[0].isDir)
+        let file = try decode(FileContent.self, #"{"path":"a.js","content":"x"}"#)
+        XCTAssertEqual(file.content, "x")
+    }
+
+    func testDeployments() throws {
+        let items = try decode([DeploymentItem].self, """
+        [{"id":7,"project_id":1,"kind":"deploy","status":"failed","stage":"build","sha":"abc","trigger":"manual","actor":"a","error":"boom","started_at":1700000000000,"finished_at":null}]
+        """)
+        XCTAssertTrue(items[0].failed)
+        XCTAssertFalse(items[0].isRunning)
+        let detail = try decode(DeploymentDetail.self, """
+        {"deployment":{"id":7,"kind":"deploy","status":"running","started_at":1},"logs":[{"id":1,"ts":1,"level":"info","message":"hi"}]}
+        """)
+        XCTAssertTrue(detail.deployment.isRunning)
+        XCTAssertEqual(detail.logs.count, 1)
+    }
+}

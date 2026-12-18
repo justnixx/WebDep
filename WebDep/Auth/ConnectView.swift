@@ -22,9 +22,9 @@ struct ConnectView: View {
                         .scaledToFit()
                         .frame(width: 88, height: 88)
                         .shadow(color: Brand.blue.opacity(0.35), radius: 18, y: 8)
-                    Text("WebDep").font(.largeTitle.bold())
+                    Text("WebDep").appText(.display)
                     Text(mfaToken == nil ? "Connect to your panel" : "Two-factor verification")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .appText(.subhead).foregroundStyle(.secondary)
                 }
                 .padding(.top, 48)
 
@@ -52,14 +52,14 @@ struct ConnectView: View {
                                 .autocorrectionDisabled()
                         }
                         Text("Enter the code from your authenticator app, or a recovery code.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .appText(.footnote).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
 
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote).foregroundStyle(.red)
+                        .appText(.footnote).foregroundStyle(.red)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
@@ -73,7 +73,7 @@ struct ConnectView: View {
                 .disabled(busy || !canSubmit)
 
                 Text("Your password is used once to pair this device and is never stored. Revoke the device any time from the panel's sessions list.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .appText(.footnote).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 8)
             }
