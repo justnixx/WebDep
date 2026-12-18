@@ -651,6 +651,8 @@ impl Updater {
             _ => false,
         };
 
+        let current_is_beta = is_beta_version(&current_version);
+
         GitVersionInfo {
             current_commit,
             current_branch: current_release_tag.clone(),
@@ -672,7 +674,7 @@ impl Updater {
             update_source: "github_release".to_string(),
             check_error,
             channel: channel.to_string(),
-            current_is_beta: is_beta_version(&current_version),
+            current_is_beta,
             is_downgrade,
         }
     }
