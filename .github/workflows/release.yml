@@ -54,6 +54,7 @@ jobs:
       short_sha: ${{ steps.meta.outputs.short_sha }}
       is_beta: ${{ steps.meta.outputs.is_beta }}
       is_pr: ${{ steps.meta.outputs.is_pr }}
+      build_matrix: ${{ steps.meta.outputs.build_matrix }}
       commit_msg: ${{ steps.meta.outputs.commit_msg }}
     steps:
       - name: Checkout repository
@@ -169,6 +170,13 @@ jobs:
             SHOULD_RELEASE="false"
           fi
 
+          # Beta (develop) builds compile Linux aarch64 only; stable releases and PR checks build everything.
+          if [[ "$IS_BETA" == "true" ]]; then
+            BUILD_MATRIX='{"include":[{"rust_target":"aarch64-unknown-linux-musl","asset_arch":"linux-aarch64","use_zig":"true"}]}'
+          else
+            BUILD_MATRIX='{"include":[{"rust_target":"x86_64-unknown-linux-musl","asset_arch":"linux-x86_64","use_zig":"false"},{"rust_target":"aarch64-unknown-linux-musl","asset_arch":"linux-aarch64","use_zig":"true"}]}'
+          fi
+
           RELEASE_TAG="${RELEASE_TAG:-v${NEXT_VER}}"
           echo "Resolved: next_ver=${NEXT_VER} release_tag=${RELEASE_TAG} prev_tag=${PREV_TAG} bump_kind=${BUMP_KIND} should_release=${SHOULD_RELEASE}"
 
@@ -181,6 +189,7 @@ jobs:
             echo "short_sha=${SHORT_SHA}"
             echo "is_beta=${IS_BETA}"
             echo "is_pr=${IS_PR}"
+            echo "build_matrix=${BUILD_MATRIX}"
             echo "commit_msg<<EOF"
             echo "${SUBJECT}"
             echo "EOF"
@@ -304,14 +313,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
-      matrix:
-        include:
-          - rust_target: x86_64-unknown-linux-musl
-            asset_arch: linux-x86_64
-            use_zig: "false"
-          - rust_target: aarch64-unknown-linux-musl
-            asset_arch: linux-aarch64
-            use_zig: "true"
+      matrix: ${{ fromJSON(needs.meta_and_test.outputs.build_matrix) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -412,7 +414,8 @@ jobs:
   build_windows:
     name: Build Windows Binary (windows-x86_64)
     needs: [meta_and_test, sonar_gate]
-    if: needs.meta_and_test.outputs.should_release == 'true' || needs.meta_and_test.outputs.is_pr == 'true'
+    # Beta builds are Linux aarch64 only.
+    if: (needs.meta_and_test.outputs.should_release == 'true' || needs.meta_and_test.outputs.is_pr == 'true') && needs.meta_and_test.outputs.is_beta != 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -467,7 +470,13 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [meta_and_test, sonar_gate, build, build_windows]
-    if: needs.meta_and_test.outputs.should_release == 'true'
+    # build_windows is skipped for beta builds, so it must be "success" or "skipped"; everything else must succeed.
+    if: >-
+      ${{ !cancelled()
+      && needs.meta_and_test.outputs.should_release == 'true'
+      && needs.sonar_gate.result == 'success'
+      && needs.build.result == 'success'
+      && (needs.build_windows.result == 'success' || (needs.build_windows.result == 'skipped' && needs.meta_and_test.outputs.is_beta == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -494,6 +503,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd release-artifacts
+          shopt -s nullglob
           sha256sum webdep3-linux-*.tar.gz webdep-windows-*.zip > checksums.txt
           cat checksums.txt
           {
@@ -507,9 +517,9 @@ jobs:
             fi
             echo ""
             echo "### Included Assets"
-            echo "- \`webdep3-linux-x86_64.tar.gz\` — Static Linux \`x86_64\` binary"
-            echo "- \`webdep3-linux-aarch64.tar.gz\` — Static Linux \`aarch64\` binary"
-            echo "- \`webdep-windows-x86_64.zip\` — Windows \`x86_64\` binary"
+            [[ -f webdep3-linux-x86_64.tar.gz ]] && echo "- \`webdep3-linux-x86_64.tar.gz\` — Static Linux \`x86_64\` binary"
+            [[ -f webdep3-linux-aarch64.tar.gz ]] && echo "- \`webdep3-linux-aarch64.tar.gz\` — Static Linux \`aarch64\` binary"
+            [[ -f webdep-windows-x86_64.zip ]] && echo "- \`webdep-windows-x86_64.zip\` — Windows \`x86_64\` binary"
             echo "- \`checksums.txt\` — SHA-256 verification checksums"
           } > ../release_notes.md
 
