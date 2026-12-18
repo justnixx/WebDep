@@ -1,0 +1,34 @@
+# WebDep for iOS
+
+Native SwiftUI client for a WebDep panel. iOS 17+, no third-party packages.
+
+## Build (on a Mac with Xcode 15+)
+
+```sh
+brew install xcodegen
+cd ios
+xcodegen            # creates WebDep.xcodeproj from project.yml
+open WebDep.xcodeproj
+```
+
+In Xcode: select the **WebDep** target, then *Signing & Capabilities*, choose your team, and run on
+your iPhone. Change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml` if `dev.webdep.app` is taken.
+Run the tests with Cmd+U.
+
+## How it connects
+
+1. Enter the panel address, username and password (and the 2FA code if enabled).
+2. The app signs in once, calls `POST /api/auth/device-token`, then signs that session out. The
+   password is never stored.
+3. The returned token (valid 90 days, no idle timeout) is kept in the Keychain and sent as
+   `Authorization: Bearer <token>`. Face ID or the passcode unlocks the app.
+4. Revoke a phone any time from the panel's sessions list (it shows as `WebDep app: <device>`).
+
+The panel must be a version that has `/api/auth/device-token`. Use HTTPS; plain http is accepted
+only for addresses on the local network.
+
+## Screens
+
+Connect, lock, overview (server summary and app list, refreshed every 10 s), app detail, live
+logs (server-sent events with automatic reconnect). Start/stop/restart, backups and push
+notifications come in later phases.
