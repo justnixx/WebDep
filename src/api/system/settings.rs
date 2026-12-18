@@ -112,6 +112,7 @@ pub(crate) async fn trigger_fleet_and_core_update(
     );
 
     let (repo_slug, token) = state.updater.get_repo_and_token().await;
+    let channel = state.updater.get_channel().await;
     let state_clone = state.clone();
     tokio::spawn(async move {
         let total = connected_remotes.len();
@@ -130,6 +131,7 @@ pub(crate) async fn trigger_fleet_and_core_update(
                     serde_json::json!({
                         "repoSlug": &repo_slug,
                         "tag": &tag,
+                        "channel": channel,
                         "githubToken": &token,
                         "restart": true,
                     }),
@@ -532,4 +534,48 @@ mod redaction_tests {
         assert_eq!(m["smtp_password_configured"], "true");
     }
 
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct SetUpdateChannelPayload {
+    channel: String,
+}
+
+pub(crate) async fn get_update_channel_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    verify_admin(&state, &headers).await?;
+    Ok(Json(serde_json::json!({ "channel": state.updater.get_channel().await })))
+}
+
+pub(crate) async fn set_update_channel_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<SetUpdateChannelPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = verify_admin(&state, &headers).await?;
+    let channel = state
+        .updater
+        .set_channel(&payload.channel)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+
+    log_audit(
+        &state,
+        &actor.username,
+        "system.update_channel",
+        Some("platform"),
+        Some(&format!("Switched platform update channel to {}", channel)),
+    )
+    .await;
+    state.logs.add(
+        None,
+        None,
+        "system",
+        "info",
+        &format!("Platform update channel set to '{}' by {}", channel, actor.username),
+    );
+
+    Ok(Json(serde_json::json!({ "ok": true, "channel": channel })))
 }

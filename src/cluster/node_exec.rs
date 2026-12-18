@@ -2037,12 +2037,14 @@ pub async fn execute_rpc(
             let tag = params["tag"].as_str().map(|s| s.to_string());
             let token = params["githubToken"].as_str().map(|s| s.to_string());
             let restart = params["restart"].as_bool().unwrap_or(true);
+            let channel = params["channel"].as_str().unwrap_or("stable").to_string();
 
             let res = tokio::task::spawn_blocking(move || {
                 crate::updater::perform_binary_swap_sync(
                     &repo_slug,
                     tag.as_deref(),
                     token.as_deref(),
+                    &channel,
                     false,
                     None,
                 )
