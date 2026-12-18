@@ -26,7 +26,7 @@ Run the tests with Cmd+U.
    `Authorization: Bearer <token>`. Face ID or the passcode unlocks the app.
 4. Revoke a phone any time from the panel's sessions list (it shows as `WebDep app: <device>`).
 
-The panel must be a version that has `/api/auth/device-token`. Use HTTPS; plain http is accepted
+The panel must be a version that has `/api/auth/device-token`: the Beta channel (`3.6.23-beta.1` or newer), not stable `3.6.23`. Use HTTPS; plain http is accepted
 only for addresses on the local network.
 
 ## Screens
