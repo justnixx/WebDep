@@ -41,3 +41,25 @@ only for addresses on the local network.
   percentages, refreshed every 30 s.
 
 Push notifications come in a later phase.
+
+## Features
+
+- **Apps:** overview, start/stop/restart/deploy, logs, deployments with build logs, releases and rollback,
+  environment variables (secrets revealed only with Face ID), files browser and editor, backups
+  (restore, lock, delete), maintenance mode, limits and deleting an app.
+- **Databases:** list, start/stop/restart, backups, logs, limits and creating a database. Passwords and
+  connection strings are never shown.
+- **Uptime:** monitored targets with 24 hour history.
+- **Admin:** panel version and restart, users (create, disable, delete, sessions, 2FA reset), audit log and
+  cluster nodes.
+
+Risky actions (stop, restart, rollback, restore, delete, secrets) ask for confirmation and Face ID.
+
+## Demo mode (debug builds only)
+
+Launch with the `-demo` argument and the app shows canned data instead of talking to a panel, so every
+screen can be checked in the simulator:
+
+```sh
+xcrun simctl launch booted dev.webdep.app -demo
+```

@@ -4,7 +4,6 @@ struct OverviewView: View {
     @Environment(AppModel.self) private var model
     @State private var overview: Overview?
     @State private var error: String?
-    @State private var showSettings = false
 
     var body: some View {
         ScrollView {
@@ -55,12 +54,6 @@ struct OverviewView: View {
                 AppDetailView(item: item)
             }
         }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showSettings = true } label: { Image(systemName: "gearshape") }
-            }
-        }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .refreshable { await load() }
         .overlay { if overview == nil && error == nil { ProgressView() } }
         .task {
@@ -101,30 +94,5 @@ struct AppRow: View {
         var parts = [item.app.running ? "Running" : (item.project.appStatus ?? "Stopped").capitalized]
         if let domain = item.project.domains?.first { parts.append(domain) }
         return parts.joined(separator: " · ")
-    }
-}
-
-struct SettingsView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Panel") {
-                    LabeledContent("Address", value: model.serverURL?.absoluteString ?? "")
-                    LabeledContent("This device", value: model.deviceName)
-                }
-                Section {
-                    Button("Sign out and forget this device", role: .destructive) {
-                        Task { await model.signOut(); dismiss() }
-                    }
-                } footer: {
-                    Text("Signing out ends this device's session on the panel.")
-                }
-            }
-            .navigationTitle("Settings")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
     }
 }

@@ -56,6 +56,9 @@ struct APIClient {
         cfg.httpCookieAcceptPolicy = useCookies ? .always : .never
         cfg.timeoutIntervalForRequest = 20
         cfg.waitsForConnectivity = false
+        #if DEBUG
+        if DemoMode.isOn { cfg.protocolClasses = [DemoURLProtocol.self] }
+        #endif
         self.session = URLSession(configuration: cfg)
     }
 

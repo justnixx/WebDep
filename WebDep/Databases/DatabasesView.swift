@@ -18,7 +18,7 @@ struct DatabasesView: View {
                                     IconTile(systemName: "cylinder.split.1x2.fill", tint: db.isRunning ? Brand.blue : .gray)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(db.name).appText(.bodyStrong)
-                                        Text("\(db.engine.capitalized) · port \(db.port)")
+                                        Text(verbatim: "\(db.engine.capitalized) · port \(db.port)")
                                             .appText(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()

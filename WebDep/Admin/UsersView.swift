@@ -4,6 +4,7 @@ struct UsersView: View {
     @Environment(AppModel.self) private var model
     @State private var users: [PanelUser]?
     @State private var error: String?
+    @State private var creating = false
 
     var body: some View {
         Screen {
@@ -18,7 +19,7 @@ struct UsersView: View {
                                         tint: user.disabled ? .gray : (user.admin ? .orange : Brand.blue))
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(user.name).appText(.bodyStrong)
-                                        Text(user.username).appText(.caption).foregroundStyle(.secondary)
+                                        if user.name != user.username { Text(user.username).appText(.caption).foregroundStyle(.secondary) }
                                     }
                                     Spacer()
                                     VStack(alignment: .trailing, spacing: 4) {
@@ -35,6 +36,14 @@ struct UsersView: View {
         }
         .navigationTitle("Users")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { creating = true } label: { Image(systemName: "person.badge.plus") }
+                    .accessibilityLabel("New user")
+                    .accessibilityIdentifier("users.new")
+            }
+        }
+        .sheet(isPresented: $creating) { UserCreateSheet { await load() } }
         .navigationDestination(for: Int.self) { id in
             if let user = users?.first(where: { $0.id == id }) { UserDetailView(user: user) }
         }
@@ -64,6 +73,15 @@ struct UserDetailView: View {
     @State private var error: String?
     @State private var notice: String?
     @State private var pending: Action?
+    @State private var disabled: Bool
+    @State private var confirmDelete = false
+    @State private var typedName = ""
+    @Environment(\.dismiss) private var dismiss
+
+    init(user: PanelUser) {
+        self.user = user
+        _disabled = State(initialValue: user.disabled)
+    }
 
     var body: some View {
         Screen {
@@ -124,7 +142,24 @@ struct UserDetailView: View {
                     }
                     .buttonStyle(ActionButtonStyle(tint: .red))
                 }
+                if !(user.isMainAdmin ?? false) {
+                    Button { toggleDisabled() } label: {
+                        Label(disabled ? "Enable account" : "Disable account", systemImage: disabled ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.xmark")
+                    }
+                    .buttonStyle(ActionButtonStyle(tint: disabled ? Brand.blue : .orange))
+                    Button(role: .destructive) { confirmDelete = true } label: {
+                        Label("Delete user", systemImage: "trash")
+                    }
+                    .buttonStyle(ActionButtonStyle(tint: .red))
+                }
             }
+        }
+        .alert("Delete \(user.username)?", isPresented: $confirmDelete) {
+            TextField("Type the username", text: $typedName).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Delete", role: .destructive) { deleteUser() }
+            Button("Cancel", role: .cancel) { typedName = "" }
+        } message: {
+            Text("This removes the account and signs it out everywhere. Type \"\(user.username)\" to confirm.")
         }
         .navigationTitle(user.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -164,6 +199,41 @@ struct UserDetailView: View {
                 try await model.call { try await $0.send("DELETE", "/api/users/\(id)/sessions/\(s.ref)") }
                 notice = "Session signed out."
                 await load()
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    private func toggleDisabled() {
+        Task {
+            guard await model.authenticate(reason: disabled ? "Enable \(user.username)" : "Disable \(user.username)") else { return }
+            do {
+                let id = user.id
+                let next = !disabled
+                try await model.call { try await $0.send("PUT", "/api/users/\(id)", body: ["disabled": next]) }
+                disabled = next
+                notice = next ? "Account disabled." : "Account enabled."
+                error = nil
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    private func deleteUser() {
+        guard typedName.trimmingCharacters(in: .whitespaces) == user.username else {
+            error = "The name did not match, so nothing was deleted."
+            typedName = ""
+            return
+        }
+        typedName = ""
+        Task {
+            guard await model.authenticate(reason: "Delete \(user.username)") else { return }
+            do {
+                let id = user.id
+                try await model.call { try await $0.send("DELETE", "/api/users/\(id)") }
+                dismiss()
             } catch {
                 self.error = describe(error)
             }

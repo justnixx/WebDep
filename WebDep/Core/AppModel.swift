@@ -19,6 +19,13 @@ final class AppModel {
         self.serverURL = saved
         self.token = token
         self.isLocked = token != nil
+        #if DEBUG
+        if DemoMode.isOn {
+            self.serverURL = URL(string: "https://demo.example.com")
+            self.token = "demo"
+            self.isLocked = false
+        }
+        #endif
     }
 
     var isSignedIn: Bool { serverURL != nil && token != nil }

@@ -17,7 +17,7 @@ struct DeploymentsView: View {
                                 HStack(spacing: Spacing.m) {
                                     IconTile(systemName: item.kind == "rollback" ? "arrow.uturn.backward" : "shippingbox.fill", tint: tint(item))
                                     VStack(alignment: .leading, spacing: Spacing.xxs) {
-                                        Text("#\(item.id) \(item.kind.capitalized)").appText(.bodyMedium)
+                                        Text(verbatim: "#\(item.id) \(item.kind.capitalized)").appText(.bodyMedium)
                                         Text(subtitle(item)).appText(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     Spacer()
@@ -104,7 +104,7 @@ struct DeploymentDetailView: View {
                 }
             }
         }
-        .navigationTitle("Deployment #\(deploymentID)")
+        .navigationTitle(String("Deployment #\(deploymentID)"))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task {
