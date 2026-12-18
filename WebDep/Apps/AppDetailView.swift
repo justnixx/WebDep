@@ -56,6 +56,7 @@ struct AppDetailView: View {
     @State private var busy = false
     @State private var notice: String?
     @State private var failure: String?
+    @State private var editing = false
 
     init(item: OverviewProject) {
         _item = State(initialValue: item)
@@ -119,33 +120,32 @@ struct AppDetailView: View {
                 }
             }
 
-            VStack(spacing: 10) {
-                NavigationLink { LogsView(projectID: item.id, title: item.project.name) } label: {
-                    LinkRow(icon: "text.alignleft", title: "Logs")
-                }
-                NavigationLink { BackupsView(projectID: item.id, title: item.project.name) } label: {
-                    LinkRow(icon: "externaldrive", title: "Backups")
-                }
-                NavigationLink { DeploymentsView(projectID: item.id, title: item.project.name) } label: {
-                    LinkRow(icon: "shippingbox", title: "Deployments")
-                }
-                NavigationLink { FilesView(projectID: item.id, title: item.project.name) } label: {
-                    LinkRow(icon: "folder", title: "Files")
-                }
-                NavigationLink { EnvVarsView(projectID: item.id, title: item.project.name) } label: {
-                    LinkRow(icon: "key.horizontal", title: "Environment")
-                }
-                NavigationLink { ReleasesView(projectID: item.id, title: item.project.name) } label: {
-                    LinkRow(icon: "clock.arrow.circlepath", title: "Releases")
-                }
-                NavigationLink {
-                    AppSettingsView(projectID: item.id, name: item.project.name)
-                } label: {
-                    LinkRow(icon: "slider.horizontal.3", title: "Settings")
-                }
+            let id = item.id
+            let name = item.project.name
+            VStack(spacing: Spacing.s + 2) {
+                SectionTitle("Operate")
+                NavigationLink { LogsView(projectID: id, title: name) } label: { LinkRow(icon: "text.alignleft", title: "Logs") }
+                NavigationLink { DeploymentsView(projectID: id, title: name) } label: { LinkRow(icon: "shippingbox", title: "Deployments") }
+                NavigationLink { ReleasesView(projectID: id, title: name) } label: { LinkRow(icon: "clock.arrow.circlepath", title: "Releases") }
+                NavigationLink { ConsoleView(projectID: id) } label: { LinkRow(icon: "terminal", title: "Console") }
+                NavigationLink { JSONScreen(title: "Usage", path: "/api/projects/\(id)/usage", refreshSeconds: 5) } label: { LinkRow(icon: "chart.xyaxis.line", title: "Live usage") }
+                SectionTitle("Code")
+                NavigationLink { CommitsView(projectID: id, title: name) } label: { LinkRow(icon: "arrow.triangle.branch", title: "Commits") }
+                NavigationLink { GitAccessView(projectID: id, slug: item.project.slug) } label: { LinkRow(icon: "key.viewfinder", title: "Git and webhook") }
+                NavigationLink { JSONScreen(title: "Dependencies", path: "/api/projects/\(id)/dependencies") } label: { LinkRow(icon: "shippingbox.and.arrow.backward", title: "Dependencies") }
+                SectionTitle("Data")
+                NavigationLink { FilesView(projectID: id, title: name) } label: { LinkRow(icon: "folder", title: "Files") }
+                NavigationLink { EnvVarsView(projectID: id, title: name) } label: { LinkRow(icon: "key.horizontal", title: "Environment") }
+                NavigationLink { BackupsView(projectID: id, title: name) } label: { LinkRow(icon: "externaldrive", title: "Backups") }
+                SectionTitle("Configure")
+                Button { editing = true } label: { LinkRow(icon: "pencil", title: "Edit app") }
+                NavigationLink { AppNetworkView(projectID: id) } label: { LinkRow(icon: "network", title: "Network and domains") }
+                NavigationLink { AppAccessView(scope: "project", id: id) } label: { LinkRow(icon: "person.2", title: "Who can access") }
+                NavigationLink { AppSettingsView(projectID: id, name: name) } label: { LinkRow(icon: "slider.horizontal.3", title: "Limits and more") }
             }
             .buttonStyle(.plain)
         }
+        .sheet(isPresented: $editing) { AppEditView(projectID: item.id) { await refresh() } }
         .navigationTitle(item.project.name)
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(

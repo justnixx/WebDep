@@ -106,8 +106,8 @@ struct APIClient {
         return data
     }
 
-    func get<T: Decodable>(_ type: T.Type, _ path: String, query: [URLQueryItem] = []) async throws -> T {
-        let data = try await send("GET", path, query: query)
+    func get<T: Decodable>(_ type: T.Type, _ path: String, query: [URLQueryItem] = [], method: String = "GET") async throws -> T {
+        let data = try await send(method, path, query: query)
         do {
             return try JSONCoding.decoder.decode(T.self, from: data)
         } catch {

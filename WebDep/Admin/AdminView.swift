@@ -12,6 +12,7 @@ struct AdminView: View {
                 NavigationLink { PanelStatusView() } label: { LinkRow(icon: "server.rack", title: "Panel") }
                 NavigationLink { UsersView() } label: { LinkRow(icon: "person.2.fill", title: "Users") }
                 NavigationLink { AuditView() } label: { LinkRow(icon: "list.bullet.rectangle", title: "Audit log") }
+                NavigationLink { GitConnectionsView() } label: { LinkRow(icon: "key.viewfinder", title: "Git connections") }
                 NavigationLink { NodesView() } label: { LinkRow(icon: "point.3.connected.trianglepath.dotted", title: "Nodes") }
             }
             .buttonStyle(.plain)

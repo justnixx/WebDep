@@ -4,6 +4,7 @@ struct OverviewView: View {
     @Environment(AppModel.self) private var model
     @State private var overview: Overview?
     @State private var error: String?
+    @State private var creating = false
 
     var body: some View {
         ScrollView {
@@ -49,6 +50,14 @@ struct OverviewView: View {
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("WebDep")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { creating = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("New app")
+                    .accessibilityIdentifier("apps.new")
+            }
+        }
+        .sheet(isPresented: $creating) { AppEditView(projectID: nil) { await load() } }
         .navigationDestination(for: Int.self) { id in
             if let item = overview?.projects.first(where: { $0.id == id }) {
                 AppDetailView(item: item)

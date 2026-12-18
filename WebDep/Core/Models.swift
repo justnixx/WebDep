@@ -319,3 +319,67 @@ struct DeploymentDetail: Decodable {
     let deployment: DeploymentItem
     let logs: [DBLogEntry]
 }
+
+// MARK: - App tools
+
+struct CommitItem: Decodable, Identifiable {
+    let sha: String
+    let shortSha: String
+    let author: String
+    let date: Int
+    let message: String
+    let live: Bool
+    let deployedBefore: Bool
+    var id: String { sha }
+}
+
+struct DeployKeyReply: Decodable { let publicKey: String }
+
+// MARK: - Access grants
+
+struct AccessView: Decodable {
+    let name: String
+    let catalog: [String]
+    let grantable: [String]
+    let users: [AccessUser]
+    let candidates: [AccessCandidate]
+}
+
+struct AccessUser: Decodable, Identifiable {
+    let id: Int
+    let username: String
+    let displayName: String
+    let powers: [String]
+    let viaAll: Bool
+    let editable: Bool
+    var title: String { displayName.isEmpty ? username : displayName }
+}
+
+struct AccessCandidate: Decodable, Identifiable {
+    let id: Int
+    let username: String
+    let displayName: String
+    var title: String { displayName.isEmpty ? username : displayName }
+}
+
+// MARK: - Git connections
+
+struct GitCredential: Decodable, Identifiable {
+    let id: Int
+    let label: String
+    let tokenHint: String
+    let githubLogin: String
+    let createdAt: Int
+    let lastUsedAt: Int?
+    let projects: [String]
+}
+
+struct GithubRepo: Decodable, Identifiable {
+    let fullName: String
+    let cloneUrl: String
+    let `private`: Bool
+    let defaultBranch: String?
+    let tokenLabel: String?
+    let credentialId: Int?
+    var id: String { fullName }
+}
