@@ -63,7 +63,7 @@ struct APIClient {
         _ method: String,
         _ path: String,
         query: [URLQueryItem] = [],
-        body: [String: String]? = nil,
+        body: [String: Any]? = nil,
         csrf: String? = nil
     ) throws -> URLRequest {
         guard var parts = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false) else {
@@ -89,7 +89,7 @@ struct APIClient {
         _ method: String,
         _ path: String,
         query: [URLQueryItem] = [],
-        body: [String: String]? = nil,
+        body: [String: Any]? = nil,
         csrf: String? = nil
     ) async throws -> Data {
         let req = try makeRequest(method, path, query: query, body: body, csrf: csrf)
@@ -105,6 +105,15 @@ struct APIClient {
 
     func get<T: Decodable>(_ type: T.Type, _ path: String, query: [URLQueryItem] = []) async throws -> T {
         let data = try await send("GET", path, query: query)
+        do {
+            return try JSONCoding.decoder.decode(T.self, from: data)
+        } catch {
+            throw APIError(status: 0, message: "The panel sent something this app version does not understand.")
+        }
+    }
+
+    func postDecoded<T: Decodable>(_ type: T.Type, _ path: String, body: [String: Any]) async throws -> T {
+        let data = try await send("POST", path, body: body)
         do {
             return try JSONCoding.decoder.decode(T.self, from: data)
         } catch {

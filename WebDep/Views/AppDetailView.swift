@@ -126,6 +126,17 @@ struct AppDetailView: View {
                 NavigationLink { BackupsView(projectID: item.id, title: item.project.name) } label: {
                     LinkRow(icon: "externaldrive", title: "Backups")
                 }
+                NavigationLink { EnvVarsView(projectID: item.id, title: item.project.name) } label: {
+                    LinkRow(icon: "key.horizontal", title: "Environment")
+                }
+                NavigationLink { ReleasesView(projectID: item.id, title: item.project.name) } label: {
+                    LinkRow(icon: "clock.arrow.circlepath", title: "Releases")
+                }
+                NavigationLink {
+                    AppSettingsView(projectID: item.id, name: item.project.name)
+                } label: {
+                    LinkRow(icon: "slider.horizontal.3", title: "Settings")
+                }
             }
             .buttonStyle(.plain)
         }

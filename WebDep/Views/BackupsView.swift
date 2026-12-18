@@ -7,10 +7,14 @@ struct BackupsView: View {
     @State private var backups: [BackupItem]?
     @State private var error: String?
     @State private var starting = false
+    @State private var notice: String?
+    @State private var pendingRestore: BackupItem?
+    @State private var pendingDelete: BackupItem?
 
     var body: some View {
         Screen {
             if let error { ErrorBanner(text: error) }
+            if let notice { NoticeBanner(text: notice) }
             Button { startBackup() } label: {
                 Label("Back up now", systemImage: "externaldrive.badge.plus")
             }
@@ -18,7 +22,26 @@ struct BackupsView: View {
             .disabled(starting)
             if let backups, !backups.isEmpty {
                 VStack(spacing: 10) {
-                    ForEach(backups) { item in Card { BackupRow(backup: item) } }
+                    ForEach(backups) { item in
+                        Card {
+                            HStack(alignment: .top) {
+                                BackupRow(backup: item)
+                                if item.status == "complete" {
+                                    Menu {
+                                        Button { pendingRestore = item } label: { Label("Restore", systemImage: "arrow.counterclockwise") }
+                                        Button { setLock(item, !item.locked) } label: {
+                                            Label(item.locked ? "Unlock" : "Lock", systemImage: item.locked ? "lock.open" : "lock")
+                                        }
+                                        if !item.locked {
+                                            Button(role: .destructive) { pendingDelete = item } label: { Label("Delete", systemImage: "trash") }
+                                        }
+                                    } label: {
+                                        Image(systemName: "ellipsis.circle").foregroundStyle(.secondary).padding(.leading, 6)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else if backups != nil {
                 Card { Text("No backups yet.").foregroundStyle(.secondary) }
@@ -26,6 +49,16 @@ struct BackupsView: View {
         }
         .navigationTitle("\(title) backups")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Restore this backup?", isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }), titleVisibility: .visible) {
+            if let b = pendingRestore { Button("Restore", role: .destructive) { restore(b) } }
+        } message: {
+            Text("This replaces the app's files and environment with the backup. An undo copy is kept for a day.")
+        }
+        .confirmationDialog("Delete this backup?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
+            if let b = pendingDelete { Button("Delete", role: .destructive) { remove(b) } }
+        } message: {
+            Text("This cannot be undone.")
+        }
         .refreshable { await load() }
         .overlay { if backups == nil && error == nil { ProgressView() } }
         .task {
@@ -44,7 +77,46 @@ struct BackupsView: View {
             backups = try await model.call { try await $0.get([BackupItem].self, "/api/projects/\(id)/backups") }
             error = nil
         } catch {
-            if !(error is CancellationError) { self.error = error.localizedDescription }
+            self.error = describe(error) ?? self.error
+        }
+    }
+
+    private func restore(_ b: BackupItem) {
+        Task {
+            guard await model.authenticate(reason: "Restore \(title)") else { return }
+            do {
+                let id = projectID
+                try await model.call { try await $0.send("POST", "/api/projects/\(id)/backups/restore", body: ["backupId": b.id]) }
+                notice = "Restore started. The app restarts when it finishes."
+                error = nil
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    private func setLock(_ b: BackupItem, _ locked: Bool) {
+        Task {
+            do {
+                let id = projectID
+                try await model.call { try await $0.send("PUT", "/api/projects/\(id)/backups/\(b.id)/lock", body: ["locked": locked]) }
+                await load()
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    private func remove(_ b: BackupItem) {
+        Task {
+            guard await model.authenticate(reason: "Delete a backup of \(title)") else { return }
+            do {
+                let id = projectID
+                try await model.call { try await $0.send("DELETE", "/api/projects/\(id)/backups/\(b.id)") }
+                await load()
+            } catch {
+                self.error = describe(error)
+            }
         }
     }
 

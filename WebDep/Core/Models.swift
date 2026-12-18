@@ -237,3 +237,44 @@ func formatBytes(_ value: Double?) -> String {
     guard let value, value >= 0 else { return "–" }
     return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .file)
 }
+
+// MARK: - App management
+
+struct EnvVarItem: Decodable, Identifiable {
+    let key: String
+    let value: String
+    let isSecret: Bool
+    var id: String { key }
+}
+
+struct RevealedEnv: Decodable {
+    let values: [String: String]
+}
+
+struct ReleaseItem: Decodable, Identifiable {
+    let id: Int
+    let sha: String
+    let shortSha: String
+    let message: String?
+    let author: String?
+    let status: String
+    let buildStatus: String?
+    let healthStatus: String?
+    let createdAt: Int
+    let deployedAt: Int?
+
+    var isCurrent: Bool { status == "active" || status == "live" || status == "current" }
+}
+
+/// The few fields of a project the settings screen edits. Limits of 0 mean "unlimited".
+struct ProjectSettings: Decodable {
+    let id: Int
+    let name: String
+    let appStatus: String?
+    let cpuLimit: Int?
+    let memoryLimitMb: Int?
+    let diskLimitMb: Int?
+    let backupLimit: Int?
+
+    var inMaintenance: Bool { appStatus == "maintenance" }
+}
