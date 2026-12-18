@@ -14,48 +14,74 @@ struct ConnectView: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if mfaToken == nil {
-                    Section("Panel") {
-                        TextField("Panel address", text: $address)
-                            .textInputAutocapitalization(.never)
-                            .keyboardType(.URL)
-                            .autocorrectionDisabled()
-                    }
-                    Section("Account") {
-                        TextField("Username", text: $username)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Password", text: $password)
-                    }
-                } else {
-                    Section("Two-factor code") {
-                        TextField("Code", text: $code)
-                            .keyboardType(.numbersAndPunctuation)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    } footer: {
-                        Text("Enter the code from your authenticator app, or a recovery code.")
-                    }
+        ScrollView {
+            VStack(spacing: 22) {
+                VStack(spacing: 10) {
+                    Image("Logo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 88, height: 88)
+                        .shadow(color: Brand.blue.opacity(0.35), radius: 18, y: 8)
+                    Text("WebDep").font(.largeTitle.bold())
+                    Text(mfaToken == nil ? "Connect to your panel" : "Two-factor verification")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let error {
-                    Section { Text(error).foregroundStyle(.red) }
-                }
-                Section {
-                    Button(action: submit) {
-                        HStack {
-                            Text(mfaToken == nil ? "Connect" : "Verify")
-                            if busy { Spacer(); ProgressView() }
+                .padding(.top, 48)
+
+                VStack(spacing: 12) {
+                    if mfaToken == nil {
+                        FieldBox(icon: "globe") {
+                            TextField("Panel address", text: $address)
+                                .textInputAutocapitalization(.never)
+                                .keyboardType(.URL)
+                                .autocorrectionDisabled()
                         }
+                        FieldBox(icon: "person") {
+                            TextField("Username", text: $username)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+                        FieldBox(icon: "lock") {
+                            SecureField("Password", text: $password)
+                        }
+                    } else {
+                        FieldBox(icon: "number") {
+                            TextField("Code", text: $code)
+                                .keyboardType(.numbersAndPunctuation)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+                        Text("Enter the code from your authenticator app, or a recovery code.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .disabled(busy || !canSubmit)
-                } footer: {
-                    Text("Your password is used once to pair this device and is never stored. Revoke the device any time from the panel's sessions list.")
                 }
+
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                Button(action: submit) {
+                    HStack(spacing: 8) {
+                        if busy { ProgressView().tint(.white) }
+                        Text(mfaToken == nil ? "Connect" : "Verify")
+                    }
+                }
+                .buttonStyle(BrandButtonStyle())
+                .disabled(busy || !canSubmit)
+
+                Text("Your password is used once to pair this device and is never stored. Revoke the device any time from the panel's sessions list.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 8)
             }
-            .navigationTitle("Connect to WebDep")
+            .padding(.horizontal, 20)
+            .padding(.bottom, 32)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
     }
 
     private var canSubmit: Bool {
