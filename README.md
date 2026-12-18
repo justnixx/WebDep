@@ -11,6 +11,8 @@ xcodegen            # creates WebDep.xcodeproj from project.yml
 open WebDep.xcodeproj
 ```
 
+To keep your signing team across `xcodegen` runs, copy `Local.xcconfig.example` to `Local.xcconfig` (gitignored) and set `DEVELOPMENT_TEAM`.
+
 In Xcode: select the **WebDep** target, then *Signing & Capabilities*, choose your team, and run on
 your iPhone. Change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml` if `dev.webdep.app` is taken.
 Run the tests with Cmd+U.

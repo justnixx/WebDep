@@ -1,0 +1,2 @@
+// Shared build settings. Machine-specific values (signing team) live in Local.xcconfig, which is gitignored.
+#include? "Local.xcconfig"
