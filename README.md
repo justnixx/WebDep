@@ -12,6 +12,9 @@ Host websites, backend services and databases on your own servers, from one simp
 
 </div>
 
+> [!IMPORTANT]
+> **This is the `develop` branch: the beta channel.** Every push publishes a [pre-release](https://github.com/justnixx/WebDep/releases) (`vX.Y.Z-beta.N`) that may contain unfinished work. For a server you depend on, use the stable [`main`](../../tree/main) branch.
+
 ## What you get
 
 - **Deploy from Git** with live build stages, health checks and one-click rollback.
@@ -80,6 +83,24 @@ git clone https://github.com/justnixx/WebDep.git webdep && cd webdep && sudo ./s
 | `--uninstall` | Stop and remove the services; your files stay |
 
 </details>
+
+## Try the beta
+
+Install as usual, then in the panel open **Admin Panel › Platform Settings** and set the release channel to **Beta**. **Update Fleet** then offers beta releases. Switch back to **Stable** at any time; you move to the next stable release when it is newer than your beta.
+
+To build from source instead, clone this branch:
+
+```bash
+git clone --branch develop https://github.com/justnixx/WebDep.git webdep && cd webdep && sudo ./start.sh --service
+```
+
+Report problems with the beta in [issues](https://github.com/justnixx/WebDep/issues) and include the version shown in the panel footer.
+
+## Contributing to this branch
+
+- Open pull requests against `develop`. CI runs the tests, frontend checks and release builds, and never publishes from a pull request.
+- A push to `develop` publishes the next beta. Add `[skip ci]` to documentation-only commits.
+- When a beta is ready, `develop` is promoted to `main` and becomes a stable release. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Branches
 
