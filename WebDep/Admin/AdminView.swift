@@ -8,20 +8,31 @@ struct AdminView: View {
 
     var body: some View {
         Screen {
-            VStack(spacing: 10) {
-                NavigationLink { MyAccountView() } label: { LinkRow(icon: "person.crop.circle", title: "My account") }
-                NavigationLink { PanelStatusView() } label: { LinkRow(icon: "server.rack", title: "Panel") }
-                NavigationLink { RequestsView() } label: { LinkRow(icon: "person.badge.clock", title: "Account requests") }
+            VStack(alignment: .leading, spacing: Spacing.s + 2) {
+                Text("Server").appText(.subheadStrong).foregroundStyle(.secondary)
+                NavigationLink { PanelStatusView() } label: { LinkRow(icon: "server.rack", title: "Panel", subtitle: "Updates, settings, backups") }
+                Text("People").appText(.subheadStrong).foregroundStyle(.secondary).padding(.top, Spacing.s)
                 NavigationLink { UsersView() } label: { LinkRow(icon: "person.2.fill", title: "Users") }
-                NavigationLink { AuditView() } label: { LinkRow(icon: "list.bullet.rectangle", title: "Audit log") }
-                NavigationLink { GitConnectionsView() } label: { LinkRow(icon: "key.viewfinder", title: "Git connections") }
-                NavigationLink { ModulesView() } label: { LinkRow(icon: "square.stack.3d.up", title: "Modules") }
-                NavigationLink { NodesView() } label: { LinkRow(icon: "point.3.connected.trianglepath.dotted", title: "Nodes") }
+                NavigationLink { RequestsView() } label: { LinkRow(icon: "person.badge.clock", title: "Account requests") }
+                NavigationLink { AuditView() } label: { LinkRow(icon: "list.bullet.rectangle", title: "Activity") }
+                Text("You").appText(.subheadStrong).foregroundStyle(.secondary).padding(.top, Spacing.s)
+                NavigationLink { MyAccountView() } label: { LinkRow(icon: "person.crop.circle", title: "My account", subtitle: "Password, sessions, two-factor") }
+                DisclosureGroup("Advanced") {
+                    VStack(spacing: Spacing.s + 2) {
+                        NavigationLink { ModulesView() } label: { LinkRow(icon: "square.stack.3d.up", title: "Modules") }
+                        NavigationLink { GitConnectionsView() } label: { LinkRow(icon: "key.viewfinder", title: "Git connections") }
+                    }
+                    .padding(.top, Spacing.s)
+                }
+                .appText(.subheadStrong)
+                .padding(Spacing.m + Spacing.xxs)
+                .background(Color.surfaceCard, in: RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
+                .padding(.top, Spacing.s)
             }
             .buttonStyle(.plain)
 
-            Card {
-                VStack(alignment: .leading, spacing: 10) {
+            BentoTile {
+                VStack(alignment: .leading, spacing: Spacing.s + 2) {
                     InfoRow(label: "Connected to", value: model.serverURL?.host ?? "")
                     InfoRow(label: "This device", value: model.deviceName)
                 }

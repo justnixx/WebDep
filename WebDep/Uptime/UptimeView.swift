@@ -12,20 +12,36 @@ struct UptimeView: View {
         ("Databases", ["database"]),
     ]
 
+    private var average: Double? {
+        let v = (targets ?? []).compactMap(\.uptime24h)
+        return v.isEmpty ? nil : v.reduce(0, +) / Double(v.count)
+    }
+
+    private var downCount: Int { (targets ?? []).filter { $0.state == "down" }.count }
+
     var body: some View {
         Screen {
             if let error { ErrorBanner(text: error) }
+            if let targets, !targets.isEmpty {
+                BentoTile(title: "Last 24 hours", icon: "waveform.path.ecg") {
+                    HStack(alignment: .firstTextBaseline) {
+                        BigNumber(value: average.map { percentText($0) } ?? "–")
+                        Spacer()
+                        StatusPill(text: downCount == 0 ? "All up" : "\(downCount) down", state: downCount == 0 ? .good : .bad)
+                    }
+                }
+            }
             ForEach(Self.groups, id: \.title) { group in
                 let rows = (targets ?? []).filter { group.kinds.contains($0.kind) }
                 if !rows.isEmpty {
-                    VStack(spacing: 10) {
-                        SectionTitle(group.title)
-                        ForEach(rows) { row in Card { UptimeRow(target: row) } }
+                    VStack(alignment: .leading, spacing: Spacing.s + 2) {
+                        Text(group.title).appText(.subheadStrong).foregroundStyle(.secondary)
+                        ForEach(rows) { row in BentoTile { UptimeRow(target: row) } }
                     }
                 }
             }
             if let targets, targets.isEmpty {
-                Card { Text("Nothing is monitored yet.").foregroundStyle(.secondary) }
+                EmptyStateView(title: "Nothing is monitored yet", icon: "waveform.path.ecg", message: "Apps and servers show up here once they exist.")
             }
         }
         .navigationTitle("Uptime")
@@ -49,40 +65,50 @@ struct UptimeView: View {
     }
 }
 
+func percentText(_ value: Double) -> String {
+    value >= 99.995 || value == 0 ? String(format: "%.0f%%", value) : String(format: "%.1f%%", value)
+}
+
 struct UptimeRow: View {
     let target: UptimeTarget
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Circle().fill(stateColor).frame(width: 10, height: 10)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(target.name)
-                    Text(target.sub).appText(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Spacing.s + 2) {
+            HStack(spacing: Spacing.s) {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    Text(target.name).appText(.bodyMedium)
+                    Text(target.sub).appText(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(percent(target.uptime24h)).appText(.subheadNumeric)
-                    Text("30d \(percent(target.uptime30d))").appText(.micro).foregroundStyle(.secondary)
-                }
+                Spacer(minLength: Spacing.s)
+                StatusPill(text: stateText, state: pillState)
             }
             UptimeBar(slots: target.bar)
+            HStack {
+                Text(target.uptime24h.map { "\(percentText($0)) today" } ?? "No data yet").appText(.caption)
+                Spacer()
+                Text(target.uptime30d.map { "\(percentText($0)) over 30 days" } ?? "").appText(.caption).foregroundStyle(.secondary)
+            }
         }
-        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 
-    private var stateColor: Color {
+    private var stateText: String {
         switch target.state {
-        case "up": .green
-        case "down": .red
-        case "maintenance": .orange
-        default: .gray
+        case "up": "Up"
+        case "down": "Down"
+        case "maintenance": "Maintenance"
+        case "stopped": "Stopped"
+        default: "Checking"
         }
     }
 
-    private func percent(_ value: Double?) -> String {
-        guard let value else { return "–" }
-        return value >= 99.995 || value == 0 ? String(format: "%.0f%%", value) : String(format: "%.2f%%", value)
+    private var pillState: StatusPill.State {
+        switch target.state {
+        case "up": .good
+        case "down": .bad
+        case "maintenance", "stopped": .warn
+        default: .idle
+        }
     }
 }
 
@@ -92,9 +118,9 @@ struct UptimeBar: View {
     var body: some View {
         HStack(spacing: 1) {
             ForEach(Array(slots.enumerated()), id: \.offset) { _, value in
-                RoundedRectangle(cornerRadius: 1.5)
+                RoundedRectangle(cornerRadius: 2)
                     .fill(color(value))
-                    .frame(height: 14)
+                    .frame(height: 22)
             }
         }
         .accessibilityHidden(true)

@@ -11,8 +11,8 @@ struct NodesView: View {
                 VStack(spacing: 10) {
                     ForEach(nodes) { node in
                         NavigationLink { NodeDetailView(node: node) } label: {
-                        Card {
-                            VStack(alignment: .leading, spacing: 10) {
+                        BentoTile {
+                            VStack(alignment: .leading, spacing: Spacing.s + 2) {
                                 HStack(spacing: 12) {
                                     IconTile(
                                         systemName: node.isLocal ? "house.fill" : "server.rack",
@@ -23,7 +23,7 @@ struct NodesView: View {
                                             .appText(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    Badge(text: node.status.capitalized, tint: node.status == "online" ? .green : .gray)
+                                    StatusPill(text: node.status == "online" ? "Online" : node.status.capitalized, state: node.status == "online" ? .good : .idle)
                                 }
                                 if let m = node.metrics {
                                     HStack(spacing: 8) {
@@ -47,7 +47,7 @@ struct NodesView: View {
                 NavigationLink { EnrollTokensView() } label: { Image(systemName: "plus") }.accessibilityLabel("Add a node")
             }
         }
-        .navigationTitle("Nodes")
+        .navigationTitle("Servers")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task {

@@ -9,7 +9,7 @@ struct Card<Content: View>: View {
         content
             .padding(Spacing.m + Spacing.xxs)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.surfaceCard, in: RoundedRectangle(cornerRadius: Radius.l, style: .continuous))
+            .background(Color.surfaceCard, in: RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
     }
 }
 
