@@ -39,14 +39,14 @@ struct LockView: View {
 struct MainTabs: View {
     var body: some View {
         TabView {
-            NavigationStack { OverviewView() }
-                .tabItem { Label("Apps", systemImage: "square.stack.3d.up") }
-            NavigationStack { DatabasesView() }
-                .tabItem { Label("Databases", systemImage: "cylinder.split.1x2") }
+            NavigationStack { HomeView() }
+                .tabItem { Label("Home", systemImage: "square.grid.2x2") }
             NavigationStack { UptimeView() }
                 .tabItem { Label("Uptime", systemImage: "waveform.path.ecg") }
+            NavigationStack { NodesView() }
+                .tabItem { Label("Servers", systemImage: "server.rack") }
             NavigationStack { AdminView() }
-                .tabItem { Label("Admin", systemImage: "gearshape.2") }
+                .tabItem { Label("Admin", systemImage: "gearshape") }
         }
         .tint(Brand.blue)
     }

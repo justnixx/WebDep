@@ -1,55 +1,42 @@
 import SwiftUI
 
-struct OverviewView: View {
+/// Navigation value for an app, so it never clashes with other `Int` destinations.
+struct AppRoute: Hashable { let id: Int }
+
+struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var overview: Overview?
+    @State private var databases: [ManagedDB] = []
+    @State private var nodes: [ClusterNodeInfo] = []
     @State private var error: String?
     @State private var creating = false
+    private let history = MetricHistory.shared
+
+    private var projects: [OverviewProject] { overview?.projects ?? [] }
+    private var stopped: [OverviewProject] { projects.filter { !$0.app.running } }
+    private var local: ClusterNodeInfo? { nodes.first(where: \.isLocal) ?? nodes.first }
+
+    private var running: Int { projects.count - stopped.count + databases.filter(\.isRunning).count }
+    private var total: Int { projects.count + databases.count }
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 18) {
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .appText(.footnote).foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: Spacing.s + 2) {
+                if let error { ErrorBanner(text: error) }
+                healthTile
+                HStack(spacing: Spacing.s + 2) { loadTile; memoryTile }
+                    .fixedSize(horizontal: false, vertical: true)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.s + 2), GridItem(.flexible())], spacing: Spacing.s + 2) {
+                    ForEach(Kind.allCases) { kind in kindTile(kind) }
                 }
-                if let summary = overview?.summary {
-                    HStack(spacing: 12) {
-                        StatTile(title: "Running", value: "\(summary.runningWorkloadsCount ?? 0)/\(summary.totalWorkloadsCount ?? 0)", icon: "play.circle.fill", tint: .green)
-                        if let mem = summary.totalManagedMemoryFormatted {
-                            StatTile(title: "Memory", value: mem, icon: "memorychip", tint: Brand.blue)
-                        }
-                        if let cpu = summary.totalManagedCpu {
-                            StatTile(title: "CPU", value: String(format: "%.1f%%", cpu), icon: "cpu", tint: Brand.cyan)
-                        }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Apps").appText(.title)
-                    if let projects = overview?.projects, !projects.isEmpty {
-                        ForEach(projects) { item in
-                            NavigationLink(value: item.project.id) {
-                                Card {
-                                    HStack {
-                                        AppRow(item: item)
-                                        Spacer()
-                                        Image(systemName: "chevron.right").appText(.footnoteStrong).foregroundStyle(.tertiary)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    } else if overview != nil {
-                        Card { Text("No apps yet.").foregroundStyle(.secondary) }
-                    }
-                }
+                if !stopped.isEmpty { attention }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, Spacing.l)
+            .padding(.vertical, Spacing.s)
         }
-        .background(Color(.systemGroupedBackground))
-        .navigationTitle("WebDep")
+        .scrollIndicators(.hidden)
+        .background(Color.surfaceScreen.ignoresSafeArea())
+        .navigationTitle("Home")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { creating = true } label: { Image(systemName: "plus") }
@@ -58,15 +45,15 @@ struct OverviewView: View {
             }
         }
         .sheet(isPresented: $creating) { AppEditView(projectID: nil) { await load() } }
-        .navigationDestination(for: Int.self) { id in
-            if let item = overview?.projects.first(where: { $0.id == id }) {
-                AppDetailView(item: item)
-            }
+        .navigationDestination(for: AppRoute.self) { route in
+            if let item = projects.first(where: { $0.id == route.id }) { AppDetailView(item: item) }
+        }
+        .navigationDestination(for: Kind.self) { kind in
+            if kind == .database { DatabasesView() } else { KindListView(kind: kind, projects: projects) }
         }
         .refreshable { await load() }
         .overlay { if overview == nil && error == nil { ProgressView() } }
         .task {
-            // Refresh while the screen is visible; SwiftUI cancels this when it goes away.
             while !Task.isCancelled {
                 await load()
                 try? await Task.sleep(for: .seconds(10))
@@ -74,34 +61,119 @@ struct OverviewView: View {
         }
     }
 
-    private func load() async {
-        do {
-            overview = try await model.call { try await $0.get(Overview.self, "/api/overview") }
-            error = nil
-        } catch {
-            if !(error is CancellationError) { self.error = error.localizedDescription }
-        }
-    }
-}
-
-
-struct AppRow: View {
-    let item: OverviewProject
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Circle().fill(item.app.running ? Color.green : Color.gray).frame(width: 10, height: 10)
-                .shadow(color: item.app.running ? .green.opacity(0.6) : .clear, radius: 4)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.project.name).appText(.body)
-                Text(subtitle).appText(.caption).foregroundStyle(.secondary)
+    private var healthTile: some View {
+        BentoTile {
+            HStack(spacing: Spacing.m + 2) {
+                RingGauge(fraction: total == 0 ? 0 : Double(running) / Double(total),
+                          tint: running == total ? .statusSuccess : .statusWarning, label: "\(running)/\(total)")
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    Text(total == 0 ? "Nothing here yet" : (running == total ? "All running" : "\(running) of \(total) running")).appText(.headline)
+                    Text(stopped.isEmpty ? "Nothing needs you" : "\(stopped.count) \(stopped.count == 1 ? "app needs" : "apps need") you")
+                        .appText(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
             }
         }
     }
 
-    private var subtitle: String {
-        var parts = [item.app.running ? "Running" : (item.project.appStatus ?? "Stopped").capitalized]
-        if let domain = item.project.domains?.first { parts.append(domain) }
-        return parts.joined(separator: " · ")
+    private var loadTile: some View {
+        BentoTile(title: "Server load", icon: "cpu") {
+            BigNumber(value: local?.metrics?.cpuPct.map { String(format: "%.0f", $0) } ?? "–", unit: "%")
+            LineSpark(values: history.series("node.cpu"), ceiling: 100, height: 34)
+        }
+    }
+
+    private var memoryTile: some View {
+        let used = local?.metrics?.memUsed, total = local?.metrics?.memTotal
+        let frac = (total ?? 0) > 0 ? (used ?? 0) / (total ?? 1) : 0
+        return BentoTile(title: "Memory", icon: "memorychip") {
+            BigNumber(value: used.map { formatBytes($0) } ?? "–")
+            Spacer(minLength: 0)
+            LevelBar(fraction: frac, tint: frac > 0.85 ? .statusWarning : Brand.blue)
+            if let total { Text("of \(formatBytes(total))").appText(.micro).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func count(_ kind: Kind) -> Int {
+        kind == .database ? databases.count : projects.filter { Kind(project: $0.project) == kind }.count
+    }
+
+    private func stoppedCount(_ kind: Kind) -> Int {
+        kind == .database ? databases.filter { !$0.isRunning }.count : stopped.filter { Kind(project: $0.project) == kind }.count
+    }
+
+    private func kindTile(_ kind: Kind) -> some View {
+        let n = count(kind), off = stoppedCount(kind)
+        return NavigationLink(value: kind) {
+            BentoTile(title: LocalizedStringKey(kind.title), icon: kind.icon) {
+                BigNumber(value: String(n))
+                Text(n == 0 ? "None yet" : (off == 0 ? "All running" : "\(off) stopped"))
+                    .appText(.caption).foregroundStyle(off == 0 ? Color.secondary : Color.statusWarning)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.kind.\(kind.rawValue)")
+    }
+
+    private var attention: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Text("Needs you").appText(.subheadStrong).foregroundStyle(.secondary).padding(.top, Spacing.s)
+            ForEach(stopped) { item in
+                NavigationLink(value: AppRoute(id: item.id)) { AppListRow(item: item) }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func load() async {
+        do {
+            overview = try await model.call { try await $0.get(Overview.self, "/api/overview") }
+            databases = (try? await model.call { try await $0.get([ManagedDB].self, "/api/databases") }) ?? databases
+            nodes = (try? await model.call { try await $0.get([ClusterNodeInfo].self, "/api/cluster/nodes") }) ?? nodes
+            history.record("node.cpu", local?.metrics?.cpuPct)
+            for p in overview?.projects ?? [] { history.record("app.cpu.\(p.id)", p.app.cpuPct) }
+            error = nil
+        } catch {
+            if !(error is CancellationError) { self.error = describe(error) }
+        }
+    }
+}
+
+struct KindListView: View {
+    let kind: Kind
+    let projects: [OverviewProject]
+
+    var body: some View {
+        let items = projects.filter { Kind(project: $0.project) == kind }
+        Screen {
+            if items.isEmpty {
+                EmptyStateView(title: "No \(kind.title.lowercased()) yet", icon: kind.icon, message: "Tap + on Home to add one.")
+            } else {
+                VStack(spacing: Spacing.s + 2) {
+                    ForEach(items) { item in
+                        NavigationLink(value: AppRoute(id: item.id)) { AppListRow(item: item) }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .navigationTitle(kind.title)
+    }
+}
+
+struct AppListRow: View {
+    let item: OverviewProject
+    private let history = MetricHistory.shared
+
+    var body: some View {
+        BentoTile {
+            HStack(spacing: Spacing.m) {
+                IconTile(systemName: Kind(project: item.project).icon, tint: item.app.running ? Brand.blue : .gray)
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    Text(item.project.name).appText(.bodyMedium)
+                    Text(item.project.domains?.first ?? Kind(project: item.project).singular).appText(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                StatusPill(text: item.app.running ? "Running" : "Stopped", state: item.app.running ? .good : .warn)
+            }
+        }
     }
 }
