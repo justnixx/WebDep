@@ -52,10 +52,11 @@ struct NodeLiveSection: View {
                 }
             }
             if let c = monitor?.cache, let rate = c.hitRatePct {
-                BentoTile(title: "Cache", icon: "bolt") {
-                    BigNumber(value: String(format: "%.0f", rate), unit: "% hit rate")
+                BentoTile(title: "Panel cache", icon: "bolt") {
+                    BigNumber(value: String(format: "%.0f", rate), unit: "% answered from memory")
                     LevelBar(fraction: rate / 100, tint: .statusSuccess)
-                    Text("\(c.hits ?? 0) hits, \(c.misses ?? 0) misses").appText(.caption).foregroundStyle(.secondary)
+                    Text("\((c.hits ?? 0).formatted()) answered from memory, \((c.misses ?? 0).formatted()) read from the database").appText(.caption).foregroundStyle(.secondary)
+                    Text("The panel keeps recent answers for a few seconds so busy screens load fast. A low number is normal: answers expire quickly and are dropped whenever something changes.").appText(.caption).foregroundStyle(.tertiary)
                 }
             }
         }
