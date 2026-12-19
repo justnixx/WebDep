@@ -74,7 +74,14 @@ final class AppModel {
 
     /// Face ID or Touch ID, falling back to the device passcode. A phone with no passcode set
     /// cannot prompt, so it passes without one.
+    /// Dialogs on screen. Face ID is asked only once they are gone: a prompt that appears while a
+    /// dialog is closing gets cancelled by the system, which looked like a failed action.
+    var dialogDepth = 0
+
     func authenticate(reason: String) async -> Bool {
+        var waited = 0
+        while dialogDepth > 0 && waited < 40 { try? await Task.sleep(for: .milliseconds(50)); waited += 1 }
+        if waited > 0 { try? await Task.sleep(for: .milliseconds(150)) }
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return true }

@@ -57,11 +57,12 @@ private struct DialogButtonBody: View {
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .contentShape(Rectangle())
-            // Closes the dialog after the button's own action has run.
-            .simultaneousGesture(TapGesture().onEnded {
-                guard enabled else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { dismiss() }
-            })
+            // Closes the dialog when the finger lifts, after the button's own action has run.
+            // (A tap gesture here would swallow the button's action, so this watches the press.)
+            .onChange(of: configuration.isPressed) { was, now in
+                guard was, !now, enabled else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { dismiss() }
+            }
     }
 
     private func fill(_ role: ButtonRole?) -> Color {
@@ -90,6 +91,7 @@ private struct DialogCard<Actions: View, Message: View>: View {
     @ViewBuilder var message: Message
     let close: () -> Void
     @State private var shown = false
+    @Environment(AppModel.self) private var model
 
     /// Fades the card out first, then lets the system remove the (clear) cover.
     private func finish() {
@@ -131,7 +133,11 @@ private struct DialogCard<Actions: View, Message: View>: View {
             .environment(\.dialogDismiss, finish)
             .accessibilityAddTraits(.isModal)
         }
-        .onAppear { withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { shown = true } }
+        .onAppear {
+            model.dialogDepth += 1
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { shown = true }
+        }
+        .onDisappear { model.dialogDepth = max(0, model.dialogDepth - 1) }
     }
 }
 
