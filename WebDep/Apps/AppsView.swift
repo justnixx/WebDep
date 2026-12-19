@@ -152,11 +152,18 @@ struct KindListView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { creating = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("New \(kind.singular.lowercased())")
+                    .accessibilityLabel(kind == .game ? "New game server" : "New \(kind.singular.lowercased())")
                     .accessibilityIdentifier("kind.new")
             }
         }
-        .sheet(isPresented: $creating) { AppEditView(projectID: nil, initialKind: kind) { await reload() } }
+        .sheet(isPresented: $creating) {
+            switch kind {
+            case .website: NewWebsiteView { await reload() }
+            case .service: NewServiceView { await reload() }
+            case .game: NewGameView { await reload() }
+            case .database: EmptyView()
+            }
+        }
     }
 }
 
