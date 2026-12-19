@@ -60,6 +60,18 @@ final class AppModel {
         if isSignedIn { isLocked = true }
     }
 
+    /// Coming back within this time skips Face ID and keeps the screen you were on.
+    static let lockGrace: TimeInterval = 10 * 60
+    private var backgroundedAt: Date?
+
+    func didEnterBackground() { backgroundedAt = Date() }
+
+    func didBecomeActive() {
+        defer { backgroundedAt = nil }
+        guard let left = backgroundedAt else { return }
+        if Date().timeIntervalSince(left) > Self.lockGrace { lock() }
+    }
+
     /// Face ID or Touch ID, falling back to the device passcode. A phone with no passcode set
     /// cannot prompt, so it passes without one.
     func authenticate(reason: String) async -> Bool {

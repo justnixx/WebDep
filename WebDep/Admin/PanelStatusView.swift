@@ -73,24 +73,24 @@ struct PanelStatusView: View {
         }
         .navigationTitle("Platform Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Switch to the \(pendingChannel ?? "") channel?", isPresented: Binding(get: { pendingChannel != nil }, set: { if !$0 { pendingChannel = nil } }), titleVisibility: .visible) {
+        .confirmAlert("Switch to the \(pendingChannel ?? "") channel?", isPresented: Binding(get: { pendingChannel != nil }, set: { if !$0 { pendingChannel = nil } }), titleVisibility: .visible) {
             if let c = pendingChannel { Button("Switch to \(c)") { setChannel(c) } }
         } message: {
             Text(pendingChannel == "beta" ? "Beta builds come from the develop branch and may be unstable." : "Stable releases come from the main branch. Nothing is downgraded automatically.")
         }
-        .confirmationDialog("Install the update?", isPresented: $confirmUpdate, titleVisibility: .visible) {
+        .confirmAlert("Install the update?", isPresented: $confirmUpdate, titleVisibility: .visible) {
             Button("Install and restart") { install() }
         } message: {
             Text("The panel restarts when the update finishes.")
         }
-        .confirmationDialog("Update the panel and every connected node?", isPresented: $confirmFleet, titleVisibility: .visible) {
+        .confirmAlert("Update the panel and every connected node?", isPresented: $confirmFleet, titleVisibility: .visible) {
             Button("Update everything", role: .destructive) {
                 guarded("Update every node", { try await model.call { try await $0.send("POST", "/api/cluster/fleet-update") } }, done: "Fleet update started.")
             }
         } message: {
             Text("Nodes restart as they update.")
         }
-        .confirmationDialog("Restart the panel?", isPresented: $confirmRestart, titleVisibility: .visible) {
+        .confirmAlert("Restart the panel?", isPresented: $confirmRestart, titleVisibility: .visible) {
             Button("Restart", role: .destructive) { restart() }
         } message: {
             Text("The panel is unreachable for a few seconds. Running apps keep running.")

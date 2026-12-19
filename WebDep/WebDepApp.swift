@@ -10,8 +10,12 @@ struct WebDepApp: App {
             RootView()
                 .environment(model)
                 .onChange(of: scenePhase) { _, phase in
-                    // Lock when the app leaves the foreground so a borrowed phone shows nothing.
-                    if phase == .background { model.lock() }
+                    // Lock only after ten minutes away, so a quick app switch keeps your place.
+                    switch phase {
+                    case .background: model.didEnterBackground()
+                    case .active: model.didBecomeActive()
+                    default: break
+                    }
                 }
         }
     }

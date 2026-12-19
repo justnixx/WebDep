@@ -172,7 +172,7 @@ struct UserDetailView: View {
         .sheet(isPresented: $editing) { UserEditSheet(user: user) { await load() } }
         .navigationTitle(user.name)
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
+        .confirmAlert(
             pending == .reset2FA ? "Reset two-factor for \(user.username)?" : "Sign \(user.username) out everywhere?",
             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
             titleVisibility: .visible

@@ -63,7 +63,7 @@ struct FilesView: View {
             Button("Rename") { rename() }
             Button("Cancel", role: .cancel) { renaming = nil }
         }
-        .confirmationDialog("Delete \(pendingDelete?.name ?? "")?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
+        .confirmAlert("Delete \(pendingDelete?.name ?? "")?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
             if let entry = pendingDelete { Button("Delete", role: .destructive) { delete(entry) } }
         } message: {
             Text("This cannot be undone.")

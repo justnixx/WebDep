@@ -76,7 +76,7 @@ struct EnvVarsView: View {
         .sheet(item: $editing) { target in
             EnvEditSheet(target: target) { await save($0) }
         }
-        .confirmationDialog("Delete \(pendingDelete?.key ?? "")?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
+        .confirmAlert("Delete \(pendingDelete?.key ?? "")?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
             if let item = pendingDelete { Button("Delete", role: .destructive) { delete(item) } }
         }
         .refreshable { await load() }

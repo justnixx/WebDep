@@ -60,12 +60,12 @@ struct BackupsView: View {
         }
         .navigationTitle("\(title) backups")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Restore this backup?", isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }), titleVisibility: .visible) {
+        .confirmAlert("Restore this backup?", isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }), titleVisibility: .visible) {
             if let b = pendingRestore { Button("Restore", role: .destructive) { restore(b) } }
         } message: {
             Text("This replaces the app's files and environment with the backup. An undo copy is kept for a day.")
         }
-        .confirmationDialog("Delete this backup?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
+        .confirmAlert("Delete this backup?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
             if let b = pendingDelete { Button("Delete", role: .destructive) { remove(b) } }
         } message: {
             Text("This cannot be undone.")

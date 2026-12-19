@@ -39,7 +39,7 @@ struct GitConnectionsView: View {
             }
         }
         .sheet(isPresented: $adding) { AddGitConnectionSheet { await load() } }
-        .confirmationDialog("Remove \(pendingDelete?.label ?? "this connection")?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
+        .confirmAlert("Remove \(pendingDelete?.label ?? "this connection")?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
             if let c = pendingDelete { Button("Remove", role: .destructive) { delete(c) } }
         } message: {
             Text("Apps that use it lose access to their private repository until another token is linked.")

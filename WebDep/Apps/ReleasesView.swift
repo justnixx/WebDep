@@ -49,7 +49,7 @@ struct ReleasesView: View {
         }
         .navigationTitle("Releases")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Roll back \(title)?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
+        .confirmAlert("Roll back \(title)?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
             if let rel = pending { Button("Roll back to \(rel.shortSha)", role: .destructive) { rollback(rel) } }
         } message: {
             Text("The app switches to that release and restarts.")

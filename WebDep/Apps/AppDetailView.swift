@@ -116,7 +116,7 @@ struct AppDetailView: View {
         .sheet(isPresented: $editing) { AppEditView(projectID: item.id) { await refresh() } }
         .navigationTitle(item.project.name)
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
+        .confirmAlert(
             pending.map { "\($0.title) \(item.project.name)?" } ?? "",
             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
             titleVisibility: .visible

@@ -75,7 +75,7 @@ struct NodeModulesView: View {
         }
         .navigationTitle(node.name)
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Uninstall \(pendingUninstall?.name ?? "")?", isPresented: Binding(get: { pendingUninstall != nil }, set: { if !$0 { pendingUninstall = nil } }), titleVisibility: .visible) {
+        .confirmAlert("Uninstall \(pendingUninstall?.name ?? "")?", isPresented: Binding(get: { pendingUninstall != nil }, set: { if !$0 { pendingUninstall = nil } }), titleVisibility: .visible) {
             if let e = pendingUninstall { Button("Uninstall", role: .destructive) { run("uninstall", e) } }
         } message: {
             Text("Apps that depend on it may stop working.")
@@ -238,7 +238,7 @@ struct CustomModuleForm: View {
         .navigationTitle(existing == nil ? "New module" : "Edit module")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-        .confirmationDialog("Delete this module?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .confirmAlert("Delete this module?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { remove() }
         } message: {
             Text("It leaves the catalog. Packages already installed stay installed.")
