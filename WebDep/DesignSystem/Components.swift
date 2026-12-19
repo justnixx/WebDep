@@ -180,17 +180,29 @@ struct ErrorBanner: View {
     }
 }
 
+/// A short confirmation. It fades away on its own after a few seconds, so it never lingers.
 struct NoticeBanner: View {
     let text: String
+    @State private var visible = true
 
     var body: some View {
-        Label(text, systemImage: "checkmark.circle.fill")
-            .appText(.footnote)
-            .foregroundStyle(Color.statusSuccess)
-            .padding(Spacing.m)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.statusSuccess.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
-            .accessibilityIdentifier("banner.notice")
+        Group {
+            if visible {
+                Label(text, systemImage: "checkmark.circle.fill")
+                    .appText(.footnote)
+                    .foregroundStyle(Color.statusSuccess)
+                    .padding(Spacing.m)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.statusSuccess.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
+                    .accessibilityIdentifier("banner.notice")
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .task(id: text) {
+            visible = true
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.3)) { visible = false } }
+        }
     }
 }
 
