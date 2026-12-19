@@ -44,6 +44,29 @@ final class PanelRegistryTests: XCTestCase {
         XCTAssertEqual(r.active?.name, "Work", "an empty name is ignored")
     }
 
+    func testNewPanelsGetDifferentIconsAndOldDataStillLoads() throws {
+        var r = PanelRegistry()
+        let p1 = r.upsert(url: a), p2 = r.upsert(url: b)
+        XCTAssertNotEqual(p1.icon, p2.icon)
+        // A panel saved before icons existed has no icon or last-opened date.
+        let old = #"{"id":"x","name":"Old","url":"https://old.example.com"}"#
+        let decoded = try JSONDecoder().decode(PanelProfile.self, from: Data(old.utf8))
+        XCTAssertEqual(decoded.icon, PanelRegistry.icons[0])
+        XCTAssertNil(decoded.lastOpened)
+    }
+
+    func testTouchAndSetIcon() {
+        var r = PanelRegistry()
+        let p = r.upsert(url: a)
+        let when = Date(timeIntervalSince1970: 1_000)
+        r.touch(p.id, at: when)
+        XCTAssertEqual(r.active?.lastOpened, when)
+        r.setIcon(p.id, "cloud.fill")
+        XCTAssertEqual(r.active?.icon, "cloud.fill")
+        r.setIcon(p.id, "not-an-allowed-icon")
+        XCTAssertEqual(r.active?.icon, "cloud.fill", "only the fixed icons are accepted")
+    }
+
     func testRegistryRoundTripsThroughJSON() throws {
         var r = PanelRegistry()
         r.upsert(url: a); r.upsert(url: b)

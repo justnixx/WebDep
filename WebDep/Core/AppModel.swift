@@ -68,6 +68,7 @@ final class AppModel {
     /// Loads the panel's address and token, and tells the screens the panel changed.
     private func activate(_ id: String?, bumpEpoch: Bool = true) {
         registry.activeID = id
+        if let id { registry.touch(id) }
         if let p = registry.active {
             serverURL = URL(string: p.url)
             token = Keychain.load(account: Self.account(p.id))
@@ -102,8 +103,9 @@ final class AppModel {
         activate(id)
     }
 
-    func renamePanel(_ id: String, to name: String) {
+    func renamePanel(_ id: String, to name: String, icon: String? = nil) {
         registry.rename(id, to: name)
+        if let icon { registry.setIcon(id, icon) }
         persist()
     }
 
