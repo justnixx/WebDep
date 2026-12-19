@@ -67,6 +67,7 @@ final class AppModel {
 
     /// Loads the panel's address and token, and tells the screens the panel changed.
     private func activate(_ id: String?, bumpEpoch: Bool = true) {
+        verifiedAt = nil
         registry.activeID = id
         if let id { registry.touch(id) }
         if let p = registry.active {
@@ -145,6 +146,7 @@ final class AppModel {
     }
 
     func lock() {
+        verifiedAt = nil
         if isSignedIn { isLocked = true }
     }
 
@@ -166,7 +168,19 @@ final class AppModel {
     /// dialog is closing gets cancelled by the system, which looked like a failed action.
     var dialogDepth = 0
 
+    /// A successful Face ID counts for this long, so a run of actions asks once, not before each one.
+    /// Locking the app, signing out or switching panel clears it.
+    static let verifiedFor: TimeInterval = 2 * 60
+    private var verifiedAt: Date?
+
     func authenticate(reason: String) async -> Bool {
+        if let at = verifiedAt, Date().timeIntervalSince(at) < Self.verifiedFor { return true }
+        let ok = await askDevice(reason: reason)
+        if ok { verifiedAt = Date() }
+        return ok
+    }
+
+    private func askDevice(reason: String) async -> Bool {
         var waited = 0
         while dialogDepth > 0 && waited < 40 { try? await Task.sleep(for: .milliseconds(50)); waited += 1 }
         if waited > 0 { try? await Task.sleep(for: .milliseconds(150)) }
@@ -177,7 +191,10 @@ final class AppModel {
     }
 
     func unlock() async {
-        if await authenticate(reason: "Unlock WebDep") { isLocked = false }
+        if await askDevice(reason: "Unlock WebDep") {
+            verifiedAt = Date()
+            isLocked = false
+        }
     }
 
     /// Runs a panel call. A 401 means the token was revoked or expired, so the app signs out.
