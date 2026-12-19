@@ -5,6 +5,10 @@ on:
     branches:
       - main
       - develop
+    # The iPhone app lives in ios/ and is built by Xcode, not by this workflow: a push that only
+    # touches it (work on the `ios` branch, or its merge) must not build or publish a panel release.
+    paths-ignore:
+      - "ios/**"
     tags:
       - "v[0-9]*.[0-9]*.[0-9]*"
       - "!v*-*"
@@ -14,6 +18,8 @@ on:
     branches:
       - main
       - develop
+    paths-ignore:
+      - "ios/**"
   workflow_dispatch:
     inputs:
       bump:
