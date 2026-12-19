@@ -18,46 +18,67 @@ struct NodeDetailView: View {
         _name = State(initialValue: node.displayName ?? "")
     }
 
+    private var renamed: Bool { name.trimmingCharacters(in: .whitespaces) != (node.displayName ?? "").trimmingCharacters(in: .whitespaces) }
+
     var body: some View {
         Screen {
             if let error { ErrorBanner(text: error) }
             if let notice { NoticeBanner(text: notice) }
-            Card {
-                VStack(spacing: Spacing.s + 2) {
-                    InfoRow(label: "Status", value: node.status.capitalized)
-                    if let ip = node.publicIp, !ip.isEmpty { InfoRow(label: "Public IP", value: ip) }
-                    if let v = node.nodeVersion, !v.isEmpty { InfoRow(label: "Version", value: v) }
-                    InfoRow(label: "Apps", value: String(node.projectCount ?? 0))
-                    InfoRow(label: "Databases", value: String(node.databaseCount ?? 0))
+
+            BentoTile {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: Spacing.xxs) {
+                        Text(node.title).appText(.title)
+                        Text([node.region, node.publicIp].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                            .appText(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    StatusPill(text: node.status == "online" ? "Online" : node.status.capitalized, state: node.status == "online" ? .good : .idle)
+                }
+                HStack {
+                    headerStat("Apps", String(node.projectCount ?? 0))
+                    headerStat("Databases", String(node.databaseCount ?? 0))
+                    if let up = node.metrics?.uptimeS { headerStat("Up for", formatDuration(up)) }
+                    if let v = node.nodeVersion, !v.isEmpty { headerStat("Version", v) }
+                }
+                .padding(.top, Spacing.xs)
+            }
+
+            NodeLiveSection(node: node)
+
+            Text("Manage").appText(.subheadStrong).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.top, Spacing.xs)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.s + 2), GridItem(.flexible())], spacing: Spacing.s + 2) {
+                NavigationLink { PortManagerScreen(node: node) } label: { ActionTile(icon: "number.square.fill", title: "Ports", subtitle: "Range, open, close", tint: Brand.blue) }
+                    .buttonStyle(.plain)
+                Button { run("POST", "/firewall-sync", [:], "Firewall synced.", "Sync the firewall") } label: { ActionTile(icon: "flame.fill", title: "Sync firewall", subtitle: "Apply the port rules", tint: .orange) }
+                    .buttonStyle(.plain).disabled(busy)
+                Button { run("POST", "/modules/refresh", [:], "Modules refreshed.", "Refresh modules") } label: { ActionTile(icon: "square.stack.3d.up.fill", title: "Refresh modules", subtitle: "Check installed tools", tint: .indigo) }
+                    .buttonStyle(.plain).disabled(busy)
+                if !node.isLocal {
+                    Button { run("POST", "/drain", [:], "Node is draining.", "Drain the node") } label: { ActionTile(icon: "pause.circle.fill", title: "Drain", subtitle: "Stop new work", tint: .statusWarning) }
+                        .buttonStyle(.plain).disabled(busy)
+                    Menu {
+                        ForEach(others.filter { $0.id != node.id && $0.status == "online" }) { target in
+                            Button(target.title) { run("POST", "/evacuate", ["targetNodeId": target.id], "Evacuation started.", "Move everything off this node") }
+                        }
+                    } label: { ActionTile(icon: "arrow.right.circle.fill", title: "Move everything", subtitle: "To another node", tint: .statusWarning) }
+                        .buttonStyle(.plain)
                 }
             }
-            NodeLiveSection(node: node)
-            FieldBox(icon: "textformat") { TextField("Display name (empty uses the node's own)", text: $name) }
-            Button { run("PATCH", "", ["displayName": name], "Renamed.", "Rename the node") } label: { Text("Save name") }
-                .buttonStyle(ActionButtonStyle()).disabled(busy)
 
-            VStack(spacing: Spacing.s + 2) {
-                NavigationLink { PortManagerScreen(node: node) } label: { LinkRow(icon: "number.square", title: "Ports") }
+            BentoTile(title: "Display name", icon: "textformat") {
+                HStack(spacing: Spacing.s) {
+                    TextField("Empty uses the node's own name", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button { run("PATCH", "", ["displayName": name], "Renamed.", "Rename the node") } label: { Text("Save").appText(.subheadStrong).padding(.horizontal, Spacing.m).frame(minHeight: 36) }
+                        .buttonStyle(.plain).foregroundStyle(renamed ? Brand.blue : .secondary).disabled(busy || !renamed)
+                }
             }
-            .buttonStyle(.plain)
 
             if !node.isLocal {
-                Button { run("POST", "/drain", [:], "Node is draining.", "Drain the node") } label: { Label("Drain (stop new work)", systemImage: "pause.circle") }
-                    .buttonStyle(ActionButtonStyle(tint: .orange)).disabled(busy)
-                Menu {
-                    ForEach(others.filter { $0.id != node.id && $0.status == "online" }) { target in
-                        Button(target.title) { run("POST", "/evacuate", ["targetNodeId": target.id], "Evacuation started.", "Move everything off this node") }
-                    }
-                } label: { Label("Move everything to another node", systemImage: "arrow.right.circle").frame(maxWidth: .infinity, minHeight: 44) }
-                    .appText(.subheadStrong).foregroundStyle(Color.statusWarning)
-                    .background(Color.statusWarning.opacity(0.13), in: RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
-                Button(role: .destructive) { confirmDelete = true } label: { Label("Remove node", systemImage: "trash") }
+                Button(role: .destructive) { confirmDelete = true } label: { Label("Remove node", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 50) }
                     .buttonStyle(ActionButtonStyle(tint: .red)).disabled(busy)
+                Text("The node leaves the panel. Its apps are not moved.").appText(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button { run("POST", "/firewall-sync", [:], "Firewall synced.", "Sync the firewall") } label: { Label("Sync firewall", systemImage: "flame") }
-                .buttonStyle(ActionButtonStyle()).disabled(busy)
-            Button { run("POST", "/modules/refresh", [:], "Modules refreshed.", "Refresh modules") } label: { Label("Refresh modules", systemImage: "square.stack.3d.up") }
-                .buttonStyle(ActionButtonStyle()).disabled(busy)
         }
         .navigationTitle(node.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -69,6 +90,15 @@ struct NodeDetailView: View {
             Text("The node is removed from the panel. Type \"\(node.title)\" to confirm.")
         }
         .task { others = (try? await model.call { try await $0.get([ClusterNodeInfo].self, "/api/cluster/nodes") }) ?? [] }
+    }
+
+    private func headerStat(_ title: String, _ value: String) -> some View {
+        VStack(spacing: Spacing.xxs) {
+            Text(value).appText(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(title).appText(.micro).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private func run(_ method: String, _ suffix: String, _ body: [String: Any], _ done: String, _ reason: String) {
@@ -191,5 +221,29 @@ struct EnrollTokensView: View {
                 self.error = describe(error)
             }
         }
+    }
+}
+
+/// A square tile for one action: a coloured icon, a title and one line saying what it does.
+struct ActionTile: View {
+    let icon: String
+    let title: LocalizedStringKey
+    let subtitle: LocalizedStringKey
+    var tint: Color = Brand.blue
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundStyle(tint)
+                .frame(width: 38, height: 38).background(tint.opacity(0.14), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Text(title).appText(.bodyMedium).foregroundStyle(.primary)
+                Text(subtitle).appText(.caption).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
+            }
+        }
+        .padding(Spacing.m + Spacing.xxs)
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .background(Color.surfaceCard, in: RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
     }
 }

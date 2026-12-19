@@ -29,9 +29,6 @@ struct NodeLiveSection: View {
                     usage("Disk", "internaldrive", m.diskUsed, m.diskTotal)
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                if let up = m.uptimeS {
-                    BentoTile(title: "Running for", icon: "clock") { BigNumber(value: formatDuration(up)) }
-                }
             }
             if let net {
                 BentoTile(title: "Network", icon: "arrow.up.arrow.down") {
