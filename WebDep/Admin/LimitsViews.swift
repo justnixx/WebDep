@@ -4,7 +4,8 @@ import SwiftUI
 struct AppConfigsView: View {
     @Environment(AppModel.self) private var model
     @State private var data: LimitsReply?
-    @State private var kinds: [Int: Kind] = [:]
+    @Environment(LiveStore.self) private var store
+    private var kinds: [Int: Kind] { store.kinds }
     @State private var error: String?
 
     var body: some View {
@@ -71,7 +72,6 @@ struct AppConfigsView: View {
     private func load() async {
         do {
             data = try await model.call { try await $0.get(LimitsReply.self, "/api/limits") }
-            kinds = await KindDirectory.load(model)
             error = nil
         } catch {
             self.error = describe(error) ?? self.error
@@ -164,6 +164,7 @@ struct WebServerView: View {
 }
 
 struct UpdateStatusView: View {
+    @Environment(LiveStore.self) private var store
     @Environment(AppModel.self) private var model
     @State private var data: UpdateStatusReply?
     @State private var error: String?
@@ -198,7 +199,7 @@ struct UpdateStatusView: View {
         .task {
             while !Task.isCancelled {
                 await load()
-                try? await Task.sleep(for: .seconds(3))
+                await store.tick(3)
             }
         }
     }

@@ -2,7 +2,10 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(LiveStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
+
+    private var shouldPoll: Bool { scenePhase == .active && model.isSignedIn && !model.isLocked }
 
     var body: some View {
         ZStack {
@@ -18,6 +21,13 @@ struct RootView: View {
         }
         // No scroll bars anywhere: the app stays visually quiet.
         .scrollIndicators(.hidden)
+        .onAppear { store.bind(model) }
+        // One refresh loop, and only while the app is in front.
+        .onChange(of: shouldPoll, initial: true) { _, on in
+            store.bind(model)
+            if on { store.setActive(true) } else { store.setActive(false) }
+        }
+        .onChange(of: model.isSignedIn) { _, signedIn in if !signedIn { store.reset() } }
     }
 }
 

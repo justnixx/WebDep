@@ -51,7 +51,10 @@ enum AppAction: String, Identifiable {
 
 struct AppDetailView: View {
     @Environment(AppModel.self) private var model
-    @State private var item: OverviewProject
+    @Environment(LiveStore.self) private var store
+    @State private var initial: OverviewProject
+    /// The newest copy from the shared store, or the one this screen was opened with.
+    private var item: OverviewProject { store.project(initial.id) ?? initial }
     @State private var pending: AppAction?
     @State private var busy = false
     @State private var notice: String?
@@ -59,7 +62,7 @@ struct AppDetailView: View {
     @State private var editing = false
 
     init(item: OverviewProject) {
-        _item = State(initialValue: item)
+        _initial = State(initialValue: item)
     }
 
     var body: some View {
@@ -123,12 +126,6 @@ struct AppDetailView: View {
         ) {
             if let action = pending {
                 Button(action.title, role: action == .stop ? .destructive : nil) { run(action) }
-            }
-        }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                await refresh()
             }
         }
     }
@@ -203,10 +200,5 @@ struct AppDetailView: View {
         }
     }
 
-    private func refresh() async {
-        guard let overview = try? await model.call({ try await $0.get(Overview.self, "/api/overview") }),
-              let fresh = overview.projects.first(where: { $0.id == item.id }) else { return }
-        item = fresh
-        MetricHistory.shared.record("app.cpu.\(fresh.id)", fresh.app.cpuPct)
-    }
+    private func refresh() async { await store.refresh(force: true) }
 }

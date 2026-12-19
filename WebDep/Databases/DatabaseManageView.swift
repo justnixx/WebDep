@@ -9,8 +9,9 @@ struct DatabaseManageView: View {
 
     @State private var port = ""
     @State private var extraPorts = ""
-    @State private var apps: [OverviewProject] = []
-    @State private var nodes: [ClusterNodeInfo] = []
+    @Environment(LiveStore.self) private var store
+    private var apps: [OverviewProject] { store.projects }
+    private var nodes: [ClusterNodeInfo] { store.nodes ?? [] }
     @State private var error: String?
     @State private var notice: String?
     @State private var busy = false
@@ -80,8 +81,6 @@ struct DatabaseManageView: View {
         }
         .task {
             port = String(database.port)
-            if let o = try? await model.call({ try await $0.get(Overview.self, "/api/overview") }) { apps = o.projects }
-            nodes = (try? await model.call { try await $0.get([ClusterNodeInfo].self, "/api/cluster/nodes") }) ?? []
         }
     }
 

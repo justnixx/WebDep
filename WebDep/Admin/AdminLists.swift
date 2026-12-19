@@ -2,9 +2,9 @@ import SwiftUI
 
 /// "Move Apps" on the website: pick an app, then choose the node it should run on.
 struct MoveAppsView: View {
-    @Environment(AppModel.self) private var model
-    @State private var overview: Overview?
-    @State private var error: String?
+    @Environment(LiveStore.self) private var store
+    private var overview: Overview? { store.overview }
+    private var error: String? { store.overview == nil ? store.failure : nil }
 
     var body: some View {
         Screen {
@@ -31,15 +31,7 @@ struct MoveAppsView: View {
         .navigationTitle("Move Apps")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        .task { await load() }
     }
 
-    private func load() async {
-        do {
-            overview = try await model.call { try await $0.get(Overview.self, "/api/overview") }
-            error = nil
-        } catch {
-            self.error = describe(error) ?? self.error
-        }
-    }
+    private func load() async { await store.refresh(force: true) }
 }

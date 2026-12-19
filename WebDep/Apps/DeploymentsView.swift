@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DeploymentsView: View {
+    @Environment(LiveStore.self) private var store
     @Environment(AppModel.self) private var model
     let projectID: Int
     let title: String
@@ -38,7 +39,7 @@ struct DeploymentsView: View {
             while !Task.isCancelled {
                 await load()
                 let running = items?.contains { $0.isRunning } ?? false
-                try? await Task.sleep(for: .seconds(running ? 3 : 20))
+                await store.tick(running ? 3 : 20)
             }
         }
     }
@@ -70,6 +71,7 @@ struct DeploymentsView: View {
 }
 
 struct DeploymentDetailView: View {
+    @Environment(LiveStore.self) private var store
     @Environment(AppModel.self) private var model
     let deploymentID: Int
     @State private var detail: DeploymentDetail?
@@ -111,7 +113,7 @@ struct DeploymentDetailView: View {
             while !Task.isCancelled {
                 await load()
                 let running = detail?.deployment.isRunning ?? false
-                try? await Task.sleep(for: .seconds(running ? 2 : 30))
+                await store.tick(running ? 2 : 30)
             }
         }
     }

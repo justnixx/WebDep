@@ -6,7 +6,8 @@ struct NodeDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let node: ClusterNodeInfo
     @State private var name: String
-    @State private var others: [ClusterNodeInfo] = []
+    @Environment(LiveStore.self) private var store
+    private var others: [ClusterNodeInfo] { store.nodes ?? [] }
     @State private var error: String?
     @State private var notice: String?
     @State private var busy = false
@@ -89,7 +90,6 @@ struct NodeDetailView: View {
         } message: {
             Text("The node is removed from the panel. Type \"\(node.title)\" to confirm.")
         }
-        .task { others = (try? await model.call { try await $0.get([ClusterNodeInfo].self, "/api/cluster/nodes") }) ?? [] }
     }
 
     private func headerStat(_ title: String, _ value: String) -> some View {

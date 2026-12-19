@@ -4,16 +4,14 @@ import SwiftUI
 struct AppRoute: Hashable { let id: Int }
 
 struct HomeView: View {
-    @Environment(AppModel.self) private var model
-    @State private var overview: Overview?
-    @State private var databases: [ManagedDB] = []
-    @State private var nodes: [ClusterNodeInfo] = []
-    @State private var error: String?
+    @Environment(LiveStore.self) private var store
     private let history = MetricHistory.shared
 
-    private var projects: [OverviewProject] { overview?.projects ?? [] }
+    private var projects: [OverviewProject] { store.projects }
+    private var databases: [ManagedDB] { store.databases ?? [] }
+    private var error: String? { store.overview == nil ? store.failure : nil }
     private var stopped: [OverviewProject] { projects.filter { !$0.app.running } }
-    private var local: ClusterNodeInfo? { nodes.first(where: \.isLocal) ?? nodes.first }
+    private var local: ClusterNodeInfo? { store.localNode }
 
     private var running: Int { projects.count - stopped.count + databases.filter(\.isRunning).count }
     private var total: Int { projects.count + databases.count }
@@ -46,16 +44,10 @@ struct HomeView: View {
             if let item = projects.first(where: { $0.id == route.id }) { AppDetailView(item: item) }
         }
         .navigationDestination(for: Kind.self) { kind in
-            if kind == .database { DatabasesView() } else { KindListView(kind: kind, projects: projects, reload: { await load() }) }
+            if kind == .database { DatabasesView() } else { KindListView(kind: kind) }
         }
-        .refreshable { await load() }
-        .overlay { if overview == nil && error == nil { ProgressView() } }
-        .task {
-            while !Task.isCancelled {
-                await load()
-                try? await Task.sleep(for: .seconds(5))
-            }
-        }
+        .refreshable { await store.refresh(force: true) }
+        .overlay { if store.overview == nil && error == nil { ProgressView() } }
     }
 
     private var healthTile: some View {
@@ -120,29 +112,15 @@ struct HomeView: View {
             }
         }
     }
-
-    private func load() async {
-        do {
-            overview = try await model.call { try await $0.get(Overview.self, "/api/overview") }
-            databases = (try? await model.call { try await $0.get([ManagedDB].self, "/api/databases") }) ?? databases
-            nodes = (try? await model.call { try await $0.get([ClusterNodeInfo].self, "/api/cluster/nodes") }) ?? nodes
-            history.record("node.cpu", local?.metrics?.cpuPct)
-            for p in overview?.projects ?? [] { history.record("app.cpu.\(p.id)", p.app.cpuPct) }
-            error = nil
-        } catch {
-            if !(error is CancellationError) { self.error = describe(error) }
-        }
-    }
 }
 
 struct KindListView: View {
+    @Environment(LiveStore.self) private var store
     let kind: Kind
-    let projects: [OverviewProject]
-    let reload: () async -> Void
     @State private var creating = false
 
     var body: some View {
-        let items = projects.filter { Kind(project: $0.project) == kind }
+        let items = store.projects.filter { Kind(project: $0.project) == kind }
         Screen {
             if items.isEmpty {
                 EmptyStateView(title: "No \(kind.title.lowercased()) yet", icon: kind.icon, message: "Tap + to add one.")
@@ -164,9 +142,9 @@ struct KindListView: View {
         }
         .sheet(isPresented: $creating) {
             switch kind {
-            case .website: NewWebsiteView { await reload() }
-            case .service: NewServiceView { await reload() }
-            case .game: NewGameView { await reload() }
+            case .website: NewWebsiteView { await store.refresh(force: true) }
+            case .service: NewServiceView { await store.refresh(force: true) }
+            case .game: NewGameView { await store.refresh(force: true) }
             case .database: EmptyView()
             }
         }

@@ -5,7 +5,8 @@ import SwiftUI
 struct NodeLiveSection: View {
     @Environment(AppModel.self) private var model
     let node: ClusterNodeInfo
-    @State private var live: ClusterNodeInfo?
+    @Environment(LiveStore.self) private var store
+    private var live: ClusterNodeInfo? { store.nodes?.first { $0.id == node.id } }
     @State private var net: NetworkReply?
     @State private var monitor: MonitorReply?
     private let history = MetricHistory.shared
@@ -63,7 +64,7 @@ struct NodeLiveSection: View {
         .task(id: node.id) {
             while !Task.isCancelled {
                 await load()
-                try? await Task.sleep(for: .seconds(5))
+                await store.tick(5)
             }
         }
     }
@@ -89,10 +90,6 @@ struct NodeLiveSection: View {
 
     private func load() async {
         let id = node.id
-        if let list = try? await model.call({ try await $0.get([ClusterNodeInfo].self, "/api/cluster/nodes") }) {
-            live = list.first { $0.id == id }
-            history.record(cpuKey, live?.metrics?.cpuPct)
-        }
         net = try? await model.call { try await $0.get(NetworkReply.self, "/api/overview/network", query: [URLQueryItem(name: "nodeId", value: String(id))]) }
         if node.isLocal { monitor = try? await model.call { try await $0.get(MonitorReply.self, "/api/monitor") } }
     }

@@ -1,9 +1,9 @@
 import SwiftUI
 
 struct NodesView: View {
-    @Environment(AppModel.self) private var model
-    @State private var nodes: [ClusterNodeInfo]?
-    @State private var error: String?
+    @Environment(LiveStore.self) private var store
+    private var nodes: [ClusterNodeInfo]? { store.nodes }
+    private var error: String? { store.nodes == nil ? store.failure : nil }
 
     var body: some View {
         Screen {
@@ -50,12 +50,6 @@ struct NodesView: View {
         .navigationTitle("Nodes")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        .task {
-            while !Task.isCancelled {
-                await load()
-                try? await Task.sleep(for: .seconds(15))
-            }
-        }
     }
 
     private func ratio(_ used: Double?, _ total: Double?) -> Double {
@@ -63,12 +57,5 @@ struct NodesView: View {
         return used / total
     }
 
-    private func load() async {
-        do {
-            nodes = try await model.call { try await $0.get([ClusterNodeInfo].self, "/api/cluster/nodes") }
-            error = nil
-        } catch {
-            self.error = describe(error) ?? self.error
-        }
-    }
+    private func load() async { await store.refresh(force: true) }
 }

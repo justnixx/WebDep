@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DatabaseLogsView: View {
+    @Environment(LiveStore.self) private var store
     @Environment(AppModel.self) private var model
     let database: ManagedDB
     @State private var entries: [DBLogEntry]?
@@ -34,7 +35,7 @@ struct DatabaseLogsView: View {
         .task {
             while !Task.isCancelled {
                 await load()
-                try? await Task.sleep(for: .seconds(5))
+                await store.tick(5)
             }
         }
     }

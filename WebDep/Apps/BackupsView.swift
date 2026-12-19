@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct BackupsView: View {
+    @Environment(LiveStore.self) private var store
     @Environment(AppModel.self) private var model
     let projectID: Int
     let title: String
@@ -77,7 +78,7 @@ struct BackupsView: View {
             while !Task.isCancelled {
                 await load()
                 let building = backups?.contains { $0.status == "running" } ?? false
-                try? await Task.sleep(for: .seconds(building ? 3 : 20))
+                await store.tick(building ? 3 : 20)
             }
         }
     }

@@ -1,9 +1,9 @@
 import SwiftUI
 
 struct DatabasesView: View {
-    @Environment(AppModel.self) private var model
-    @State private var databases: [ManagedDB]?
-    @State private var error: String?
+    @Environment(LiveStore.self) private var store
+    private var databases: [ManagedDB]? { store.databases }
+    private var error: String? { store.databases == nil ? store.failure : nil }
     @State private var creating = false
 
     var body: some View {
@@ -47,22 +47,9 @@ struct DatabasesView: View {
             if let db = databases?.first(where: { $0.id == id }) { DatabaseDetailView(database: db) }
         }
         .refreshable { await load() }
-        .task {
-            while !Task.isCancelled {
-                await load()
-                try? await Task.sleep(for: .seconds(10))
-            }
-        }
     }
 
-    private func load() async {
-        do {
-            databases = try await model.call { try await $0.get([ManagedDB].self, "/api/databases") }
-            error = nil
-        } catch {
-            self.error = describe(error) ?? self.error
-        }
-    }
+    private func load() async { await store.refresh(force: true) }
 }
 
 enum DBAction: String {
@@ -82,13 +69,15 @@ enum DBAction: String {
 
 struct DatabaseDetailView: View {
     @Environment(AppModel.self) private var model
-    @State private var database: ManagedDB
+    @Environment(LiveStore.self) private var store
+    @State private var initial: ManagedDB
+    private var database: ManagedDB { store.databases?.first { $0.id == initial.id } ?? initial }
     @State private var pending: DBAction?
     @State private var busy = false
     @State private var notice: String?
     @State private var failure: String?
 
-    init(database: ManagedDB) { _database = State(initialValue: database) }
+    init(database: ManagedDB) { _initial = State(initialValue: database) }
 
     var body: some View {
         Screen {
@@ -169,12 +158,6 @@ struct DatabaseDetailView: View {
         } message: {
             Text("Apps using this database lose their connection while it is down.")
         }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                await refresh()
-            }
-        }
     }
 
     private func button(_ action: DBAction, tint: Color = Brand.blue) -> some View {
@@ -210,10 +193,5 @@ struct DatabaseDetailView: View {
         }
     }
 
-    private func refresh() async {
-        guard let list = try? await model.call({ try await $0.get([ManagedDB].self, "/api/databases") }),
-            let fresh = list.first(where: { $0.id == database.id })
-        else { return }
-        database = fresh
-    }
+    private func refresh() async { await store.refresh(force: true) }
 }

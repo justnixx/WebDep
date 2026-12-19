@@ -5,7 +5,8 @@ struct AppMoveView: View {
     @Environment(AppModel.self) private var model
     let projectID: Int
     let name: String
-    @State private var nodes: [ClusterNodeInfo] = []
+    @Environment(LiveStore.self) private var store
+    private var nodes: [ClusterNodeInfo] { store.nodes ?? [] }
     @State private var migrations: [JSONValue]?
     @State private var error: String?
     @State private var notice: String?
@@ -72,7 +73,6 @@ struct AppMoveView: View {
     }
 
     private func load() async {
-        nodes = (try? await model.call { try await $0.get([ClusterNodeInfo].self, "/api/cluster/nodes") }) ?? []
         let id = projectID
         migrations = try? await model.call { try await $0.get([JSONValue].self, "/api/projects/\(id)/migrations") }
     }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DatabaseBackupsView: View {
+    @Environment(LiveStore.self) private var store
     @Environment(AppModel.self) private var model
     let database: ManagedDB
     @State private var items: [DBBackupItem]?
@@ -77,7 +78,7 @@ struct DatabaseBackupsView: View {
             while !Task.isCancelled {
                 await load()
                 let building = items?.contains { $0.status == "running" } ?? false
-                try? await Task.sleep(for: .seconds(building ? 3 : 20))
+                await store.tick(building ? 3 : 20)
             }
         }
     }

@@ -3,6 +3,7 @@ import SwiftUI
 /// Live numbers for the one thing that is open: CPU, memory and disk as figures, and a graph of
 /// its own network traffic. Used by app and database screens.
 struct UsagePanel: View {
+    @Environment(LiveStore.self) private var store
     @Environment(AppModel.self) private var model
     let path: String
     @State private var usage: UsageReply?
@@ -33,7 +34,7 @@ struct UsagePanel: View {
         .task(id: path) {
             while !Task.isCancelled {
                 if let u = try? await model.call({ try await $0.get(UsageReply.self, path) }) { usage = u }
-                try? await Task.sleep(for: .seconds(5))
+                await store.tick(5)
             }
         }
     }

@@ -53,7 +53,8 @@ struct AccessPolicyRows: View {
 struct NodePickerRow: View {
     @Environment(AppModel.self) private var model
     @Binding var nodeID: Int
-    @State private var nodes: [ClusterNodeInfo] = []
+    @Environment(LiveStore.self) private var store
+    private var nodes: [ClusterNodeInfo] { store.nodes ?? [] }
 
     var body: some View {
         Group {
@@ -62,7 +63,6 @@ struct NodePickerRow: View {
                           options: [("Default node", 0)] + nodes.filter { $0.status == "online" }.map { ($0.title, $0.id) }, selection: $nodeID)
             }
         }
-        .task { nodes = (try? await model.call { try await $0.get([ClusterNodeInfo].self, "/api/cluster/nodes") }) ?? [] }
     }
 }
 

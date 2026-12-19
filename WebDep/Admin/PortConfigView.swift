@@ -3,16 +3,18 @@ import SwiftUI
 /// "Port Config" on the website: each node's ports as a map. Open or close them, set the range,
 /// and manage the apps using them.
 struct PortConfigView: View {
-    @Environment(AppModel.self) private var model
-    @State private var nodes: [ClusterNodeInfo]?
-    @State private var nodeID = 0
-    @State private var error: String?
+    @Environment(LiveStore.self) private var store
+    @State private var chosen = 0
+    private var nodes: [ClusterNodeInfo]? { store.nodes }
+    private var error: String? { store.nodes == nil ? store.failure : nil }
+    /// The node picked in the chips, or the control node until one is picked.
+    private var nodeID: Binding<Int> { Binding(get: { chosen != 0 ? chosen : (nodes?.first(where: \.isLocal) ?? nodes?.first)?.id ?? 0 }, set: { chosen = $0 }) }
 
     var body: some View {
         Screen {
             AsyncContent(value: nodes, error: error, isEmpty: { $0.isEmpty }, emptyTitle: "No nodes", emptyIcon: "server.rack", retry: { await load() }) { list in
-                if list.count > 1 { ChipBar(options: list.map { ($0.title, $0.id) }, selection: $nodeID) }
-                if let node = list.first(where: { $0.id == nodeID }) ?? list.first {
+                if list.count > 1 { ChipBar(options: list.map { ($0.title, $0.id) }, selection: nodeID) }
+                if let node = list.first(where: { $0.id == nodeID.wrappedValue }) ?? list.first {
                     PortManager(node: node, others: list.filter { $0.id != node.id && $0.status == "online" }).id(node.id)
                 }
             }
@@ -20,19 +22,9 @@ struct PortConfigView: View {
         .navigationTitle("Port Config")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        .task { await load() }
     }
 
-    private func load() async {
-        do {
-            let list = try await model.call { try await $0.get([ClusterNodeInfo].self, "/api/cluster/nodes") }
-            nodes = list
-            if !list.contains(where: { $0.id == nodeID }) { nodeID = (list.first(where: \.isLocal) ?? list.first)?.id ?? 0 }
-            error = nil
-        } catch {
-            self.error = describe(error) ?? self.error
-        }
-    }
+    private func load() async { await store.refresh(force: true) }
 }
 
 /// The same manager on its own screen, from a node's page.

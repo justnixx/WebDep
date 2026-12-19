@@ -5,8 +5,8 @@ struct UptimeView: View {
     @State private var targets: [UptimeTarget]?
     @State private var error: String?
 
-    @State private var live = LiveStatus()
-    private var kinds: [Int: Kind] { live.kinds }
+    @Environment(LiveStore.self) private var store
+    private var kinds: [Int: Kind] { store.kinds }
 
     private static let groups: [(title: String, kind: String?, game: Bool)] = [
         ("Infrastructure", nil, false),
@@ -34,8 +34,8 @@ struct UptimeView: View {
     private func effectiveState(_ t: UptimeTarget) -> String {
         guard t.state == "up" else { return t.state }
         switch t.kind {
-        case "website", "service": if live.appRunning[t.targetId] == false { return "stopped" }
-        case "database": if live.dbRunning[t.targetId] == false { return "stopped" }
+        case "website", "service": if store.appRunning[t.targetId] == false { return "stopped" }
+        case "database": if store.dbRunning[t.targetId] == false { return "stopped" }
         default: break
         }
         return t.state
@@ -74,7 +74,7 @@ struct UptimeView: View {
         .task {
             while !Task.isCancelled {
                 await load()
-                try? await Task.sleep(for: .seconds(10))
+                await store.tick(10)
             }
         }
     }
@@ -82,7 +82,6 @@ struct UptimeView: View {
     private func load() async {
         do {
             targets = try await model.call { try await $0.get(UptimeResponse.self, "/api/uptime") }.targets
-            live = await LiveStatus.load(model)
             error = nil
         } catch {
             if !(error is CancellationError) { self.error = error.localizedDescription }
