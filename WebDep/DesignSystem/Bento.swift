@@ -50,10 +50,13 @@ struct LineSpark: View {
             Text("Collecting data…").appText(.micro).foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
         } else {
-            let top = max(ceiling ?? 0, (values.max() ?? 1) * 1.15, 1)
+            let hiV = values.max() ?? 1, loV = values.min() ?? 0
+            let pad = max((hiV - loV) * 0.3, 3)
+            let lower = max(0, loV - pad)
+            let top = min(ceiling ?? .infinity, hiV + pad)
             Chart {
                 ForEach(Array(values.enumerated()), id: \.offset) { i, v in
-                    AreaMark(x: .value("Time", i), y: .value("Value", v)).foregroundStyle(tint.opacity(0.14)).interpolationMethod(.monotone)
+                    AreaMark(x: .value("Time", i), yStart: .value("Base", lower), yEnd: .value("Value", v)).foregroundStyle(tint.opacity(0.14)).interpolationMethod(.monotone)
                     LineMark(x: .value("Time", i), y: .value("Value", v)).foregroundStyle(tint).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round)).interpolationMethod(.monotone)
                 }
                 if let last = values.last {
@@ -61,7 +64,7 @@ struct LineSpark: View {
                 }
             }
             .chartXAxis(.hidden).chartYAxis(.hidden)
-            .chartYScale(domain: 0...top)
+            .chartYScale(domain: lower...max(top, lower + 1))
             .frame(height: height)
             .accessibilityLabel("Graph, latest value \(Int(values.last ?? 0))")
         }
