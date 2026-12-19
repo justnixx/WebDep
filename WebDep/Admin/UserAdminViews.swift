@@ -127,7 +127,7 @@ struct RequestsView: View {
 
     var body: some View {
         Screen {
-            Card { Toggle("Include decided requests", isOn: $showAll).tint(Brand.blue) }
+            ToggleRow(title: "Show past requests", subtitle: "Also list the ones already approved or rejected.", isOn: $showAll)
             AsyncContent(value: items, error: error, isEmpty: { $0.isEmpty }, emptyTitle: "No requests", emptyIcon: "person.badge.clock", emptyMessage: "People who ask for an account appear here.", retry: { await load() }) { items in
                 VStack(spacing: Spacing.s + 2) {
                     ForEach(items) { r in
