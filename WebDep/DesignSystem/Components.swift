@@ -161,6 +161,7 @@ struct ErrorBanner: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.statusDanger.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.banner, style: .continuous))
             .accessibilityIdentifier("banner.error")
+            .task(id: text) { Haptics.failure() }
     }
 }
 
@@ -184,6 +185,7 @@ struct NoticeBanner: View {
         }
         .task(id: text) {
             visible = true
+            Haptics.success()
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { withAnimation(.easeOut(duration: 0.3)) { visible = false } }
         }

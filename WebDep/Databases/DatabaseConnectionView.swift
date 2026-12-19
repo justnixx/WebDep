@@ -39,7 +39,7 @@ struct DatabaseConnectionView: View {
                     }
                 }
             } else if error == nil {
-                ProgressView().padding(.top, Spacing.xxl)
+                SkeletonList(count: 2).padding(.top, Spacing.m)
             }
         }
         .navigationTitle("Connection")

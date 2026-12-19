@@ -48,8 +48,12 @@ struct HomeView: View {
         .navigationDestination(for: Kind.self) { kind in
             if kind == .database { DatabasesView() } else { KindListView(kind: kind) }
         }
-        .refreshable { await store.refresh(force: true) }
-        .overlay { if store.overview == nil && error == nil { ProgressView() } }
+        .refreshable { await store.refresh(force: true); Haptics.tap() }
+        .overlay(alignment: .top) {
+            if store.overview == nil && error == nil {
+                SkeletonOverview().padding(.horizontal, Spacing.l).padding(.top, 120).background(Color.surfaceScreen)
+            }
+        }
     }
 
     private var healthTile: some View {

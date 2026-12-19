@@ -61,6 +61,7 @@ private struct DialogButtonBody: View {
             // (A tap gesture here would swallow the button's action, so this watches the press.)
             .onChange(of: configuration.isPressed) { was, now in
                 guard was, !now, enabled else { return }
+                Haptics.tap()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { dismiss() }
             }
     }
@@ -135,6 +136,7 @@ private struct DialogCard<Actions: View, Message: View>: View {
         }
         .onAppear {
             model.dialogDepth += 1
+            Haptics.warning()
             withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { shown = true }
         }
         .onDisappear { model.dialogDepth = max(0, model.dialogDepth - 1) }

@@ -100,6 +100,7 @@ final class AppModel {
 
     func switchPanel(_ id: String) {
         guard id != registry.activeID, registry.panels.contains(where: { $0.id == id }) else { return }
+        Haptics.selection()
         activate(id)
     }
 

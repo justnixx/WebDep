@@ -89,7 +89,7 @@ struct PanelSettingsView: View {
                     .background(Color.surfaceCard, in: RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
                 }
             } else if error == nil {
-                ProgressView().frame(maxWidth: .infinity)
+                SkeletonList(count: 4)
             }
         }
         .navigationTitle("Settings")

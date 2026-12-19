@@ -25,11 +25,7 @@ struct AsyncContent<Value, Content: View>: View {
         } else if let error {
             FailedStateView(message: error, retry: retry)
         } else {
-            ProgressView()
-                .controlSize(.large)
-                .frame(maxWidth: .infinity)
-                .padding(.top, Spacing.xxl)
-                .accessibilityLabel("Loading")
+            SkeletonList()
         }
     }
 }

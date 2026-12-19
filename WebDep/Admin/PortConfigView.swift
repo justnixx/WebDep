@@ -90,7 +90,7 @@ struct PortManager: View {
                 if selectMode && !selected.isEmpty { bulkBar }
                 apps
             } else if error == nil {
-                ProgressView().frame(maxWidth: .infinity)
+                SkeletonList(count: 3)
             }
         }
         .task { await load() }

@@ -70,7 +70,7 @@ struct UptimeView: View {
         }
         .navigationTitle("Uptime")
         .refreshable { await load() }
-        .overlay { if targets == nil && error == nil { ProgressView() } }
+        .overlay(alignment: .top) { if targets == nil && error == nil { SkeletonList(count: 4).padding(.horizontal, Spacing.l).padding(.top, 120).background(Color.surfaceScreen) } }
         .task {
             while !Task.isCancelled {
                 await load()
