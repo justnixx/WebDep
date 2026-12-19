@@ -5,7 +5,8 @@ struct UptimeView: View {
     @State private var targets: [UptimeTarget]?
     @State private var error: String?
 
-    @State private var kinds: [Int: Kind] = [:]
+    @State private var live = LiveStatus()
+    private var kinds: [Int: Kind] { live.kinds }
 
     private static let groups: [(title: String, kind: String?, game: Bool)] = [
         ("Infrastructure", nil, false),
@@ -29,7 +30,18 @@ struct UptimeView: View {
         return v.isEmpty ? nil : v.reduce(0, +) / Double(v.count)
     }
 
-    private var downCount: Int { (targets ?? []).filter { $0.state == "down" }.count }
+    /// The server's check can be a minute old. If the app itself says it is stopped, believe that.
+    private func effectiveState(_ t: UptimeTarget) -> String {
+        guard t.state == "up" else { return t.state }
+        switch t.kind {
+        case "website", "service": if live.appRunning[t.targetId] == false { return "stopped" }
+        case "database": if live.dbRunning[t.targetId] == false { return "stopped" }
+        default: break
+        }
+        return t.state
+    }
+
+    private var downCount: Int { (targets ?? []).filter { effectiveState($0) == "down" }.count }
 
     var body: some View {
         Screen {
@@ -48,7 +60,7 @@ struct UptimeView: View {
                 if !rows.isEmpty {
                     VStack(alignment: .leading, spacing: Spacing.s + 2) {
                         Text(group.title).appText(.subheadStrong).foregroundStyle(.secondary)
-                        ForEach(rows) { row in BentoTile { UptimeRow(target: row) } }
+                        ForEach(rows) { row in BentoTile { UptimeRow(target: row, state: effectiveState(row), isGame: kinds[row.targetId] == .game) } }
                     }
                 }
             }
@@ -62,7 +74,7 @@ struct UptimeView: View {
         .task {
             while !Task.isCancelled {
                 await load()
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(10))
             }
         }
     }
@@ -70,7 +82,7 @@ struct UptimeView: View {
     private func load() async {
         do {
             targets = try await model.call { try await $0.get(UptimeResponse.self, "/api/uptime") }.targets
-            kinds = await KindDirectory.load(model)
+            live = await LiveStatus.load(model)
             error = nil
         } catch {
             if !(error is CancellationError) { self.error = error.localizedDescription }
@@ -84,13 +96,15 @@ func percentText(_ value: Double) -> String {
 
 struct UptimeRow: View {
     let target: UptimeTarget
+    var state: String
+    var isGame = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s + 2) {
             HStack(spacing: Spacing.s) {
                 VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Text(target.name).appText(.bodyMedium)
-                    Text(target.sub).appText(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).appText(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: Spacing.s)
                 StatusPill(text: stateText, state: pillState)
@@ -105,8 +119,18 @@ struct UptimeRow: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var subtitle: String {
+        if isGame || target.sub.hasPrefix("game") { return "Game server" }
+        switch target.sub {
+        case "postgres", "postgresql": return "PostgreSQL"
+        case "mariadb", "mysql": return "MariaDB / MySQL"
+        case "redis", "valkey": return "Redis / Valkey"
+        default: return target.sub
+        }
+    }
+
     private var stateText: String {
-        switch target.state {
+        switch state {
         case "up": "Up"
         case "down": "Down"
         case "maintenance": "Maintenance"
@@ -116,7 +140,7 @@ struct UptimeRow: View {
     }
 
     private var pillState: StatusPill.State {
-        switch target.state {
+        switch state {
         case "up": .good
         case "down": .bad
         case "maintenance", "stopped": .warn
