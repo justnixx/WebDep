@@ -67,7 +67,7 @@ struct PanelSettingsView: View {
                 ThemePicker(selection: binding("panel_theme", "midnight-ink"))
 
                 SectionTitle("Platform update")
-                OptionRow(title: "Release channel", subtitle: "Beta gets new features first.", options: [("Stable", "stable"), ("Beta", "beta")], selection: binding("update_channel", "stable"))
+                OptionRow(title: "Release channel", options: [("Stable (releases from main)", "stable"), ("Beta (pre-releases from develop)", "beta")], selection: binding("update_channel", "stable"))
                 BentoTile(title: "Update source", icon: "link") {
                     TextField("owner/repository", text: binding("update_repo", "")).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Text("The GitHub repository the panel checks for updates.").appText(.caption).foregroundStyle(.secondary)
