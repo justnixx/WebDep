@@ -9,6 +9,7 @@ struct DatabaseBackupsView: View {
     @State private var notice: String?
     @State private var pendingRestore: DBBackupItem?
     @State private var pendingDelete: DBBackupItem?
+    @State private var shareURL: URL?
 
     var body: some View {
         Screen {
@@ -36,6 +37,7 @@ struct DatabaseBackupsView: View {
                                     if item.status == "complete" {
                                         Menu {
                                             Button { pendingRestore = item } label: { Label("Restore", systemImage: "arrow.counterclockwise") }
+                                            Button { download(item) } label: { Label("Download", systemImage: "arrow.down.circle") }
                                             Button { setLock(item, !item.locked) } label: { Label(item.locked ? "Unlock" : "Lock", systemImage: item.locked ? "lock.open" : "lock") }
                                             if !item.locked {
                                                 Button(role: .destructive) { pendingDelete = item } label: { Label("Delete", systemImage: "trash") }
@@ -69,6 +71,7 @@ struct DatabaseBackupsView: View {
         } message: {
             Text("This cannot be undone.")
         }
+        .sheet(item: $shareURL) { ShareSheet(url: $0) }
         .refreshable { await load() }
         .task {
             while !Task.isCancelled {
@@ -104,6 +107,19 @@ struct DatabaseBackupsView: View {
                 let id = database.id
                 try await model.call { try await $0.send("POST", "/api/databases/\(id)/backups/restore", body: ["backupId": b.id]) }
                 notice = "Restore started."
+                error = nil
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    private func download(_ b: DBBackupItem) {
+        Task {
+            guard await model.authenticate(reason: "Download a database backup") else { return }
+            do {
+                let id = database.id
+                shareURL = try await model.call { try await $0.download("/api/databases/\(id)/backups/\(b.id)/download", fallbackName: "db-backup-\(b.id).sql.gz") }
                 error = nil
             } catch {
                 self.error = describe(error)

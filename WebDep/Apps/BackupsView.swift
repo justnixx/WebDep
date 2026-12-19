@@ -10,6 +10,7 @@ struct BackupsView: View {
     @State private var notice: String?
     @State private var pendingRestore: BackupItem?
     @State private var pendingDelete: BackupItem?
+    @State private var shareURL: URL?
 
     var body: some View {
         Screen {
@@ -34,6 +35,7 @@ struct BackupsView: View {
                                         } label: {
                                             Label("Restore", systemImage: "arrow.counterclockwise")
                                         }
+                                        Button { download(item) } label: { Label("Download", systemImage: "arrow.down.circle") }
                                         Button {
                                             setLock(item, !item.locked)
                                         } label: {
@@ -68,6 +70,7 @@ struct BackupsView: View {
         } message: {
             Text("This cannot be undone.")
         }
+        .sheet(item: $shareURL) { ShareSheet(url: $0) }
         .refreshable { await load() }
         .task {
             // Poll faster while a backup is being built.
@@ -96,6 +99,20 @@ struct BackupsView: View {
                 let id = projectID
                 try await model.call { try await $0.send("POST", "/api/projects/\(id)/backups/restore", body: ["backupId": b.id]) }
                 notice = "Restore started. The app restarts when it finishes."
+                error = nil
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    /// The archive holds the app's environment variables, so it needs Face ID first.
+    private func download(_ b: BackupItem) {
+        Task {
+            guard await model.authenticate(reason: "Download a backup of \(title)") else { return }
+            do {
+                let id = projectID
+                shareURL = try await model.call { try await $0.download("/api/projects/\(id)/backups/\(b.id)/download", fallbackName: "backup-\(b.id).tar.gz") }
                 error = nil
             } catch {
                 self.error = describe(error)

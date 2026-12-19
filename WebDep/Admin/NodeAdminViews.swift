@@ -36,8 +36,8 @@ struct NodeDetailView: View {
                 .buttonStyle(ActionButtonStyle()).disabled(busy)
 
             VStack(spacing: Spacing.s + 2) {
-                NavigationLink { JSONScreen(title: "Ports", path: "/api/cluster/nodes/\(node.id)/ports") } label: { LinkRow(icon: "number.square", title: "Ports") }
-                NavigationLink { JSONScreen(title: "IP addresses", path: "/api/cluster/nodes/\(node.id)/ips") } label: { LinkRow(icon: "network", title: "IP addresses") }
+                NavigationLink { NodePortsView(node: node) } label: { LinkRow(icon: "number.square", title: "Ports") }
+                NavigationLink { NodeIPsView(node: node) } label: { LinkRow(icon: "network", title: "IP addresses") }
             }
             .buttonStyle(.plain)
 

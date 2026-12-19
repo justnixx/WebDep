@@ -67,7 +67,8 @@ struct APIClient {
         _ path: String,
         query: [URLQueryItem] = [],
         body: [String: Any]? = nil,
-        csrf: String? = nil
+        csrf: String? = nil,
+        timeout: TimeInterval? = nil
     ) throws -> URLRequest {
         guard var parts = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false) else {
             throw APIError(status: 0, message: "Invalid address.")
@@ -76,6 +77,7 @@ struct APIClient {
         guard let url = parts.url else { throw APIError(status: 0, message: "Invalid address.") }
         var req = URLRequest(url: url)
         req.httpMethod = method
+        if let timeout { req.timeoutInterval = timeout }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("WebDep-iOS", forHTTPHeaderField: "User-Agent")
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
@@ -93,9 +95,10 @@ struct APIClient {
         _ path: String,
         query: [URLQueryItem] = [],
         body: [String: Any]? = nil,
-        csrf: String? = nil
+        csrf: String? = nil,
+        timeout: TimeInterval? = nil
     ) async throws -> Data {
-        let req = try makeRequest(method, path, query: query, body: body, csrf: csrf)
+        let req = try makeRequest(method, path, query: query, body: body, csrf: csrf, timeout: timeout)
         let (data, resp) = try await session.data(for: req)
         guard let http = resp as? HTTPURLResponse else {
             throw APIError(status: 0, message: "No answer from the panel.")

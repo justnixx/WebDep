@@ -36,7 +36,7 @@ The list comes from the panel's API routes (`src/api/mod.rs`), so it stays check
 - ✅ Files: rename
 - ✅ Move app to another node, migration status
 - ✅ Per-app access: who can do what
-- 🔜 Upload files and download backups: needs the Files app picker
+- ✅ Upload files (Files picker), download files and app or database backups (share sheet, Face ID for backups)
 
 ## Git
 - ✅ Git connections (tokens): list, add, remove
@@ -79,8 +79,8 @@ The list comes from the panel's API routes (`src/api/mod.rs`), so it stays check
 - ✅ Cache: stats, clear
 - ✅ Limits overview
 - ✅ Cluster: join tokens, node rename, remove, drain, evacuate, firewall sync, ports and IPs (read only)
-- 🔜 Cluster: edit node ports and IPs
-- 🔜 Modules: list, install, update, uninstall, custom modules
+- ✅ Cluster: node port pool (range, add, open, public, remove) and extra IP addresses
+- ✅ Modules: install, update, uninstall per node, custom modules
 - ✅ Fleet update
 - 🌐 Node agent websocket and enrollment: server-to-server
 - 🌐 GitHub webhook receiver: called by GitHub, not by people

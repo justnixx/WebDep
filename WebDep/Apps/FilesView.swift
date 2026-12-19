@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Browse an app's files, read and edit text files, create folders and delete.
 struct FilesView: View {
@@ -19,9 +20,13 @@ struct FilesView: View {
     @State private var pendingDelete: FileEntry?
     @State private var renaming: FileEntry?
     @State private var renameTo = ""
+    @State private var picking = false
+    @State private var busy = false
+    @State private var shareURL: URL?
 
     var body: some View {
         Screen {
+            if busy { ProgressView().frame(maxWidth: .infinity) }
             AsyncContent(value: list, error: error, isEmpty: { $0.entries.isEmpty }, emptyTitle: "This folder is empty", emptyIcon: "folder", retry: { await load() }) { list in
                 VStack(spacing: Spacing.s + 2) {
                     ForEach(list.entries) { entry in
@@ -34,11 +39,20 @@ struct FilesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                if !readOnly { Button { picking = true } label: { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel("Upload files")
+                    .accessibilityIdentifier("files.upload") }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 if !readOnly { Button { newFolder = true } label: { Image(systemName: "folder.badge.plus") }
                     .accessibilityLabel("New folder")
                     .accessibilityIdentifier("files.newFolder") }
             }
         }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { upload(urls) }
+        }
+        .sheet(item: $shareURL) { ShareSheet(url: $0) }
         .alert("New folder", isPresented: $newFolder) {
             TextField("Name", text: $folderName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Create") { createFolder() }
@@ -84,6 +98,7 @@ struct FilesView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            if !entry.isDir { Button { download(full) } label: { Label("Download", systemImage: "arrow.down.circle") } }
             if !readOnly { Button { renameTo = entry.name; renaming = entry } label: { Label("Rename", systemImage: "pencil") } }
             if !readOnly { Button(role: .destructive) { pendingDelete = entry } label: { Label("Delete", systemImage: "trash") } }
         }
@@ -107,6 +122,40 @@ struct FilesView: View {
             error = nil
         } catch {
             self.error = describe(error) ?? self.error
+        }
+    }
+
+    private func upload(_ urls: [URL]) {
+        busy = true
+        Task {
+            defer { busy = false }
+            guard await model.authenticate(reason: "Upload files to \(title)") else { return }
+            do {
+                for url in urls {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let data = try Data(contentsOf: url)
+                    let p = path
+                    let name = url.lastPathComponent
+                    try await model.call { try await $0.upload("\(base)/files/upload", query: [URLQueryItem(name: "path", value: p)], fileName: name, data: data) }
+                }
+                error = nil
+                await load()
+            } catch {
+                self.error = describe(error)
+            }
+        }
+    }
+
+    private func download(_ full: String) {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                shareURL = try await model.call { try await $0.download("\(base)/files/download", query: [URLQueryItem(name: "path", value: full)], fallbackName: (full as NSString).lastPathComponent) }
+            } catch {
+                self.error = describe(error)
+            }
         }
     }
 
