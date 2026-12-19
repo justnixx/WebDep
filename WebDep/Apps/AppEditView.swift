@@ -7,6 +7,8 @@ struct AppEditView: View {
     @Environment(\.dismiss) private var dismiss
     /// nil creates a new app.
     var projectID: Int?
+    /// When creating from a category, the kind is already decided.
+    var initialKind: Kind?
     var onSaved: () async -> Void = {}
 
     @State private var record: [String: Any] = [:]
@@ -35,7 +37,7 @@ struct AppEditView: View {
                 FieldBox(icon: "textformat") {
                     TextField("Name", text: $name).accessibilityIdentifier("app.name")
                 }
-                if projectID == nil {
+                if projectID == nil && initialKind == nil {
                     Card {
                         Picker("Kind", selection: $kind) {
                             Text("Website").tag("website")
@@ -83,7 +85,7 @@ struct AppEditView: View {
                         .appText(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .navigationTitle(projectID == nil ? "New app" : "Edit app")
+            .navigationTitle(projectID == nil ? "New \(initialKind?.singular.lowercased() ?? "app")" : "Edit app")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .task { await load() }
@@ -99,7 +101,16 @@ struct AppEditView: View {
     }
 
     private func load() async {
-        guard let id = projectID else { loaded = true; return }
+        guard let id = projectID else {
+            switch initialKind {
+            case .website: kind = "website"
+            case .service: kind = "service"
+            case .game: kind = "service"; type = "game"
+            default: break
+            }
+            loaded = true
+            return
+        }
         do {
             let r = try await model.call { try await $0.getObject("/api/projects/\(id)") }
             record = r

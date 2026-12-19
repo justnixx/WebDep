@@ -9,7 +9,6 @@ struct HomeView: View {
     @State private var databases: [ManagedDB] = []
     @State private var nodes: [ClusterNodeInfo] = []
     @State private var error: String?
-    @State private var creating = false
     private let history = MetricHistory.shared
 
     private var projects: [OverviewProject] { overview?.projects ?? [] }
@@ -37,19 +36,11 @@ struct HomeView: View {
         .scrollIndicators(.hidden)
         .background(Color.surfaceScreen.ignoresSafeArea())
         .navigationTitle("Home")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { creating = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("New app")
-                    .accessibilityIdentifier("apps.new")
-            }
-        }
-        .sheet(isPresented: $creating) { AppEditView(projectID: nil) { await load() } }
         .navigationDestination(for: AppRoute.self) { route in
             if let item = projects.first(where: { $0.id == route.id }) { AppDetailView(item: item) }
         }
         .navigationDestination(for: Kind.self) { kind in
-            if kind == .database { DatabasesView() } else { KindListView(kind: kind, projects: projects) }
+            if kind == .database { DatabasesView() } else { KindListView(kind: kind, projects: projects, reload: { await load() }) }
         }
         .refreshable { await load() }
         .overlay { if overview == nil && error == nil { ProgressView() } }
@@ -141,12 +132,14 @@ struct HomeView: View {
 struct KindListView: View {
     let kind: Kind
     let projects: [OverviewProject]
+    let reload: () async -> Void
+    @State private var creating = false
 
     var body: some View {
         let items = projects.filter { Kind(project: $0.project) == kind }
         Screen {
             if items.isEmpty {
-                EmptyStateView(title: "No \(kind.title.lowercased()) yet", icon: kind.icon, message: "Tap + on Home to add one.")
+                EmptyStateView(title: "No \(kind.title.lowercased()) yet", icon: kind.icon, message: "Tap + to add one.")
             } else {
                 VStack(spacing: Spacing.s + 2) {
                     ForEach(items) { item in
@@ -156,6 +149,14 @@ struct KindListView: View {
             }
         }
         .navigationTitle(kind.title)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { creating = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("New \(kind.singular.lowercased())")
+                    .accessibilityIdentifier("kind.new")
+            }
+        }
+        .sheet(isPresented: $creating) { AppEditView(projectID: nil, initialKind: kind) { await reload() } }
     }
 }
 
