@@ -1,65 +1,73 @@
-# WebDep for iOS
+# WebDep for iPhone
 
-Native SwiftUI client for a WebDep panel. iOS 17+, no third-party packages.
+> **Branch `ios`.** This branch holds only the iPhone app. The panel is on [`main`](../../tree/main) (stable) and [`develop`](../../tree/develop) (beta), and the project website is on [`website`](../../tree/website). Nothing here builds or releases the panel: pushing to this branch starts no workflow.
 
-## Build (on a Mac with Xcode 15+)
+A native SwiftUI app for managing a [WebDep](../../tree/main) panel from your phone. iOS 17 or newer. No third-party packages.
 
-```sh
-brew install xcodegen
-cd ios
-xcodegen            # creates WebDep.xcodeproj from project.yml
+## What it does
+
+- **Websites, services, games and databases:** status, live CPU, memory and network graphs, start, stop, restart, deploy, logs, files, environment variables, backups and limits.
+- **Nodes and uptime:** each server's load and health, and 24-hour and 30-day uptime for everything you run.
+- **Admin:** users, sessions, audit log, port configuration, platform settings and panel updates.
+- **Several panels:** sign in to more than one panel and switch between them from the Overview screen.
+- **Sign in** with your password and two-factor code, or with a passkey you already made on the panel's website.
+
+The full list of panel features and which ones the app has is in [FEATURES.md](FEATURES.md).
+
+## Security
+
+- The app never stores your password. It signs in once, receives a device token, and signs that session out.
+- The device token lives in the Keychain, readable only while the phone is unlocked and only on this phone.
+- Face ID or the passcode unlocks the app, and again before risky actions: stop, restart, rollback, restore, delete, and showing secrets.
+- Database passwords and connection strings are never kept with the app's data. They show only after Face ID, stay in memory, and the copy button clears the clipboard after 2 minutes.
+- The panel address must use `https`. Plain `http` is accepted only for addresses on your own network.
+- Revoke a phone at any time from the panel's session list. It shows as `WebDep app: <device name>`.
+
+## Requirements
+
+- A Mac with Xcode 15 or newer, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+- A WebDep panel on a build that supports app sign-in. Passkey sign-in needs a panel on the beta channel or newer than `3.6.23`.
+- An Apple ID. A free one works, but the app then expires after 7 days and must be installed again.
+
+## Build and run
+
+```bash
+git clone --branch ios https://github.com/justnixx/WebDep.git webdep-ios
+cd webdep-ios
+cp Local.xcconfig.example Local.xcconfig   # then put your team ID in it
+xcodegen generate
 open WebDep.xcodeproj
 ```
 
-To keep your signing team across `xcodegen` runs, copy `Local.xcconfig.example` to `Local.xcconfig` (gitignored) and set `DEVELOPMENT_TEAM`.
+In Xcode, choose the **WebDep** scheme and your iPhone or a simulator, then press Run. Press Cmd+U to run the tests.
 
-In Xcode: select the **WebDep** target, then *Signing & Capabilities*, choose your team, and run on
-your iPhone. Change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml` if `dev.webdep.app` is taken.
-Run the tests with Cmd+U.
+`Local.xcconfig` holds your signing team and is ignored by Git. If `dev.webdep.app` is taken for your Apple ID, change `bundleIdPrefix` in `project.yml`.
 
-## How it connects
+## Try it without a panel
 
-1. Enter the panel address, username and password (and the 2FA code if enabled).
-2. The app signs in once, calls `POST /api/auth/device-token`, then signs that session out. The
-   password is never stored.
-3. The returned token (valid 90 days, no idle timeout) is kept in the Keychain and sent as
-   `Authorization: Bearer <token>`. Face ID or the passcode unlocks the app.
-4. Revoke a phone any time from the panel's sessions list (it shows as `WebDep app: <device>`).
+Debug builds have a demo mode with canned data, so every screen can be checked in the simulator:
 
-The panel must be a version that has `/api/auth/device-token`: the Beta channel (`3.6.23-beta.1` or newer), not stable `3.6.23`. Use HTTPS; plain http is accepted
-only for addresses on the local network.
-
-## Screens
-
-- **Apps:** server summary and app list, refreshed every 10 s. App detail shows status and has
-  Start, Stop, Restart, Deploy latest and Back up now. Stop, Restart and Deploy ask to confirm
-  and then need Face ID (or the passcode).
-- **Logs:** live over server-sent events with automatic reconnect.
-- **Backups:** list with status, size and lock; start a new one. Restore and delete stay in the
-  web panel on purpose.
-- **Uptime:** every monitored app, service, database and node with a 24 h bar and 24 h / 30 d
-  percentages, refreshed every 30 s.
-
-Push notifications come in a later phase.
-
-## Features
-
-- **Apps:** overview, start/stop/restart/deploy, logs, deployments with build logs, releases and rollback,
-  environment variables (secrets revealed only with Face ID), files browser and editor, backups
-  (restore, lock, delete), maintenance mode, limits and deleting an app.
-- **Databases:** list, start/stop/restart, backups, logs, limits and creating a database. Passwords and
-  connection strings are never shown.
-- **Uptime:** monitored targets with 24 hour history.
-- **Admin:** panel version and restart, users (create, disable, delete, sessions, 2FA reset), audit log and
-  cluster nodes.
-
-Risky actions (stop, restart, rollback, restore, delete, secrets) ask for confirmation and Face ID.
-
-## Demo mode (debug builds only)
-
-Launch with the `-demo` argument and the app shows canned data instead of talking to a panel, so every
-screen can be checked in the simulator:
-
-```sh
+```bash
 xcrun simctl launch booted dev.webdep.app -demo
 ```
+
+## Project layout
+
+| Folder | What is in it |
+| :--- | :--- |
+| `WebDep/Core` | Sign-in state, panel list, the API client, the shared live data store |
+| `WebDep/Auth` | Connect screen, passkey sign-in, Face ID lock |
+| `WebDep/Apps`, `Databases`, `Uptime`, `Admin` | One folder per area of the app |
+| `WebDep/DesignSystem` | Tiles, graphs, controls, dialogs, haptics and loading placeholders |
+| `WebDepTests` | Unit tests |
+| `project.yml` | The project definition. `WebDep.xcodeproj` is generated from it and is not committed |
+
+## Working on this branch
+
+- Commit and push here freely. The panel's build and release workflows do not exist on this branch.
+- The panel and the app are separate: a change that needs a new panel endpoint goes on `develop` first, and the app follows.
+- Keep your signing team out of Git. Only `Local.xcconfig.example` is committed.
+
+## License
+
+MIT, the same as the panel. See the license on [`main`](../../tree/main).
