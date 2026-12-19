@@ -15,7 +15,7 @@ The public site for WebDep: what it is, how to install it, and a clickable demo 
 
 ## Run it on your computer
 
-You need Node.js 20 or newer.
+You need Node.js 22 or newer.
 
 ```bash
 git clone --branch website https://github.com/justnixx/WebDep.git webdep-site
