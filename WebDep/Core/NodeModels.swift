@@ -51,22 +51,6 @@ struct NodePortsReply: Decodable {
     }
 }
 
-struct NodeIPsReply: Decodable {
-    let ips: [NodeIP]
-
-    struct NodeIP: Decodable, Identifiable {
-        let id: Int
-        let ip: String
-        let label: String
-        let apps: [AppRef]
-    }
-
-    struct AppRef: Decodable, Identifiable {
-        let id: Int
-        let name: String
-    }
-}
-
 struct ModulesReply: Decodable {
     let catalog: [Entry]
     let nodes: [NodeView]

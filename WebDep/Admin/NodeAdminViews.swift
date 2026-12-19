@@ -38,7 +38,6 @@ struct NodeDetailView: View {
 
             VStack(spacing: Spacing.s + 2) {
                 NavigationLink { PortManagerScreen(node: node) } label: { LinkRow(icon: "number.square", title: "Ports") }
-                NavigationLink { NodeIPsView(node: node) } label: { LinkRow(icon: "network", title: "IP addresses") }
             }
             .buttonStyle(.plain)
 
