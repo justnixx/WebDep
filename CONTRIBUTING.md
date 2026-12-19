@@ -82,8 +82,12 @@ When opening documentation-only PRs or commits, include `docs:` or
 
 ## Branch Structure
 
-- `main`: Rust control plane, embedded frontend (`public/`), and release workflows.
+- `main`: Rust control plane, embedded frontend (`public/`), and release workflows. Stable releases.
+- `develop`: the same panel code, beta channel. Open pull requests here. Every push publishes a beta pre-release.
+- `ios`: the SwiftUI iPhone app only, with its own history. It has no panel code and no workflows.
 - `website`: Static GitHub Pages documentation and showcase site.
+
+Each branch has its own README that says what it holds and how to run it.
 
 ---
 

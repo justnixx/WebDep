@@ -81,6 +81,17 @@ git clone https://github.com/justnixx/WebDep.git webdep && cd webdep && sudo ./s
 
 </details>
 
+## Branches
+
+| Branch | What it holds | Who it is for |
+| :--- | :--- | :--- |
+| [`main`](../../tree/main) | The panel, stable. Every push publishes a stable release | Everyone. The installer uses this by default |
+| [`develop`](../../tree/develop) | The panel, beta. Every push publishes a beta pre-release | People who want new features early, and contributors |
+| [`ios`](../../tree/ios) | The iPhone app only, with its own history. No panel code and no workflows | Anyone building the iOS app |
+| [`website`](../../tree/website) | The project website and live demo, deployed to GitHub Pages | Anyone changing the site |
+
+Work for the panel goes through `develop` and is promoted to `main` when it is ready. The `ios` and `website` branches never merge into the panel branches.
+
 ## How it works
 
 The first server runs the panel. Every server, including the first, runs a small worker that builds and runs your apps. Caddy gives each one HTTPS, and servers talk to each other over a private WireGuard network.
