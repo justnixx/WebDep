@@ -314,6 +314,110 @@ pub(crate) async fn device_token_handler(
 }
 
 #[derive(Deserialize)]
+pub(crate) struct PairCodePayload {
+    name: String,
+    /// URL-safe base64 of the SHA-256 of a secret the app keeps (PKCE).
+    challenge: String,
+}
+
+fn is_pkce_value(s: &str) -> bool {
+    s.len() == 43 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Step one of signing the app in with a passkey: the signed-in web page asks for a one-time code.
+/// The code is worth nothing without the app's secret, lasts a minute and works once.
+pub(crate) async fn device_pair_code_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<PairCodePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let session_id = extract_session_id(&headers).ok_or((StatusCode::UNAUTHORIZED, "Sign in first.".to_string()))?;
+    let (session, user) = state
+        .auth
+        .get_session(&session_id)
+        .await
+        .ok_or((StatusCode::UNAUTHORIZED, "Sign in first.".to_string()))?;
+    if session.device {
+        return Err((StatusCode::FORBIDDEN, "A paired device cannot pair another device. Sign in with your password.".to_string()));
+    }
+    if !is_pkce_value(&payload.challenge) {
+        return Err((StatusCode::BAD_REQUEST, "Invalid request from the app.".to_string()));
+    }
+    let name: String = payload.name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+    if name.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Give the device a name.".to_string()));
+    }
+    let code = crate::auth::password::random_token(32);
+    let stored = state.auth.put_pair_code(
+        code.clone(),
+        crate::auth::manager::PairEntry {
+            user_id: user.id,
+            name,
+            challenge: payload.challenge,
+            ip: client_ip(&headers),
+            expires_s: crate::auth::manager::Auth::now_secs() + crate::auth::manager::PAIR_CODE_TTL_S,
+        },
+    );
+    if !stored {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "Too many sign-ins in progress. Try again in a minute.".to_string()));
+    }
+    Ok(Json(serde_json::json!({ "code": code, "expiresIn": crate::auth::manager::PAIR_CODE_TTL_S })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PairRedeemPayload {
+    code: String,
+    verifier: String,
+}
+
+/// Step two: the app swaps the code, plus the secret behind its challenge, for the device token.
+/// Public (the app has no session yet), so it is rate limited per address and burns a code on
+/// the first try.
+pub(crate) async fn device_pair_redeem_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<PairRedeemPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    let ip = client_ip(&headers);
+    let limit_key = format!("pair:{ip}");
+    if state.auth.check_lockout(&limit_key).is_some() {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Try again later.".to_string()));
+    }
+    let fail = || {
+        state.auth.record_failure_limit(&limit_key, 10, 600);
+        (StatusCode::BAD_REQUEST, "This sign-in link expired. Start again from the app.".to_string())
+    };
+    let Some(entry) = state.auth.take_pair_code(payload.code.trim()) else {
+        return Err(fail());
+    };
+    let digest = Sha256::digest(payload.verifier.as_bytes());
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest);
+    if !constant_time_eq(&challenge, &entry.challenge) {
+        return Err(fail());
+    }
+    let user = state
+        .auth
+        .get_user_by_id(entry.user_id)
+        .await
+        .filter(|u| !u.disabled)
+        .ok_or((StatusCode::FORBIDDEN, "This account cannot pair a device.".to_string()))?;
+    let device = state
+        .auth
+        .create_device_session(user.id, &ip, &format!("WebDep app: {}", entry.name))
+        .await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Failed to create device token".to_string()))?;
+    state.auth.clear_failures(&limit_key);
+    log_audit(&state, &user.username, "auth.device_pair", Some(&user.username), Some(&format!("Paired device \"{}\" with a web sign-in started from {}", entry.name, entry.ip))).await;
+    Ok(Json(serde_json::json!({
+        "token": device.id,
+        "expiresAt": device.expires_at,
+        "ref": crate::auth::manager::session_ref(&crate::auth::manager::session_key(&device.id)),
+    })))
+}
+
+#[derive(Deserialize)]
 pub(crate) struct PresencePayload {
     state: String,
 }

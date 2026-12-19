@@ -1205,4 +1205,48 @@ mod tests {
         assert!(!archive_dir.exists());
         let _ = std::fs::remove_dir_all(&deploy);
     }
+
+    #[tokio::test]
+    async fn app_pairing_codes_are_one_time_and_bound_to_the_apps_secret() {
+        use base64::Engine;
+        use sha2::{Digest, Sha256};
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        let challenge_of = |v: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(v.as_bytes()));
+        let verifier = "v".repeat(43);
+
+        // A code needs a signed-in browser session and a well-formed challenge.
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/code", None, json!({"name": "iPhone", "challenge": challenge_of(&verifier)})).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/code", admin_s, json!({"name": "iPhone", "challenge": "short"})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        // Wrong secret: refused, and the code is burned, so the right secret no longer works either.
+        let (st, body) = call(&router, Method::POST, "/api/auth/device-pair/code", admin_s, json!({"name": "iPhone", "challenge": challenge_of(&verifier)})).await;
+        assert_eq!(st, StatusCode::OK);
+        let code = body["code"].as_str().unwrap().to_string();
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/redeem", None, json!({"code": code, "verifier": "x".repeat(43)})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/redeem", None, json!({"code": code, "verifier": verifier})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        // Right secret: a device token, once.
+        let (_, body) = call(&router, Method::POST, "/api/auth/device-pair/code", admin_s, json!({"name": "iPhone", "challenge": challenge_of(&verifier)})).await;
+        let code = body["code"].as_str().unwrap().to_string();
+        let (st, tok) = call(&router, Method::POST, "/api/auth/device-pair/redeem", None, json!({"code": code, "verifier": verifier})).await;
+        assert_eq!(st, StatusCode::OK);
+        let token = tok["token"].as_str().unwrap().to_string();
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/redeem", None, json!({"code": code, "verifier": verifier})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        // The new device token is a device session, which cannot start another pairing.
+        let (device, _) = state.auth.get_session(&token).await.unwrap();
+        assert!(device.device);
+        let dev_s = Some((device.id.as_str(), device.csrf_token.as_str()));
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/code", dev_s, json!({"name": "other", "challenge": challenge_of(&verifier)})).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
 }
+

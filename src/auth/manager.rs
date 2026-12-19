@@ -88,6 +88,43 @@ pub(crate) struct FailureRecord {
 
 const PRESENCE_TTL_MS: u64 = 95_000;
 
+/// A pending app pairing: who signed in on the web, and the fingerprint (PKCE challenge) of the
+/// secret only the app knows. The device token is made when the app redeems the code, never earlier.
+pub(crate) struct PairEntry {
+    pub user_id: i64,
+    pub name: String,
+    pub challenge: String,
+    pub ip: String,
+    pub expires_s: u64,
+}
+
+pub const PAIR_CODE_TTL_S: u64 = 60;
+const PAIR_CODE_CAP: usize = 200;
+
+/// Pending pairing codes, kept in memory only.
+#[derive(Default)]
+pub(crate) struct PairCodes(Mutex<HashMap<String, PairEntry>>);
+
+impl PairCodes {
+    /// Remembers a code until its `expires_s`. Expired codes are dropped on the way; a full table
+    /// refuses new codes, so it cannot be used to grow memory.
+    pub fn put(&self, code: String, entry: PairEntry, now: u64) -> bool {
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, e| e.expires_s > now);
+        if map.len() >= PAIR_CODE_CAP {
+            return false;
+        }
+        map.insert(code, entry);
+        true
+    }
+
+    /// Takes a code out for good: it can be tried once, right or wrong.
+    pub fn take(&self, code: &str, now: u64) -> Option<PairEntry> {
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(code).filter(|e| e.expires_s > now)
+    }
+}
+
 pub struct Auth {
     pub(crate) db: DbPool,
     pub session_ttl_s: u64,
@@ -96,6 +133,8 @@ pub struct Auth {
     pub(crate) mfa_challenges: Mutex<HashMap<String, (i64, u64)>>,
     pub(crate) passkey_challenges: Mutex<HashMap<String, (Option<i64>, String, u64)>>,
     pub(crate) failures: Mutex<HashMap<String, FailureRecord>>,
+    /// One-time codes that let the iOS app collect a device token after a web sign-in.
+    pub(crate) pair_codes: PairCodes,
     pub(crate) session_cache: RwLock<HashMap<String, (Session, User, u64)>>,
     pub(crate) session_presence: Mutex<HashMap<String, (i64, u64, bool)>>,
     pub(crate) revocation_tx: tokio::sync::broadcast::Sender<AccessRevocationEvent>,
@@ -120,6 +159,7 @@ impl Auth {
             mfa_challenges: Mutex::new(HashMap::new()),
             passkey_challenges: Mutex::new(HashMap::new()),
             failures: Mutex::new(HashMap::new()),
+            pair_codes: PairCodes::default(),
             session_cache: RwLock::new(HashMap::new()),
             session_presence: Mutex::new(HashMap::new()),
             revocation_tx,
@@ -568,6 +608,14 @@ impl Auth {
     /// Creates a session and records where it started (shown in the sessions list).
     pub async fn create_session_with_meta(&self, user_id: i64, ip: &str, user_agent: &str) -> Result<Session, sqlx::Error> {
         self.insert_session(user_id, ip, user_agent, self.session_ttl_s, false).await
+    }
+
+    pub(crate) fn put_pair_code(&self, code: String, entry: PairEntry) -> bool {
+        self.pair_codes.put(code, entry, Self::now_secs())
+    }
+
+    pub(crate) fn take_pair_code(&self, code: &str) -> Option<PairEntry> {
+        self.pair_codes.take(code, Self::now_secs())
     }
 
     /// A long-lived session for a paired device, sent as `Authorization: Bearer <id>`.
@@ -1151,5 +1199,48 @@ mod backup_code_tests {
         let hash = stored[0].strip_prefix(BACKUP_HASH_PREFIX).unwrap();
         assert_eq!(backup_code_hash("abcd 1234"), hash, "spaces, dashes and case do not matter");
         assert_ne!(backup_code_hash("ABCD-1235"), hash);
+    }
+}
+
+#[cfg(test)]
+mod pair_code_tests {
+    use super::*;
+
+    fn entry(expires_s: u64) -> PairEntry {
+        PairEntry { user_id: 1, name: "iPhone".into(), challenge: "c".repeat(43), ip: "203.0.113.5".into(), expires_s }
+    }
+
+    #[test]
+    fn a_code_works_once() {
+        let codes = PairCodes::default();
+        assert!(codes.put("abc".into(), entry(1060), 1000));
+        assert!(codes.take("abc", 1010).is_some());
+        assert!(codes.take("abc", 1010).is_none(), "second use must fail");
+    }
+
+    #[test]
+    fn a_code_expires() {
+        let codes = PairCodes::default();
+        assert!(codes.put("abc".into(), entry(1060), 1000));
+        assert!(codes.take("abc", 1061).is_none());
+    }
+
+    #[test]
+    fn a_wrong_code_does_not_disturb_a_right_one() {
+        let codes = PairCodes::default();
+        assert!(codes.put("abc".into(), entry(1060), 1000));
+        assert!(codes.take("nope", 1010).is_none());
+        assert!(codes.take("abc", 1010).is_some());
+    }
+
+    #[test]
+    fn the_table_is_capped() {
+        let codes = PairCodes::default();
+        for i in 0..PAIR_CODE_CAP {
+            assert!(codes.put(format!("c{i}"), entry(1060), 1000));
+        }
+        assert!(!codes.put("one-too-many".into(), entry(1060), 1000));
+        // Once the old ones expire there is room again.
+        assert!(codes.put("later".into(), entry(2060), 1100));
     }
 }
