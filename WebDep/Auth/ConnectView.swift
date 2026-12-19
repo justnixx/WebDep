@@ -11,6 +11,7 @@ struct ConnectView: View {
     @State private var pairing: Pairing?
     @State private var server: URL?
     @State private var busy = false
+    @State private var webPairing = WebPairing()
     @State private var error: String?
     @State private var showReset = false
 
@@ -73,6 +74,16 @@ struct ConnectView: View {
                 .buttonStyle(BrandButtonStyle())
                 .disabled(busy || !canSubmit)
 
+                if mfaToken == nil {
+                    Button { passkey() } label: {
+                        Label("Sign in with passkey", systemImage: "person.badge.key.fill")
+                    }
+                    .buttonStyle(ActionButtonStyle())
+                    .disabled(busy || address.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .accessibilityIdentifier("connect.passkey")
+                    Text("Uses a passkey you already made on the panel's website.").appText(.caption).foregroundStyle(.secondary)
+                }
+
                 Button("Have a reset link?") { showReset = true }
                     .appText(.footnote).foregroundStyle(Brand.blue)
                     .accessibilityIdentifier("connect.reset")
@@ -94,6 +105,26 @@ struct ConnectView: View {
         mfaToken == nil
             ? !address.isEmpty && !username.isEmpty && !password.isEmpty
             : !code.isEmpty
+    }
+
+    private func passkey() {
+        error = nil
+        guard let url = ServerURL.normalize(address) else {
+            error = "Enter an https address such as panel.example.com."
+            return
+        }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let token = try await webPairing.pair(server: url, deviceName: model.deviceName)
+                model.completePairing(server: url, token: token)
+            } catch WebPairing.Failure.cancelled {
+                // The sheet was closed on purpose.
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 
     private func submit() {
