@@ -32,3 +32,12 @@ final class Phase9DecodingTests: XCTestCase {
         XCTAssertEqual(formatRate(2_500_000).unit, "MB/s")
     }
 }
+
+final class UsageDecodingTests: XCTestCase {
+    func testUsage() throws {
+        let json = #"{"projectId":1,"projectKind":"website","status":"running","running":true,"port":3000,"cpu":{"percent":0.4,"hostCores":2,"activePids":3},"ram":{"bytes":115650000,"formatted":"110.4 MB","hostTotalBytes":1,"hostTotalFormatted":"12 GB","percentOfHost":0.9},"disk":{"bytes":2,"formatted":"193.5 MB","vpsTotalBytes":3,"vpsFreeBytes":4,"vpsFreeFormatted":"1 GB","percentOfVps":0.1},"network":{"inboundBps":160,"outboundBps":66,"totalRxBytes":1,"totalTxBytes":2,"interfaceCount":1,"history":[{"inboundBps":1,"outboundBps":2,"ts":3}]}}"#
+        let u = try JSONCoding.decoder.decode(UsageReply.self, from: Data(json.utf8))
+        XCTAssertEqual(u.ram.formatted, "110.4 MB")
+        XCTAssertEqual(u.network.history?.count, 1)
+    }
+}

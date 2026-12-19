@@ -91,3 +91,16 @@ func formatDuration(_ seconds: Double) -> String {
     if h > 0 { return "\(h)h \(m)m" }
     return "\(m)m"
 }
+
+/// Live usage of one app or database (`/api/projects/:id/usage`, `/api/databases/:id/usage`).
+struct UsageReply: Decodable {
+    let running: Bool?
+    let cpu: Cpu
+    let ram: Ram
+    let disk: Disk
+    let network: NetworkReply
+
+    struct Cpu: Decodable { let percent: Double }
+    struct Ram: Decodable { let bytes: Double; let formatted: String; let percentOfHost: Double? }
+    struct Disk: Decodable { let bytes: Double; let formatted: String }
+}

@@ -105,11 +105,8 @@ struct DatabaseDetailView: View {
                     Text("Up for \(epochDate(ms), style: .relative)").appText(.caption).foregroundStyle(.secondary)
                 }
             }
-            HStack(spacing: Spacing.s + 2) {
-                BentoTile(title: "Size on disk", icon: "internaldrive") { BigNumber(value: database.diskFormatted ?? "–") }
-                BentoTile(title: "Port", icon: "number") { BigNumber(value: String(database.port)) }
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            if database.isRunning { UsagePanel(path: "/api/databases/\(database.id)/usage") }
+            BentoTile(title: "Port", icon: "number") { BigNumber(value: String(database.port)) }
 
             if let notice { NoticeBanner(text: notice) }
             if let failure { ErrorBanner(text: failure) }

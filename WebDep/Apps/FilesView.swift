@@ -53,12 +53,12 @@ struct FilesView: View {
             if case .success(let urls) = result { upload(urls) }
         }
         .sheet(item: $shareURL) { ShareSheet(url: $0) }
-        .alert("New folder", isPresented: $newFolder) {
+        .appAlert("New folder", isPresented: $newFolder) {
             TextField("Name", text: $folderName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Create") { createFolder() }
             Button("Cancel", role: .cancel) { folderName = "" }
         }
-        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+        .appAlert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("New name", text: $renameTo).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Rename") { rename() }
             Button("Cancel", role: .cancel) { renaming = nil }

@@ -149,17 +149,7 @@ struct AppDetailView: View {
                 Text("Up for \(Date(timeIntervalSince1970: Double(ms) / 1000), style: .relative)").appText(.caption).foregroundStyle(.secondary)
             }
         }
-        if item.app.running {
-            BentoTile(title: "CPU", icon: "cpu") {
-                BigNumber(value: item.app.cpuPct.map { String(format: "%.0f", $0) } ?? "–", unit: "%")
-                LineSpark(values: MetricHistory.shared.series("app.cpu.\(item.id)"), ceiling: 100, height: 56)
-            }
-            HStack(spacing: Spacing.s + 2) {
-                BentoTile(title: "Memory", icon: "memorychip") { BigNumber(value: item.app.memoryFormatted ?? "–") }
-                BentoTile(title: "Disk", icon: "internaldrive") { BigNumber(value: item.app.diskFormatted ?? "–") }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
+        if item.app.running { UsagePanel(path: "/api/projects/\(item.id)/usage") }
         if kind == .game, let host = item.project.domains?.first {
             BentoTile(title: "Join address", icon: "gamecontroller") {
                 HStack {

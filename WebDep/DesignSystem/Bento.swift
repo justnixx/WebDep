@@ -28,10 +28,11 @@ struct BigNumber: View {
     let value: String
     var unit: String?
     var tint: Color = .primary
+    var size: CGFloat = 30
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
-            Text(value).font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(tint)
+            Text(value).font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(tint)
             if let unit { Text(unit).appText(.footnote).foregroundStyle(.secondary) }
         }
         .lineLimit(1).minimumScaleFactor(0.6)

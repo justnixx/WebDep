@@ -63,7 +63,7 @@ struct AppSettingsView: View {
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Delete \(name)?", isPresented: $confirmDelete) {
+        .appAlert("Delete \(name)?", isPresented: $confirmDelete) {
             TextField("Type the app name", text: $typedName).textInputAutocapitalization(.never)
             Button("Delete", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) { typedName = "" }

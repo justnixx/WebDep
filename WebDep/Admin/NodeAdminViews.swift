@@ -61,7 +61,7 @@ struct NodeDetailView: View {
         }
         .navigationTitle(node.title)
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Remove \(node.title)?", isPresented: $confirmDelete) {
+        .appAlert("Remove \(node.title)?", isPresented: $confirmDelete) {
             TextField("Type the node name", text: $typed).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Remove", role: .destructive) { remove() }
             Button("Cancel", role: .cancel) { typed = "" }

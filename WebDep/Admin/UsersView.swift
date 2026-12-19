@@ -162,7 +162,7 @@ struct UserDetailView: View {
                 }
             }
         }
-        .alert("Delete \(user.username)?", isPresented: $confirmDelete) {
+        .appAlert("Delete \(user.username)?", isPresented: $confirmDelete) {
             TextField("Type the username", text: $typedName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Delete", role: .destructive) { deleteUser() }
             Button("Cancel", role: .cancel) { typedName = "" }

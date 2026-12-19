@@ -71,7 +71,7 @@ struct DatabaseManageView: View {
         }
         .navigationTitle("Manage")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Delete \(database.name)?", isPresented: $confirmDelete) {
+        .appAlert("Delete \(database.name)?", isPresented: $confirmDelete) {
             TextField("Type the database name", text: $typedName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Delete", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) { typedName = "" }
