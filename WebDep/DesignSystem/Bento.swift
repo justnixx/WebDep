@@ -39,18 +39,32 @@ struct BigNumber: View {
 }
 
 /// A line graph with a soft fill and a dot on the latest value. Axes are hidden on purpose.
-/// Values are smoothed, and the vertical scale only moves when the data really leaves it,
-/// so the line glides instead of jumping on every sample.
+/// Long or spiky series are averaged into a few points and smoothed, and the vertical scale
+/// only moves when the data really leaves it, so the line glides instead of jumping.
 struct LineSpark: View {
     let values: [Double]
     var tint: Color = Brand.blue
     var ceiling: Double?
     var height: CGFloat = 46
-    @State private var window: ClosedRange<Double> = 0...1
+    /// More points than this are averaged together before drawing.
+    var maxPoints = 90
+    /// 1 follows every sample, lower is smoother.
+    var smoothing = 0.4
+    var format: (Double) -> String = { $0 < 10 ? String(format: "%.1f%%", $0) : String(format: "%.0f%%", $0) }
+    @State private var window: ClosedRange<Double>?
 
     private var smooth: [Double] {
+        var data = values
+        if data.count > maxPoints {
+            let size = Double(data.count) / Double(maxPoints)
+            data = (0..<maxPoints).map { i in
+                let lo = Int(Double(i) * size), hi = max(lo + 1, Int(Double(i + 1) * size))
+                let chunk = data[lo..<min(hi, data.count)]
+                return chunk.reduce(0, +) / Double(chunk.count)
+            }
+        }
         var out: [Double] = []
-        for v in values { out.append(out.last.map { $0 + (v - $0) * 0.4 } ?? v) }
+        for v in data { out.append(out.last.map { $0 + (v - $0) * smoothing } ?? v) }
         return out
     }
 
@@ -63,11 +77,11 @@ struct LineSpark: View {
     }
 
     /// Grow at once when data leaves the window; shrink only when it is clearly too loose.
-    private func nextWindow(_ data: [Double]) -> ClosedRange<Double> {
+    private func nextWindow(_ data: [Double], from current: ClosedRange<Double>) -> ClosedRange<Double> {
         let t = target(data)
-        let outside = (data.max() ?? 0) > window.upperBound * 0.95 || (data.min() ?? 0) < window.lowerBound
-        let tooLoose = (t.upperBound - t.lowerBound) < (window.upperBound - window.lowerBound) * 0.6
-        return (outside || tooLoose) ? t : window
+        let outside = (data.max() ?? 0) > current.upperBound * 0.95 || (data.min() ?? 0) < current.lowerBound
+        let tooLoose = (t.upperBound - t.lowerBound) < (current.upperBound - current.lowerBound) * 0.6
+        return (outside || tooLoose) ? t : current
     }
 
     var body: some View {
@@ -76,9 +90,10 @@ struct LineSpark: View {
                 .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
         } else {
             let data = smooth
+            let shown = window ?? target(data)
             Chart {
                 ForEach(Array(data.enumerated()), id: \.offset) { i, v in
-                    AreaMark(x: .value("Time", i), yStart: .value("Base", window.lowerBound), yEnd: .value("Value", v)).foregroundStyle(tint.opacity(0.14)).interpolationMethod(.monotone)
+                    AreaMark(x: .value("Time", i), yStart: .value("Base", shown.lowerBound), yEnd: .value("Value", v)).foregroundStyle(tint.opacity(0.14)).interpolationMethod(.monotone)
                     LineMark(x: .value("Time", i), y: .value("Value", v)).foregroundStyle(tint).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round)).interpolationMethod(.monotone)
                 }
                 if let last = data.last {
@@ -87,20 +102,17 @@ struct LineSpark: View {
             }
             .chartXAxis(.hidden).chartYAxis(.hidden)
             .chartXScale(domain: 0...max(data.count - 1, 1))
-            .chartYScale(domain: window)
+            .chartYScale(domain: shown)
+            .chartPlotStyle { $0.clipped() }
             .frame(height: height)
-            .animation(.easeInOut(duration: 0.8), value: values)
+            .clipped()
             .animation(.easeInOut(duration: 0.8), value: window)
-            .onAppear { window = target(data) }
-            .onChange(of: values) { _, _ in window = nextWindow(smooth) }
-            .accessibilityLabel("Graph, latest value \(Int(values.last ?? 0)), range \(rangeText(values.min() ?? 0, values.max() ?? 0))")
-            Text("Range \(rangeText(values.min() ?? 0, values.max() ?? 0))").appText(.micro).foregroundStyle(.tertiary)
+            .onAppear { window = target(smooth) }
+            .onChange(of: values) { _, _ in window = nextWindow(smooth, from: window ?? target(smooth)) }
+            .accessibilityLabel("Graph, latest value \(format(values.last ?? 0)), range \(format(values.min() ?? 0)) to \(format(values.max() ?? 0))")
+            Text("Range \(format(values.min() ?? 0)) to \(format(values.max() ?? 0))").appText(.micro).foregroundStyle(.tertiary)
         }
     }
-}
-
-private func rangeText(_ lo: Double, _ hi: Double) -> String {
-    hi < 10 ? String(format: "%.1f–%.1f%%", lo, hi) : String(format: "%.0f–%.0f%%", lo, hi)
 }
 
 /// A thin level bar: how full something is.

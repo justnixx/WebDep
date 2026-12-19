@@ -87,11 +87,11 @@ struct DatabaseLimitsView: View {
             if let notice { NoticeBanner(text: notice) }
             Card {
                 VStack(spacing: 12) {
-                    row("CPU (% of one core)", $cpu)
-                    row("Memory (MB)", $memory)
-                    row("Disk (MB)", $disk)
-                    row("Backups kept", $backups)
-                    Text("0 means unlimited. CPU and memory apply the next time the database starts. Needs an admin account.")
+                    LimitRow(title: "CPU", value: $cpu, unit: "% of one core", step: 10, initial: 100)
+                    LimitRow(title: "Memory", value: $memory, unit: " MB", step: 64, initial: 512)
+                    LimitRow(title: "Disk", value: $disk, unit: " MB", step: 256, initial: 2048)
+                    LimitRow(title: "Backups kept", value: $backups, unit: "", step: 1, initial: 5)
+                    Text("CPU and memory apply the next time the database starts. Needs an admin account.")
                         .appText(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -102,18 +102,6 @@ struct DatabaseLimitsView: View {
         }
         .navigationTitle("Limits")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func row(_ title: String, _ binding: Binding<String>) -> some View {
-        HStack {
-            Text(title).appText(.subhead)
-            Spacer()
-            TextField("0", text: binding)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 100)
-                .appText(.mono)
-        }
     }
 
     private func save() {

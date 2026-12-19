@@ -117,7 +117,7 @@ struct NetworkView: View {
         let r = formatRate(now)
         return BentoTile(title: title, icon: icon) {
             BigNumber(value: r.value, unit: r.unit)
-            LineSpark(values: Array(series.suffix(60)), tint: tint, height: 56)
+            LineSpark(values: series, tint: tint, height: 56, maxPoints: 36, smoothing: 0.3, format: { let r = formatRate($0); return "\(r.value) \(r.unit)" })
         }
     }
 

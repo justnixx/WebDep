@@ -42,11 +42,11 @@ struct AppSettingsView: View {
             SectionTitle("Limits")
             Card {
                 VStack(spacing: 12) {
-                    limitField("CPU (% of one core)", $cpu)
-                    limitField("Memory (MB)", $memory)
-                    limitField("Disk (MB)", $disk)
-                    limitField("Backups kept", $backups)
-                    Text("0 means unlimited. Changing CPU or memory restarts a running app. Needs an admin account.")
+                    LimitRow(title: "CPU", value: $cpu, unit: "% of one core", step: 10, initial: 100)
+                    LimitRow(title: "Memory", value: $memory, unit: " MB", step: 64, initial: 512)
+                    LimitRow(title: "Disk", value: $disk, unit: " MB", step: 256, initial: 2048)
+                    LimitRow(title: "Backups kept", value: $backups, unit: "", step: 1, initial: 5)
+                    Text("Changing CPU or memory restarts a running app. Needs an admin account.")
                         .appText(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -71,18 +71,6 @@ struct AppSettingsView: View {
             Text("This permanently removes the app, its files, container data and cache. It cannot be undone. Type \"\(name)\" to confirm.")
         }
         .task { await load() }
-    }
-
-    private func limitField(_ title: String, _ binding: Binding<String>) -> some View {
-        HStack {
-            Text(title).appText(.subhead)
-            Spacer()
-            TextField("0", text: binding)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 100)
-                .appText(.mono)
-        }
     }
 
     private func load() async {

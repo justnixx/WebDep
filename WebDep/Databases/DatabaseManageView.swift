@@ -15,6 +15,7 @@ struct DatabaseManageView: View {
     @State private var notice: String?
     @State private var busy = false
     @State private var confirmDelete = false
+    @State private var autoPort = false
     @State private var typedName = ""
 
     var body: some View {
@@ -23,8 +24,9 @@ struct DatabaseManageView: View {
             if let notice { NoticeBanner(text: notice) }
 
             SectionTitle("Port")
-            FieldBox(icon: "number") { TextField("Port", text: $port).keyboardType(.numberPad) }
-            Button { run("PUT", "port", ["port": Int(port) as Any? ?? NSNull()], "Port updated.", reason: "Change the database port") } label: { Text("Save port") }
+            ToggleRow(title: "Pick the port automatically", isOn: $autoPort)
+            if !autoPort { FieldBox(icon: "number") { TextField("Port", text: $port).keyboardType(.numberPad) } }
+            Button { run("PUT", "port", ["port": autoPort ? NSNull() : (Int(port) as Any? ?? NSNull())], "Port updated.", reason: "Change the database port") } label: { Text("Save port") }
                 .buttonStyle(ActionButtonStyle()).disabled(busy)
             FieldBox(icon: "number.square") { TextField("Extra ports, for example 5433, 5434", text: $extraPorts).autocorrectionDisabled() }
             Button { run("PUT", "extra-ports", ["ports": extraPorts], "Extra ports updated.", reason: "Change extra ports") } label: { Text("Save extra ports") }
