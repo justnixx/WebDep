@@ -1248,5 +1248,74 @@ mod tests {
         let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/code", dev_s, json!({"name": "other", "challenge": challenge_of(&verifier)})).await;
         assert_eq!(st, StatusCode::FORBIDDEN);
     }
-}
 
+    async fn get_cached(router: &axum::Router, uri: &str, session: Option<(&str, &str)>) -> (StatusCode, String, serde_json::Value) {
+        let mut req = Request::builder().method(Method::GET).uri(uri);
+        if let Some((sid, csrf)) = session {
+            req = req.header(header::COOKIE, format!("nd_session={sid}")).header("x-csrf-token", csrf);
+        }
+        let res = router.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        let status = res.status();
+        let tag = res.headers().get("x-cache").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let bytes = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024).await.unwrap();
+        (status, tag, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    #[tokio::test]
+    async fn cached_lists_count_once_clear_on_writes_and_never_leak_redacted_nodes() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        let (_, u) = call(&router, Method::POST, "/api/users", admin_s,
+            json!({"username": "viewer", "password": "ViewerPass12", "mustChangePassword": false})).await;
+        let viewer = state.auth.create_session(u["id"].as_i64().unwrap()).await.unwrap();
+        let viewer_s = Some((viewer.id.as_str(), viewer.csrf_token.as_str()));
+
+        // One request, one count: a miss, then a hit.
+        state.cache.invalidate_all();
+        let before = state.cache.stats();
+        let (st, tag, _) = get_cached(&router, "/api/projects", admin_s).await;
+        assert_eq!((st, tag.as_str()), (StatusCode::OK, "MISS"));
+        let (_, tag, _) = get_cached(&router, "/api/projects", admin_s).await;
+        assert_eq!(tag, "HIT");
+        let after = state.cache.stats();
+        assert_eq!(after.misses - before.misses, 1, "a cold request counts one miss, not two");
+        assert_eq!(after.hits - before.hits, 1);
+
+        // Any successful write clears the cache at once.
+        call(&router, Method::POST, "/api/users", admin_s, json!({"username": "another", "password": "AnotherPass12", "mustChangePassword": false})).await;
+        let (_, tag, _) = get_cached(&router, "/api/projects", admin_s).await;
+        assert_eq!(tag, "MISS");
+
+        // Overview: administrators share a copy, other people have their own.
+        let (_, tag, _) = get_cached(&router, "/api/overview", admin_s).await;
+        assert_eq!(tag, "MISS");
+        let (_, tag, _) = get_cached(&router, "/api/overview", admin_s).await;
+        assert_eq!(tag, "HIT");
+        let (_, tag, _) = get_cached(&router, "/api/overview", viewer_s).await;
+        assert_eq!(tag, "MISS", "a viewer never gets the administrator's copy");
+
+        // Nodes: the redacted copy (no public address) and the full one stay apart.
+        sqlx::query(
+            "INSERT INTO nodes(name, status, is_local, public_ip, created_at, updated_at)
+             VALUES('core-test', 'online', TRUE, '203.0.113.7', 1, 1)
+             ON CONFLICT (name) DO UPDATE SET public_ip = '203.0.113.7'",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        state.cache.invalidate_all();
+        let (_, _, full) = get_cached(&router, "/api/cluster/nodes", admin_s).await;
+        let (_, _, redacted) = get_cached(&router, "/api/cluster/nodes", viewer_s).await;
+        let public_of = |v: &serde_json::Value| v.as_array().and_then(|a| a.iter().find(|n| n["isLocal"] == true)).map(|n| n["publicIp"].as_str().unwrap_or("").to_string());
+        assert_eq!(public_of(&full).as_deref(), Some("203.0.113.7"));
+        assert_eq!(public_of(&redacted).as_deref(), Some(""), "a viewer must not see the public address");
+        let (_, tag, again_full) = get_cached(&router, "/api/cluster/nodes", admin_s).await;
+        assert_eq!(tag, "HIT");
+        assert_eq!(public_of(&again_full).as_deref(), Some("203.0.113.7"));
+        let (_, tag, again_redacted) = get_cached(&router, "/api/cluster/nodes", viewer_s).await;
+        assert_eq!(tag, "HIT");
+        assert_eq!(public_of(&again_redacted).as_deref(), Some(""));
+    }
+}

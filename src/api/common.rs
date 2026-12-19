@@ -583,28 +583,54 @@ pub(crate) fn json_bytes_response(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+/// Looks again without counting: used after a miss that was already counted.
+fn peek_api_cache_negotiated(cache: &crate::cache::AppCache, cache_key: &str, want_gzip: bool) -> Option<Response> {
+    let (bytes, is_gzip) = cache.peek_bytes_negotiated(cache_key, want_gzip)?;
+    json_bytes_response(bytes, is_gzip, "HIT").ok()
+}
+
 /// Coalesces concurrent cold misses on `cache_key` (singleflight) while running blocking
-/// serialization/computation via `compute`.
+/// serialization/computation via `compute`. Each request counts exactly once: one hit, or one
+/// miss. A request that missed but was answered from another request's work counts as a hit.
 pub(crate) async fn singleflight_json_bytes<F, Fut>(
     cache: &crate::cache::AppCache,
     cache_key: String,
     ttl: std::time::Duration,
     req_headers: &HeaderMap,
-    mut compute: F,
+    compute: F,
 ) -> Result<Response, StatusCode>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<axum::body::Bytes, StatusCode>>,
 {
+    singleflight_json_bytes_with(cache, cache_key, ttl, req_headers, |s| s, compute).await
+}
+
+/// `singleflight_json_bytes` for handlers whose errors are not a bare status code.
+/// `fail` turns the cache's own (rare) response-building failure into the handler's error type.
+pub(crate) async fn singleflight_json_bytes_with<E, F, Fut>(
+    cache: &crate::cache::AppCache,
+    cache_key: String,
+    ttl: std::time::Duration,
+    req_headers: &HeaderMap,
+    fail: fn(StatusCode) -> E,
+    mut compute: F,
+) -> Result<Response, E>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<axum::body::Bytes, E>>,
+{
     let want_gzip = crate::static_assets::accepts_gzip(req_headers);
+    if let Some(res) = check_api_cache_negotiated(cache, &cache_key, want_gzip) {
+        return Ok(res);
+    }
+    // From here the miss is counted; finding the entry filled later turns it into a hit.
     for _attempt in 0..3 {
-        if let Some(res) = check_api_cache_negotiated(cache, &cache_key, want_gzip) {
-            return Ok(res);
-        }
         match cache.acquire_inflight(&cache_key) {
             crate::cache::InflightRole::Leader(_guard) => {
-                // Re-check inside leader in case a previous leader stored just before we acquired
-                if let Some(res) = check_api_cache_negotiated(cache, &cache_key, want_gzip) {
+                // A previous leader may have stored just before we became leader.
+                if let Some(res) = peek_api_cache_negotiated(cache, &cache_key, want_gzip) {
+                    cache.convert_miss_to_hit();
                     return Ok(res);
                 }
                 let start_gen = cache.generation();
@@ -616,22 +642,49 @@ where
                 };
                 cache.set_bytes_with_gzip_if_gen(cache_key, bytes.clone(), gz.clone(), ttl, start_gen);
                 if let Some(gz_bytes) = gz {
-                    return json_bytes_response(gz_bytes, true, "MISS");
+                    return json_bytes_response(gz_bytes, true, "MISS").map_err(fail);
                 }
-                return json_bytes_response(bytes, false, "MISS");
+                return json_bytes_response(bytes, false, "MISS").map_err(fail);
             }
             crate::cache::InflightRole::Follower(mut rx) => {
                 if !*rx.borrow() {
                     let _ = rx.changed().await;
                 }
-                if let Some(res) = check_api_cache_negotiated(cache, &cache_key, want_gzip) {
+                if let Some(res) = peek_api_cache_negotiated(cache, &cache_key, want_gzip) {
+                    cache.convert_miss_to_hit();
                     return Ok(res);
                 }
             }
         }
     }
     let bytes = compute().await?;
-    json_bytes_response(bytes, false, "MISS")
+    json_bytes_response(bytes, false, "MISS").map_err(fail)
+}
+
+/// Serializes a handler's value and runs it through the shared cache.
+pub(crate) async fn cached_json<T, E, F, Fut>(
+    cache: &crate::cache::AppCache,
+    cache_key: String,
+    ttl: std::time::Duration,
+    req_headers: &HeaderMap,
+    fail: fn(StatusCode) -> E,
+    mut compute: F,
+) -> Result<Response, E>
+where
+    T: Serialize,
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+{
+    singleflight_json_bytes_with(cache, cache_key, ttl, req_headers, fail, || {
+        let fut = compute();
+        async move {
+            let value = fut.await?;
+            serde_json::to_vec(&value)
+                .map(axum::body::Bytes::from)
+                .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR))
+        }
+    })
+    .await
 }
 
 pub(crate) async fn fetch_project(

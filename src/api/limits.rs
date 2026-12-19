@@ -40,10 +40,14 @@ fn describe(l: &AppLimits) -> String {
 pub(crate) async fn list_limits_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
+    // Only administrators get past this, and they all see the same thing, so one copy serves all.
     verify_admin(&state, &headers).await?;
-    let rows = app_limits::list_all(&state.db).await.map_err(internal)?;
-    Ok(Json(serde_json::json!({ "limits": rows, "enforcement": crate::runtime::limits::enforcement_status(), "isolation": crate::runtime::isolation::status() })))
+    cached_json(&state.cache, "limits:all".to_string(), crate::cache::ttl::SLOW, &headers, |s| (s, "Could not build the response".to_string()), || async {
+        let rows = app_limits::list_all(&state.db).await.map_err(internal)?;
+        Ok::<_, ApiError>(serde_json::json!({ "limits": rows, "enforcement": crate::runtime::limits::enforcement_status(), "isolation": crate::runtime::isolation::status() }))
+    })
+    .await
 }
 
 /// Sets a website or service's limits. A running app restarts when its CPU or memory limit
