@@ -51,7 +51,7 @@ struct LineSpark: View {
                 .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
         } else {
             let hiV = values.max() ?? 1, loV = values.min() ?? 0
-            let pad = max((hiV - loV) * 0.3, 3)
+            let pad = max((hiV - loV) * 0.25, max(hiV * 0.08, 0.4))
             let lower = max(0, loV - pad)
             let top = min(ceiling ?? .infinity, hiV + pad)
             Chart {
@@ -66,9 +66,15 @@ struct LineSpark: View {
             .chartXAxis(.hidden).chartYAxis(.hidden)
             .chartYScale(domain: lower...max(top, lower + 1))
             .frame(height: height)
-            .accessibilityLabel("Graph, latest value \(Int(values.last ?? 0))")
+            .animation(.easeInOut(duration: 0.4), value: values)
+            .accessibilityLabel("Graph, latest value \(Int(values.last ?? 0)), range \(rangeText(loV, hiV))")
+            Text("Range \(rangeText(loV, hiV))").appText(.micro).foregroundStyle(.tertiary)
         }
     }
+}
+
+private func rangeText(_ lo: Double, _ hi: Double) -> String {
+    hi < 10 ? String(format: "%.1f–%.1f%%", lo, hi) : String(format: "%.0f–%.0f%%", lo, hi)
 }
 
 /// A thin level bar: how full something is.
