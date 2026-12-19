@@ -15,6 +15,7 @@ struct NodePortsReply: Decodable {
     struct Firewall: Decodable {
         let state: String
         let error: String?
+        let syncedAt: Double?
     }
 
     struct PoolPort: Decodable, Identifiable {
@@ -28,9 +29,24 @@ struct NodePortsReply: Decodable {
 
         struct User: Decodable {
             let kind: String
+            let id: Int
             let name: String
             let role: String
             let running: Bool
+            let access: String?
+        }
+
+        enum State { case used, extra, free, closed }
+
+        var state: State {
+            if let u = usedBy { return u.role == "extra" ? .extra : .used }
+            return open ? .free : .closed
+        }
+
+        /// Reachable from the internet: the app's own access mode for its main port, the pool flag otherwise.
+        var isPublic: Bool {
+            if let u = usedBy, u.role == "main", let a = u.access { return a == "public" }
+            return `public` && open
         }
     }
 }

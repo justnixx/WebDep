@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Resource limits of every app, as the website's App Configs page shows them.
+/// Resource limits of every app, grouped like the website: websites, services, games, databases.
 struct AppConfigsView: View {
     @Environment(AppModel.self) private var model
     @State private var data: LimitsReply?
+    @State private var kinds: [Int: Kind] = [:]
     @State private var error: String?
 
     var body: some View {
@@ -16,22 +17,21 @@ struct AppConfigsView: View {
                             if let r = e.reason, !r.isEmpty { Text(r).appText(.caption).foregroundStyle(.secondary) }
                         }
                     }
-                    ForEach(d.limits) { row in
-                        BentoTile {
-                            HStack {
-                                Text(row.name).appText(.bodyMedium)
+                    ForEach(Kind.allCases) { kind in
+                        let rows = d.limits.filter { KindDirectory.kind(of: $0.kind, id: $0.id, in: kinds) == kind }
+                        if !rows.isEmpty {
+                            HStack(spacing: Spacing.xs + 2) {
+                                Image(systemName: kind.icon).appText(.footnoteStrong)
+                                Text(kind.title).appText(.subheadStrong)
+                                Text(String(rows.count)).appText(.caption)
                                 Spacer()
-                                Text(row.kind.capitalized).appText(.caption).foregroundStyle(.secondary)
                             }
-                            HStack(spacing: Spacing.m) {
-                                chip("CPU", row.cpu, "%")
-                                chip("Memory", row.memoryMb, " MB")
-                                chip("Disk", row.diskMb, " MB")
-                                chip("Backups", row.backups, "")
-                            }
+                            .foregroundStyle(.secondary).padding(.top, Spacing.s)
+                            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                            ForEach(rows) { row in rowView(row, kind) }
                         }
                     }
-                    Text("Change an app's limits from its own page, under More, Limits and more.").appText(.footnote).foregroundStyle(.secondary)
+                    Text("Tap an app to change its limits.").appText(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
@@ -39,6 +39,25 @@ struct AppConfigsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
+    }
+
+    @ViewBuilder private func rowView(_ row: LimitsReply.Row, _ kind: Kind) -> some View {
+        let tile = BentoTile {
+            HStack {
+                Text(row.name).appText(.bodyMedium)
+                Spacer()
+                if kind != .database { Image(systemName: "chevron.right").appText(.footnoteStrong).foregroundStyle(.tertiary) }
+            }
+            HStack(spacing: Spacing.m) {
+                chip("CPU", row.cpu, "%")
+                chip("Memory", row.memoryMb, " MB")
+                chip("Disk", row.diskMb, " MB")
+                if kind != .database { chip("Backups", row.backups, "") }
+            }
+        }
+        if kind == .database { tile } else {
+            NavigationLink { AppSettingsView(projectID: row.id, name: row.name) } label: { tile }.buttonStyle(.plain)
+        }
     }
 
     private func chip(_ name: String, _ value: Double?, _ unit: String) -> some View {
@@ -52,6 +71,7 @@ struct AppConfigsView: View {
     private func load() async {
         do {
             data = try await model.call { try await $0.get(LimitsReply.self, "/api/limits") }
+            kinds = await KindDirectory.load(model)
             error = nil
         } catch {
             self.error = describe(error) ?? self.error

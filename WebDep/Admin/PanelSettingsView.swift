@@ -207,37 +207,84 @@ struct SettingEditSheet: View {
     }
 }
 
+struct PanelBackupFile: Decodable, Identifiable {
+    let name: String
+    let size: Double
+    let createdAt: Double
+    let kind: String
+    var id: String { name }
+}
+
 struct PanelBackupsView: View {
     @Environment(AppModel.self) private var model
-    @State private var items: [JSONValue]?
+    @State private var items: [PanelBackupFile]?
     @State private var error: String?
     @State private var notice: String?
     @State private var busy = false
+    @State private var shareURL: URL?
 
     var body: some View {
         Screen {
             if let notice { NoticeBanner(text: notice) }
             Button { create() } label: { Label("Back up the panel now", systemImage: "externaldrive.badge.plus") }
                 .buttonStyle(ActionButtonStyle()).disabled(busy)
-            AsyncContent(value: items, error: error, isEmpty: { $0.isEmpty }, emptyTitle: "No panel backups", emptyIcon: "externaldrive", retry: { await load() }) { items in
-                JSONTreeView(value: .array(items))
+            AsyncContent(value: items, error: error, isEmpty: { $0.isEmpty }, emptyTitle: "No panel backups", emptyIcon: "externaldrive", emptyMessage: "Back up now to create one.", retry: { await load() }) { items in
+                VStack(spacing: Spacing.s + 2) {
+                    ForEach(items) { b in
+                        BentoTile {
+                            HStack(spacing: Spacing.m) {
+                                IconTile(systemName: "externaldrive.fill", tint: Brand.blue)
+                                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                                    Text(epochDate(Int(b.createdAt)).formatted(date: .abbreviated, time: .shortened)).appText(.bodyMedium)
+                                    Text(formatBytes(b.size)).appText(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: Spacing.s)
+                                Badge(text: kindText(b.kind), tint: b.kind == "manual" ? Brand.blue : .secondary)
+                                Button { download(b) } label: { Image(systemName: "arrow.down.circle") }
+                                    .accessibilityLabel("Download backup")
+                            }
+                        }
+                    }
+                }
             }
-            Text("Restoring or downloading a panel backup is done from the panel in a browser.")
+            Text("Restoring a panel backup is done from the panel in a browser.")
                 .appText(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("Panel backups")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $shareURL) { ShareSheet(url: $0) }
         .refreshable { await load() }
         .task { await load() }
     }
 
+    private func kindText(_ k: String) -> String {
+        switch k {
+        case "daily": "Daily"
+        case "manual": "Manual"
+        case "pre-upgrade": "Before update"
+        default: k.capitalized
+        }
+    }
+
     private func load() async {
         do {
-            struct Reply: Decodable { let backups: [JSONValue] }
-            items = try await model.call { try await $0.get(Reply.self, "/api/system/backups") }.backups
+            struct Reply: Decodable { let backups: [PanelBackupFile] }
+            items = try await model.call { try await $0.get(Reply.self, "/api/system/backups") }.backups.sorted { $0.createdAt > $1.createdAt }
             error = nil
         } catch {
             self.error = describe(error) ?? self.error
+        }
+    }
+
+    /// A panel backup holds the whole control database, so it needs Face ID.
+    private func download(_ b: PanelBackupFile) {
+        Task {
+            guard await model.authenticate(reason: "Download a panel backup") else { return }
+            do {
+                shareURL = try await model.call { try await $0.download("/api/system/backups/\(b.name)", fallbackName: b.name) }
+            } catch {
+                self.error = describe(error)
+            }
         }
     }
 

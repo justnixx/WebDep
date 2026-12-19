@@ -32,7 +32,7 @@ struct AppMoveView: View {
                 SectionTitle("Migrations")
                 ForEach(Array(migrations.enumerated()), id: \.offset) { _, m in
                     VStack(spacing: Spacing.s + 2) {
-                        JSONTreeView(value: m, hiddenKeys: ["project", "domains"])
+                        migrationCard(m)
                         if case .object(let o) = m, let id = o["id"]?.text, case .some(let status) = o["status"]?.text, ["awaiting_dns", "pending", "running", "ready"].contains(where: { status.contains($0) }) {
                             HStack(spacing: Spacing.s + 2) {
                                 Button { act(id, "check-dns", "DNS checked.") } label: { Text("Check DNS") }.buttonStyle(ActionButtonStyle())
@@ -49,6 +49,26 @@ struct AppMoveView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
+    }
+
+    private func migrationCard(_ m: JSONValue) -> some View {
+        guard case .object(let o) = m else { return AnyView(EmptyView()) }
+        let status = o["status"]?.text ?? ""
+        let stage = o["stage"]?.text ?? ""
+        let from = o["fromNodeName"]?.text ?? "?", to = o["toNodeName"]?.text ?? "?"
+        var verified = false
+        if case .some(.bool(let b)) = o["dnsVerified"] { verified = b }
+        let state: StatusPill.State = ["failed", "aborted"].contains(status) ? .bad : (["completed", "done", "success"].contains(status) ? .good : .warn)
+        return AnyView(BentoTile {
+            HStack {
+                Text("\(from) to \(to)").appText(.bodyMedium)
+                Spacer()
+                StatusPill(text: humanize(status), state: state)
+            }
+            if !stage.isEmpty && stage != "–" { Text("Step: \(humanize(stage))").appText(.caption).foregroundStyle(.secondary) }
+            if verified { Text("DNS is verified").appText(.caption).foregroundStyle(Color.statusSuccess) }
+            if let err = o["error"]?.text, !err.isEmpty, err != "–" { Text(err).appText(.caption).foregroundStyle(Color.statusDanger) }
+        })
     }
 
     private func load() async {

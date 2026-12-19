@@ -5,12 +5,24 @@ struct UptimeView: View {
     @State private var targets: [UptimeTarget]?
     @State private var error: String?
 
-    private static let groups: [(title: String, kinds: Set<String>)] = [
-        ("Infrastructure", ["panel", "node"]),
-        ("Websites", ["website"]),
-        ("Services", ["service"]),
-        ("Databases", ["database"]),
+    @State private var kinds: [Int: Kind] = [:]
+
+    private static let groups: [(title: String, kind: String?, game: Bool)] = [
+        ("Infrastructure", nil, false),
+        ("Websites", "website", false),
+        ("Services", "service", false),
+        ("Games", "service", true),
+        ("Databases", "database", false),
     ]
+
+    private func targets(in group: (title: String, kind: String?, game: Bool)) -> [UptimeTarget] {
+        (targets ?? []).filter { t in
+            guard let kind = group.kind else { return ["panel", "node"].contains(t.kind) }
+            guard t.kind == kind else { return false }
+            if kind == "service" { return (kinds[t.targetId] == .game) == group.game }
+            return true
+        }
+    }
 
     private var average: Double? {
         let v = (targets ?? []).compactMap(\.uptime24h)
@@ -32,7 +44,7 @@ struct UptimeView: View {
                 }
             }
             ForEach(Self.groups, id: \.title) { group in
-                let rows = (targets ?? []).filter { group.kinds.contains($0.kind) }
+                let rows = targets(in: group)
                 if !rows.isEmpty {
                     VStack(alignment: .leading, spacing: Spacing.s + 2) {
                         Text(group.title).appText(.subheadStrong).foregroundStyle(.secondary)
@@ -58,6 +70,7 @@ struct UptimeView: View {
     private func load() async {
         do {
             targets = try await model.call { try await $0.get(UptimeResponse.self, "/api/uptime") }.targets
+            kinds = await KindDirectory.load(model)
             error = nil
         } catch {
             if !(error is CancellationError) { self.error = error.localizedDescription }

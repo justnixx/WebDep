@@ -97,7 +97,7 @@ struct AppDetailView: View {
                         NavigationLink { ConsoleView(projectID: id) } label: { LinkRow(icon: "terminal", title: "Console") }
                         NavigationLink { CommitsView(projectID: id, title: name) } label: { LinkRow(icon: "arrow.triangle.branch", title: "Commits") }
                         NavigationLink { GitAccessView(projectID: id, slug: item.project.slug) } label: { LinkRow(icon: "key.viewfinder", title: "Git and webhook") }
-                        NavigationLink { JSONScreen(title: "Dependencies", path: "/api/projects/\(id)/dependencies") } label: { LinkRow(icon: "shippingbox.and.arrow.backward", title: "Dependencies") }
+                        NavigationLink { DependenciesView(projectID: id) } label: { LinkRow(icon: "shippingbox.and.arrow.backward", title: "Dependencies") }
                         NavigationLink { EnvVarsView(projectID: id, title: name) } label: { LinkRow(icon: "key.horizontal", title: "Environment") }
                         Button { editing = true } label: { LinkRow(icon: "pencil", title: "Edit app") }
                         NavigationLink { AppNetworkView(projectID: id) } label: { LinkRow(icon: "network", title: "Network and domains") }
