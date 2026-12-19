@@ -6,26 +6,77 @@ import UIKit
 @MainActor
 @Observable
 final class AppModel {
-    private static let tokenAccount = "device-token"
-    private static let serverKey = "serverURL"
+    static let legacyTokenAccount = "device-token"
+    static let legacyServerKey = "serverURL"
+    static let registryKey = "panels.v1"
 
-    var serverURL: URL?
-    var token: String?
-    var isLocked: Bool
+    /// Every panel this phone is signed in to, and which one is open.
+    private(set) var registry = PanelRegistry()
+    /// The active panel's address and device token. Everything in the app talks to this one.
+    private(set) var serverURL: URL?
+    private(set) var token: String?
+    var isLocked = false
+    /// Goes up each time the active panel changes, so cached lists and graphs can be dropped.
+    private(set) var panelEpoch = 0
+    /// Shows the sign-in screen as a sheet, to add another panel.
+    var addingPanel = false
+    /// A one-time message for the screen, such as "You were signed out of Home server".
+    var notice: String?
 
     init() {
-        let saved = UserDefaults.standard.string(forKey: Self.serverKey).flatMap(URL.init(string:))
-        let token = Keychain.load(account: Self.tokenAccount)
-        self.serverURL = saved
-        self.token = token
-        self.isLocked = token != nil
         #if DEBUG
         if DemoMode.isOn {
-            self.serverURL = URL(string: "https://demo.example.com")
-            self.token = "demo"
-            self.isLocked = false
+            let demo = URL(string: "https://demo.example.com")!
+            registry.upsert(url: demo)
+            serverURL = demo
+            token = "demo"
+            isLocked = false
+            return
         }
         #endif
+        registry = Self.loadRegistry()
+        isLocked = false
+        activate(registry.activeID, bumpEpoch: false)
+        isLocked = token != nil
+    }
+
+    static func account(_ id: String) -> String { "device-token.\(id)" }
+
+    static func loadRegistry() -> PanelRegistry {
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: registryKey), let r = try? JSONDecoder().decode(PanelRegistry.self, from: data) { return r }
+        // First launch after the update: the single panel from before becomes the first entry.
+        var r = PanelRegistry()
+        if let saved = defaults.string(forKey: legacyServerKey).flatMap(URL.init(string:)),
+           let old = Keychain.load(account: legacyTokenAccount) {
+            let p = r.upsert(url: saved)
+            Keychain.save(old, account: account(p.id))
+            Keychain.delete(account: legacyTokenAccount)
+            defaults.removeObject(forKey: legacyServerKey)
+            if let data = try? JSONEncoder().encode(r) { defaults.set(data, forKey: registryKey) }
+        }
+        return r
+    }
+
+    private func persist() {
+        #if DEBUG
+        if DemoMode.isOn { return }
+        #endif
+        if let data = try? JSONEncoder().encode(registry) { UserDefaults.standard.set(data, forKey: Self.registryKey) }
+    }
+
+    /// Loads the panel's address and token, and tells the screens the panel changed.
+    private func activate(_ id: String?, bumpEpoch: Bool = true) {
+        registry.activeID = id
+        if let p = registry.active {
+            serverURL = URL(string: p.url)
+            token = Keychain.load(account: Self.account(p.id))
+        } else {
+            serverURL = nil
+            token = nil
+        }
+        persist()
+        if bumpEpoch { panelEpoch += 1 }
     }
 
     var isSignedIn: Bool { serverURL != nil && token != nil }
@@ -37,23 +88,57 @@ final class AppModel {
 
     var deviceName: String { UIDevice.current.name }
 
+    /// A successful sign-in. The panel is added (or its sign-in replaced) and opened.
     func completePairing(server: URL, token: String) {
-        UserDefaults.standard.set(server.absoluteString, forKey: Self.serverKey)
-        Keychain.save(token, account: Self.tokenAccount)
-        self.serverURL = server
-        self.token = token
-        self.isLocked = false
+        let p = registry.upsert(url: server)
+        Keychain.save(token, account: Self.account(p.id))
+        activate(p.id)
+        isLocked = false
+        addingPanel = false
     }
 
-    /// Ends this device's session on the panel (best effort) and forgets the token.
+    func switchPanel(_ id: String) {
+        guard id != registry.activeID, registry.panels.contains(where: { $0.id == id }) else { return }
+        activate(id)
+    }
+
+    func renamePanel(_ id: String, to name: String) {
+        registry.rename(id, to: name)
+        persist()
+    }
+
+    /// Signs this phone out of one panel: its device session is ended on the panel (best effort)
+    /// and its token is forgotten. If it was open, another panel opens, or the sign-in screen shows.
+    func removePanel(_ id: String) async {
+        if id == registry.activeID, let client { _ = try? await client.send("POST", "/api/auth/logout") }
+        else if let p = registry.panels.first(where: { $0.id == id }), let url = URL(string: p.url),
+                let t = Keychain.load(account: Self.account(id)) {
+            _ = try? await APIClient(baseURL: url, token: t).send("POST", "/api/auth/logout")
+        }
+        dropPanel(id)
+    }
+
+    private func dropPanel(_ id: String) {
+        Keychain.delete(account: Self.account(id))
+        let wasActive = id == registry.activeID
+        registry.remove(id)
+        if wasActive { activate(registry.activeID) } else { persist() }
+    }
+
+    /// Signs out of the open panel only.
     func signOut() async {
-        if let client { _ = try? await client.send("POST", "/api/auth/logout") }
-        forgetToken()
+        if let id = registry.activeID { await removePanel(id) }
     }
 
-    private func forgetToken() {
-        Keychain.delete(account: Self.tokenAccount)
-        token = nil
+    func signOutEverywhere() async {
+        for p in registry.panels { await removePanel(p.id) }
+    }
+
+    /// The panel refused the token (revoked or expired): forget that panel and say so.
+    private func tokenRejected() {
+        guard let p = registry.active else { return }
+        notice = "You were signed out of \(p.name). Sign in again to use it."
+        dropPanel(p.id)
     }
 
     func lock() {
@@ -98,7 +183,8 @@ final class AppModel {
         do {
             return try await operation(client)
         } catch let error as APIError where error.status == 401 {
-            forgetToken()
+            // Only the panel that was asked: a late answer must not sign out a panel opened since.
+            if client.token == token { tokenRejected() }
             throw error
         }
     }

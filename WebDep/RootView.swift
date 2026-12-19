@@ -28,6 +28,15 @@ struct RootView: View {
             if on { store.setActive(true) } else { store.setActive(false) }
         }
         .onChange(of: model.isSignedIn) { _, signedIn in if !signedIn { store.reset() } }
+        // Another panel was opened: drop the old panel's lists and graphs, then start fresh.
+        .onChange(of: model.panelEpoch) { _, _ in
+            store.reset()
+            MetricHistory.shared.clear()
+            if shouldPoll { store.setActive(true) }
+        }
+        .sheet(isPresented: Binding(get: { model.addingPanel }, set: { model.addingPanel = $0 })) {
+            NavigationStack { ConnectView(embedded: true) }
+        }
     }
 }
 

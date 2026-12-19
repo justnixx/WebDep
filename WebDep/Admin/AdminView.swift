@@ -21,22 +21,23 @@ struct AdminView: View {
                 Text("You").appText(.subheadStrong).foregroundStyle(.secondary).padding(.top, Spacing.s)
                 NavigationLink { MyAccountView() } label: { LinkRow(icon: "person.crop.circle", title: "Account", subtitle: "Profile, password, sessions, two-factor") }
                 NavigationLink { GitConnectionsView() } label: { LinkRow(icon: "key.viewfinder", title: "Git connections") }
+                NavigationLink { PanelsView() } label: { LinkRow(icon: "rectangle.stack", title: "Panels", subtitle: "\(model.registry.panels.count) signed in on this phone") }
             }
             .buttonStyle(.plain)
 
             BentoTile {
                 VStack(alignment: .leading, spacing: Spacing.s + 2) {
-                    InfoRow(label: "Connected to", value: model.serverURL?.host ?? "")
+                    InfoRow(label: "Open panel", value: model.registry.active?.name ?? "")
                     InfoRow(label: "This device", value: model.deviceName)
                 }
             }
             Button(role: .destructive) {
                 Task { await model.signOut() }
             } label: {
-                Label("Sign out and forget this device", systemImage: "rectangle.portrait.and.arrow.right")
+                Label("Sign out of this panel", systemImage: "rectangle.portrait.and.arrow.right")
             }
             .buttonStyle(ActionButtonStyle(tint: .red))
-            Text("Signing out ends this device's session on the panel.")
+            Text("Signing out ends this phone's session on the open panel. Other panels stay signed in.")
                 .appText(.footnote).foregroundStyle(.secondary)
         }
         .navigationTitle("Admin Panel")

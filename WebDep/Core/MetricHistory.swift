@@ -23,6 +23,8 @@ final class MetricHistory {
         store[key] = list
     }
 
+    func clear() { store = [:] }
+
     func points(_ key: String) -> [SamplePoint] { store[key] ?? [] }
     func series(_ key: String) -> [Double] { points(key).map(\.v) }
 }

@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ConnectView: View {
+    /// Shown as a sheet to add another panel, instead of as the first screen.
+    var embedded = false
     @Environment(AppModel.self) private var model
 
     @State private var address = ""
@@ -25,7 +27,7 @@ struct ConnectView: View {
                         .frame(width: 88, height: 88)
                         .shadow(color: Brand.blue.opacity(0.35), radius: 18, y: 8)
                     Text("WebDep").appText(.display)
-                    Text(mfaToken == nil ? "Connect to your panel" : "Two-factor verification")
+                    Text(mfaToken == nil ? (embedded ? "Add another panel" : "Connect to your panel") : "Two-factor verification")
                         .appText(.subhead).foregroundStyle(.secondary)
                 }
                 .padding(.top, 48)
@@ -59,6 +61,7 @@ struct ConnectView: View {
                     }
                 }
 
+                ModelNotice()
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .appText(.footnote).foregroundStyle(.red)
@@ -98,6 +101,9 @@ struct ConnectView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $showReset) { ResetPasswordView() }
+        .toolbar {
+            if embedded { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.addingPanel = false } } }
+        }
         .background(Color.surfaceScreen.ignoresSafeArea())
     }
 

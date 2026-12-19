@@ -19,6 +19,7 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: Spacing.s + 2) {
+                ModelNotice()
                 if let error { ErrorBanner(text: error) }
                 healthTile
                 Group {
@@ -40,6 +41,7 @@ struct HomeView: View {
         .scrollIndicators(.hidden)
         .background(Color.surfaceScreen.ignoresSafeArea())
         .navigationTitle("Overview")
+        .toolbar { ToolbarItem(placement: .topBarLeading) { PanelSwitcher() } }
         .navigationDestination(for: AppRoute.self) { route in
             if let item = projects.first(where: { $0.id == route.id }) { AppDetailView(item: item) }
         }
