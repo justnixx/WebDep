@@ -23,8 +23,14 @@ struct HomeView: View {
             VStack(spacing: Spacing.s + 2) {
                 if let error { ErrorBanner(text: error) }
                 healthTile
-                HStack(spacing: Spacing.s + 2) { loadTile; memoryTile }
-                    .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if let node = local {
+                        NavigationLink { NodeDetailView(node: node) } label: { HStack(spacing: Spacing.s + 2) { loadTile; memoryTile }.fixedSize(horizontal: false, vertical: true) }
+                            .buttonStyle(.plain)
+                    } else {
+                        HStack(spacing: Spacing.s + 2) { loadTile; memoryTile }.fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.s + 2), GridItem(.flexible())], spacing: Spacing.s + 2) {
                     ForEach(Kind.allCases) { kind in kindTile(kind) }
                 }

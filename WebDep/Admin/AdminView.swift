@@ -12,7 +12,6 @@ struct AdminView: View {
                 Text("Admin Panel").appText(.subheadStrong).foregroundStyle(.secondary)
                 NavigationLink { UsersView() } label: { LinkRow(icon: "person.2.fill", title: "Users") }
                 NavigationLink { RequestsView() } label: { LinkRow(icon: "person.badge.clock", title: "Requests", subtitle: "People asking for an account") }
-                NavigationLink { NodesView() } label: { LinkRow(icon: "server.rack", title: "Nodes") }
                 NavigationLink { ModulesView() } label: { LinkRow(icon: "square.stack.3d.up", title: "VPS Modules") }
                 NavigationLink { PortConfigView() } label: { LinkRow(icon: "number.square", title: "Port Config") }
                 NavigationLink { MoveAppsView() } label: { LinkRow(icon: "arrow.left.arrow.right", title: "Move Apps") }

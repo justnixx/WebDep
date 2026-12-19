@@ -31,6 +31,7 @@ struct NodeDetailView: View {
                     InfoRow(label: "Databases", value: String(node.databaseCount ?? 0))
                 }
             }
+            NodeLiveSection(node: node)
             FieldBox(icon: "textformat") { TextField("Display name (empty uses the node's own)", text: $name) }
             Button { run("PATCH", "", ["displayName": name], "Renamed.", "Rename the node") } label: { Text("Save name") }
                 .buttonStyle(ActionButtonStyle()).disabled(busy)

@@ -53,14 +53,13 @@ struct PanelStatusView: View {
                     Button { confirmFleet = true } label: { Label("Update every node", systemImage: "server.rack") }
                         .buttonStyle(ActionButtonStyle(tint: .orange)).disabled(busy)
                     VStack(spacing: Spacing.s + 2) {
-                        NavigationLink { PanelSettingsView() } label: { LinkRow(icon: "gearshape", title: "Settings") }
+                        NavigationLink { PanelSettingsView() } label: { LinkRow(icon: "gearshape", title: "Settings", subtitle: "Theme, update source, timeouts, retention") }
                         NavigationLink { PanelBackupsView() } label: { LinkRow(icon: "externaldrive.badge.timemachine", title: "Panel backups") }
-                        NavigationLink { MonitorView() } label: { LinkRow(icon: "gauge.with.dots.needle.67percent", title: "Monitor") }
-                        NavigationLink { NetworkView() } label: { LinkRow(icon: "arrow.up.arrow.down", title: "Network") }
-                        NavigationLink { AppConfigsView() } label: { LinkRow(icon: "gauge.with.needle", title: "App Configs") }
+                        Text("Alerts and status").appText(.subheadStrong).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.top, Spacing.s)
                         NavigationLink { LimitAlertsView() } label: { LinkRow(icon: "bell.badge", title: "Limit alerts") }
                         NavigationLink { UpdateStatusView() } label: { LinkRow(icon: "square.and.arrow.down", title: "Update progress") }
                         NavigationLink { WebServerView() } label: { LinkRow(icon: "network", title: "Web server") }
+                        Text("Maintenance").appText(.subheadStrong).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.top, Spacing.s)
                         Button { runPlain("POST", "/api/system/notify-test", "Test notification sent.") } label: { LinkRow(icon: "paperplane", title: "Send a test notification") }
                         Button { runPlain("POST", "/api/cache/clear", "Cache cleared.") } label: { LinkRow(icon: "trash.slash", title: "Clear the cache") }
                     }
