@@ -40,11 +40,11 @@ struct MainTabs: View {
     var body: some View {
         TabView {
             NavigationStack { HomeView() }
-                .tabItem { Label("Home", systemImage: "square.grid.2x2") }
+                .tabItem { Label("Overview", systemImage: "square.grid.2x2") }
             NavigationStack { UptimeView() }
                 .tabItem { Label("Uptime", systemImage: "waveform.path.ecg") }
             NavigationStack { NodesView() }
-                .tabItem { Label("Servers", systemImage: "server.rack") }
+                .tabItem { Label("Nodes", systemImage: "server.rack") }
             NavigationStack { AdminView() }
                 .tabItem { Label("Admin", systemImage: "gearshape") }
         }

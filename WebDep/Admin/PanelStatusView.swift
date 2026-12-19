@@ -53,14 +53,14 @@ struct PanelStatusView: View {
                     Button { confirmFleet = true } label: { Label("Update every node", systemImage: "server.rack") }
                         .buttonStyle(ActionButtonStyle(tint: .orange)).disabled(busy)
                     VStack(spacing: Spacing.s + 2) {
-                        NavigationLink { PanelSettingsView() } label: { LinkRow(icon: "gearshape", title: "Panel settings") }
+                        NavigationLink { PanelSettingsView() } label: { LinkRow(icon: "gearshape", title: "Settings") }
                         NavigationLink { PanelBackupsView() } label: { LinkRow(icon: "externaldrive.badge.timemachine", title: "Panel backups") }
-                        NavigationLink { JSONScreen(title: "Monitor", path: "/api/monitor", refreshSeconds: 5) } label: { LinkRow(icon: "gauge.with.dots.needle.67percent", title: "Resource monitor") }
-                        NavigationLink { JSONScreen(title: "Network", path: "/api/overview/network", refreshSeconds: 5) } label: { LinkRow(icon: "arrow.up.arrow.down", title: "Network overview") }
-                        NavigationLink { JSONScreen(title: "Limits", path: "/api/limits") } label: { LinkRow(icon: "gauge.with.needle", title: "Limits of every app") }
-                        NavigationLink { JSONScreen(title: "Limit alerts", path: "/api/limit-events") } label: { LinkRow(icon: "bell.badge", title: "Limit alerts") }
-                        NavigationLink { JSONScreen(title: "Update status", path: "/api/system/update/status", refreshSeconds: 3) } label: { LinkRow(icon: "square.and.arrow.down", title: "Update progress") }
-                        NavigationLink { JSONScreen(title: "Web server", path: "/api/caddy/status") } label: { LinkRow(icon: "network", title: "Web server status") }
+                        NavigationLink { MonitorView() } label: { LinkRow(icon: "gauge.with.dots.needle.67percent", title: "Monitor") }
+                        NavigationLink { NetworkView() } label: { LinkRow(icon: "arrow.up.arrow.down", title: "Network") }
+                        NavigationLink { AppConfigsView() } label: { LinkRow(icon: "gauge.with.needle", title: "App Configs") }
+                        NavigationLink { LimitAlertsView() } label: { LinkRow(icon: "bell.badge", title: "Limit alerts") }
+                        NavigationLink { UpdateStatusView() } label: { LinkRow(icon: "square.and.arrow.down", title: "Update progress") }
+                        NavigationLink { WebServerView() } label: { LinkRow(icon: "network", title: "Web server") }
                         Button { runPlain("POST", "/api/system/notify-test", "Test notification sent.") } label: { LinkRow(icon: "paperplane", title: "Send a test notification") }
                         Button { runPlain("POST", "/api/cache/clear", "Cache cleared.") } label: { LinkRow(icon: "trash.slash", title: "Clear the cache") }
                     }
@@ -71,7 +71,7 @@ struct PanelStatusView: View {
             }
             if let error, version != nil { ErrorBanner(text: error) }
         }
-        .navigationTitle("Panel")
+        .navigationTitle("Platform Settings")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Switch to the \(pendingChannel ?? "") channel?", isPresented: Binding(get: { pendingChannel != nil }, set: { if !$0 { pendingChannel = nil } }), titleVisibility: .visible) {
             if let c = pendingChannel { Button("Switch to \(c)") { setChannel(c) } }

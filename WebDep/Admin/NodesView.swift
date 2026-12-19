@@ -47,7 +47,7 @@ struct NodesView: View {
                 NavigationLink { EnrollTokensView() } label: { Image(systemName: "plus") }.accessibilityLabel("Add a node")
             }
         }
-        .navigationTitle("Servers")
+        .navigationTitle("Nodes")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task {

@@ -35,7 +35,7 @@ struct HomeView: View {
         }
         .scrollIndicators(.hidden)
         .background(Color.surfaceScreen.ignoresSafeArea())
-        .navigationTitle("Home")
+        .navigationTitle("Overview")
         .navigationDestination(for: AppRoute.self) { route in
             if let item = projects.first(where: { $0.id == route.id }) { AppDetailView(item: item) }
         }
