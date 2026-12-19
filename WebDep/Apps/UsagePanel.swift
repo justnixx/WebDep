@@ -24,8 +24,8 @@ struct UsagePanel: View {
             if let net = usage?.network {
                 BentoTile(title: "Network", icon: "arrow.up.arrow.down") {
                     HStack(alignment: .top, spacing: Spacing.m) {
-                        rate("Download", net.inboundBps, net.history?.map(\.inboundBps) ?? [], Brand.blue)
-                        rate("Upload", net.outboundBps, net.history?.map(\.outboundBps) ?? [], .indigo)
+                        rate("Download", net.inboundBps, net.history?.map { SamplePoint(t: Date(timeIntervalSince1970: $0.ts / 1000), v: $0.inboundBps) } ?? [], Brand.blue)
+                        rate("Upload", net.outboundBps, net.history?.map { SamplePoint(t: Date(timeIntervalSince1970: $0.ts / 1000), v: $0.outboundBps) } ?? [], .indigo)
                     }
                 }
             }
@@ -38,12 +38,12 @@ struct UsagePanel: View {
         }
     }
 
-    private func rate(_ title: String, _ now: Double, _ series: [Double], _ tint: Color) -> some View {
+    private func rate(_ title: String, _ now: Double, _ series: [SamplePoint], _ tint: Color) -> some View {
         let r = formatRate(now)
         return VStack(alignment: .leading, spacing: Spacing.xs) {
             Text(title).appText(.micro).foregroundStyle(.secondary)
             BigNumber(value: r.value, unit: r.unit, size: 20)
-            LineSpark(values: series, tint: tint, height: 40, maxPoints: 30, smoothing: 0.3,
+            LiveSpark(points: series, tint: tint, height: 40, smoothing: 0.3,
                       format: { let f = formatRate($0); return "\(f.value) \(f.unit)" })
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -17,7 +17,7 @@ struct MonitorView: View {
                             Spacer()
                             Text("\(d.cpu.cores) cores").appText(.caption).foregroundStyle(.secondary)
                         }
-                        LineSpark(values: history.series("mon.cpu"), ceiling: 100, height: 56)
+                        LiveSpark(points: history.points("mon.cpu"), ceiling: 100, height: 56)
                     }
                     HStack(spacing: Spacing.s + 2) {
                         usageTile("Memory", "memorychip", d.memory)
@@ -92,8 +92,8 @@ struct NetworkView: View {
         Screen {
             AsyncContent(value: data, error: error, isEmpty: { _ in false }, emptyTitle: "", retry: { await load() }) { d in
                 VStack(spacing: Spacing.s + 2) {
-                    rateTile("Download", "arrow.down.circle", d.inboundBps, d.history?.map(\.inboundBps) ?? [], Brand.blue)
-                    rateTile("Upload", "arrow.up.circle", d.outboundBps, d.history?.map(\.outboundBps) ?? [], .indigo)
+                    rateTile("Download", "arrow.down.circle", d.inboundBps, d.history?.map { SamplePoint(t: Date(timeIntervalSince1970: $0.ts / 1000), v: $0.inboundBps) } ?? [], Brand.blue)
+                    rateTile("Upload", "arrow.up.circle", d.outboundBps, d.history?.map { SamplePoint(t: Date(timeIntervalSince1970: $0.ts / 1000), v: $0.outboundBps) } ?? [], .indigo)
                     HStack(spacing: Spacing.s + 2) {
                         BentoTile(title: "Received", icon: "tray.and.arrow.down") { BigNumber(value: formatBytes(d.totalRxBytes)) }
                         BentoTile(title: "Sent", icon: "paperplane") { BigNumber(value: formatBytes(d.totalTxBytes)) }
@@ -113,11 +113,11 @@ struct NetworkView: View {
         }
     }
 
-    private func rateTile(_ title: LocalizedStringKey, _ icon: String, _ now: Double, _ series: [Double], _ tint: Color) -> some View {
+    private func rateTile(_ title: LocalizedStringKey, _ icon: String, _ now: Double, _ series: [SamplePoint], _ tint: Color) -> some View {
         let r = formatRate(now)
         return BentoTile(title: title, icon: icon) {
             BigNumber(value: r.value, unit: r.unit)
-            LineSpark(values: series, tint: tint, height: 56, maxPoints: 36, smoothing: 0.3, format: { let r = formatRate($0); return "\(r.value) \(r.unit)" })
+            LiveSpark(points: series, tint: tint, height: 56, smoothing: 0.3, format: { let r = formatRate($0); return "\(r.value) \(r.unit)" })
         }
     }
 

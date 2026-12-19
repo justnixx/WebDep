@@ -70,7 +70,7 @@ struct HomeView: View {
     private var loadTile: some View {
         BentoTile(title: "Server load", icon: "cpu") {
             BigNumber(value: local?.metrics?.cpuPct.map { String(format: "%.0f", $0) } ?? "–", unit: "%")
-            LineSpark(values: history.series("node.cpu"), ceiling: 100, height: 34)
+            LiveSpark(points: history.points("node.cpu"), ceiling: 100, height: 34)
         }
     }
 

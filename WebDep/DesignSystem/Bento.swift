@@ -39,80 +39,88 @@ struct BigNumber: View {
     }
 }
 
-/// A line graph with a soft fill and a dot on the latest value. Axes are hidden on purpose.
-/// Long or spiky series are averaged into a few points and smoothed, and the vertical scale
-/// only moves when the data really leaves it, so the line glides instead of jumping.
-struct LineSpark: View {
-    let values: [Double]
+/// Eases the vertical scale of a graph towards where the data is. It zooms in on small bumps and
+/// zooms back out when values rise, a little each frame, so the scale never jumps.
+final class ScaleBox {
+    var lo = 0.0, hi = 1.0
+    private var ready = false
+
+    func ease(toLow tl: Double, high th: Double) -> (Double, Double) {
+        if !ready { lo = tl; hi = th; ready = true; return (lo, hi) }
+        // Zoom out faster than in, so a rising value is never clipped.
+        lo += (tl - lo) * (tl < lo ? 0.22 : 0.05)
+        hi += (th - hi) * (th > hi ? 0.22 : 0.05)
+        if hi - lo < 0.5 { hi = lo + 0.5 }
+        return (lo, hi)
+    }
+}
+
+/// A live line graph that moves forward smoothly. The right edge is "now", a few seconds late so
+/// the line always has a next reading to glide towards. Values are smoothed, and the vertical
+/// scale follows the visible data.
+struct LiveSpark: View {
+    let points: [SamplePoint]
     var tint: Color = Brand.blue
     var ceiling: Double?
     var height: CGFloat = 46
-    /// More points than this are averaged together before drawing.
-    var maxPoints = 90
-    /// 1 follows every sample, lower is smoother.
-    var smoothing = 0.4
+    /// Seconds of history on screen.
+    var window: TimeInterval = 120
+    /// How far behind real time the right edge sits.
+    var delay: TimeInterval = 6
+    /// 1 follows every reading, lower is smoother.
+    var smoothing = 0.3
     var format: (Double) -> String = { $0 < 10 ? String(format: "%.1f%%", $0) : String(format: "%.0f%%", $0) }
-    @State private var window: ClosedRange<Double>?
 
-    private var smooth: [Double] {
-        var data = values
-        if data.count > maxPoints {
-            let size = Double(data.count) / Double(maxPoints)
-            data = (0..<maxPoints).map { i in
-                let lo = Int(Double(i) * size), hi = max(lo + 1, Int(Double(i + 1) * size))
-                let chunk = data[lo..<min(hi, data.count)]
-                return chunk.reduce(0, +) / Double(chunk.count)
-            }
+    @State private var scale = ScaleBox()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var smoothed: [SamplePoint] {
+        var out: [SamplePoint] = []
+        for p in points.sorted(by: { $0.t < $1.t }) {
+            out.append(SamplePoint(t: p.t, v: out.last.map { $0.v + (p.v - $0.v) * smoothing } ?? p.v))
         }
-        var out: [Double] = []
-        for v in data { out.append(out.last.map { $0 + (v - $0) * smoothing } ?? v) }
         return out
     }
 
-    private func target(_ data: [Double]) -> ClosedRange<Double> {
-        let hi = data.max() ?? 1, lo = data.min() ?? 0
-        let pad = max((hi - lo) * 0.25, max(hi * 0.08, 0.4))
-        let top = min(ceiling ?? .infinity, hi + pad)
-        let lower = max(0, lo - pad)
-        return lower...max(top, lower + 1)
-    }
-
-    /// Grow at once when data leaves the window; shrink only when it is clearly too loose.
-    private func nextWindow(_ data: [Double], from current: ClosedRange<Double>) -> ClosedRange<Double> {
-        let t = target(data)
-        let outside = (data.max() ?? 0) > current.upperBound * 0.95 || (data.min() ?? 0) < current.lowerBound
-        let tooLoose = (t.upperBound - t.lowerBound) < (current.upperBound - current.lowerBound) * 0.6
-        return (outside || tooLoose) ? t : current
-    }
-
     var body: some View {
-        if values.count < 3 {
+        if points.count < 3 {
             Text("Collecting data…").appText(.micro).foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
         } else {
-            let data = smooth
-            let shown = window ?? target(data)
-            Chart {
-                ForEach(Array(data.enumerated()), id: \.offset) { i, v in
-                    AreaMark(x: .value("Time", i), yStart: .value("Base", shown.lowerBound), yEnd: .value("Value", v)).foregroundStyle(tint.opacity(0.14)).interpolationMethod(.monotone)
-                    LineMark(x: .value("Time", i), y: .value("Value", v)).foregroundStyle(tint).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round)).interpolationMethod(.monotone)
-                }
-                if let last = data.last {
-                    PointMark(x: .value("Time", data.count - 1), y: .value("Value", last)).foregroundStyle(tint).symbolSize(40)
-                }
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
+                chart(now: reduceMotion ? (points.last?.t ?? ctx.date).addingTimeInterval(delay) : ctx.date)
             }
-            .chartXAxis(.hidden).chartYAxis(.hidden)
-            .chartXScale(domain: 0...max(data.count - 1, 1))
-            .chartYScale(domain: shown)
-            .chartPlotStyle { $0.clipped() }
             .frame(height: height)
             .clipped()
-            .animation(.easeInOut(duration: 0.8), value: window)
-            .onAppear { window = target(smooth) }
-            .onChange(of: values) { _, _ in window = nextWindow(smooth, from: window ?? target(smooth)) }
-            .accessibilityLabel("Graph, latest value \(format(values.last ?? 0)), range \(format(values.min() ?? 0)) to \(format(values.max() ?? 0))")
-            Text("Range \(format(values.min() ?? 0)) to \(format(values.max() ?? 0))").appText(.micro).foregroundStyle(.tertiary)
+            let raw = points.map(\.v)
+            Text("Range \(format(raw.min() ?? 0)) to \(format(raw.max() ?? 0))").appText(.micro).foregroundStyle(.tertiary)
+                .accessibilityLabel("Graph, latest \(format(raw.last ?? 0)), range \(format(raw.min() ?? 0)) to \(format(raw.max() ?? 0))")
         }
+    }
+
+    private func chart(now: Date) -> some View {
+        let end = now.addingTimeInterval(-delay), start = end.addingTimeInterval(-window)
+        let data = smoothed
+        // The visible part plus one reading on each side, so the line meets both edges.
+        let firstIn = data.firstIndex { $0.t >= start } ?? data.count
+        let lastIn = data.lastIndex { $0.t <= end } ?? -1
+        let from = max(0, firstIn - 1), to = min(data.count - 1, lastIn + 1)
+        let shown = from <= to ? Array(data[from...to]) : []
+        let inside = shown.filter { $0.t >= start && $0.t <= end }.map(\.v)
+        let hiV = inside.max() ?? shown.map(\.v).max() ?? 1
+        let loV = inside.min() ?? shown.map(\.v).min() ?? 0
+        let pad = max((hiV - loV) * 0.25, max(hiV * 0.08, 0.4))
+        let (lo, hi) = scale.ease(toLow: max(0, loV - pad), high: min(ceiling ?? .infinity, hiV + pad))
+        return Chart {
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
+                AreaMark(x: .value("Time", p.t), yStart: .value("Base", lo), yEnd: .value("Value", p.v)).foregroundStyle(tint.opacity(0.14)).interpolationMethod(.monotone)
+                LineMark(x: .value("Time", p.t), y: .value("Value", p.v)).foregroundStyle(tint).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round)).interpolationMethod(.monotone)
+            }
+        }
+        .chartXAxis(.hidden).chartYAxis(.hidden)
+        .chartXScale(domain: start...end)
+        .chartYScale(domain: lo...max(hi, lo + 0.5))
+        .chartPlotStyle { $0.clipped() }
     }
 }
 
