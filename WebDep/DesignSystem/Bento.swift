@@ -39,36 +39,62 @@ struct BigNumber: View {
 }
 
 /// A line graph with a soft fill and a dot on the latest value. Axes are hidden on purpose.
+/// Values are smoothed, and the vertical scale only moves when the data really leaves it,
+/// so the line glides instead of jumping on every sample.
 struct LineSpark: View {
     let values: [Double]
     var tint: Color = Brand.blue
     var ceiling: Double?
     var height: CGFloat = 46
+    @State private var window: ClosedRange<Double> = 0...1
+
+    private var smooth: [Double] {
+        var out: [Double] = []
+        for v in values { out.append(out.last.map { $0 + (v - $0) * 0.4 } ?? v) }
+        return out
+    }
+
+    private func target(_ data: [Double]) -> ClosedRange<Double> {
+        let hi = data.max() ?? 1, lo = data.min() ?? 0
+        let pad = max((hi - lo) * 0.25, max(hi * 0.08, 0.4))
+        let top = min(ceiling ?? .infinity, hi + pad)
+        let lower = max(0, lo - pad)
+        return lower...max(top, lower + 1)
+    }
+
+    /// Grow at once when data leaves the window; shrink only when it is clearly too loose.
+    private func nextWindow(_ data: [Double]) -> ClosedRange<Double> {
+        let t = target(data)
+        let outside = (data.max() ?? 0) > window.upperBound * 0.95 || (data.min() ?? 0) < window.lowerBound
+        let tooLoose = (t.upperBound - t.lowerBound) < (window.upperBound - window.lowerBound) * 0.6
+        return (outside || tooLoose) ? t : window
+    }
 
     var body: some View {
         if values.count < 3 {
             Text("Collecting data…").appText(.micro).foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
         } else {
-            let hiV = values.max() ?? 1, loV = values.min() ?? 0
-            let pad = max((hiV - loV) * 0.25, max(hiV * 0.08, 0.4))
-            let lower = max(0, loV - pad)
-            let top = min(ceiling ?? .infinity, hiV + pad)
+            let data = smooth
             Chart {
-                ForEach(Array(values.enumerated()), id: \.offset) { i, v in
-                    AreaMark(x: .value("Time", i), yStart: .value("Base", lower), yEnd: .value("Value", v)).foregroundStyle(tint.opacity(0.14)).interpolationMethod(.monotone)
+                ForEach(Array(data.enumerated()), id: \.offset) { i, v in
+                    AreaMark(x: .value("Time", i), yStart: .value("Base", window.lowerBound), yEnd: .value("Value", v)).foregroundStyle(tint.opacity(0.14)).interpolationMethod(.monotone)
                     LineMark(x: .value("Time", i), y: .value("Value", v)).foregroundStyle(tint).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round)).interpolationMethod(.monotone)
                 }
-                if let last = values.last {
-                    PointMark(x: .value("Time", values.count - 1), y: .value("Value", last)).foregroundStyle(tint).symbolSize(40)
+                if let last = data.last {
+                    PointMark(x: .value("Time", data.count - 1), y: .value("Value", last)).foregroundStyle(tint).symbolSize(40)
                 }
             }
             .chartXAxis(.hidden).chartYAxis(.hidden)
-            .chartYScale(domain: lower...max(top, lower + 1))
+            .chartXScale(domain: 0...max(data.count - 1, 1))
+            .chartYScale(domain: window)
             .frame(height: height)
-            .animation(.easeInOut(duration: 0.4), value: values)
-            .accessibilityLabel("Graph, latest value \(Int(values.last ?? 0)), range \(rangeText(loV, hiV))")
-            Text("Range \(rangeText(loV, hiV))").appText(.micro).foregroundStyle(.tertiary)
+            .animation(.easeInOut(duration: 0.8), value: values)
+            .animation(.easeInOut(duration: 0.8), value: window)
+            .onAppear { window = target(data) }
+            .onChange(of: values) { _, _ in window = nextWindow(smooth) }
+            .accessibilityLabel("Graph, latest value \(Int(values.last ?? 0)), range \(rangeText(values.min() ?? 0, values.max() ?? 0))")
+            Text("Range \(rangeText(values.min() ?? 0, values.max() ?? 0))").appText(.micro).foregroundStyle(.tertiary)
         }
     }
 }
