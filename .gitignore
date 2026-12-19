@@ -14,5 +14,3 @@ tmp-*
 # Local Claude Code files (knowledge graph, launch config)
 .claude/
 
-# Local signing config
-ios/Local.xcconfig
