@@ -20,6 +20,7 @@ struct PanelSettingsView: View {
     private static let known: Set<String> = [
         "allow_registration", "registration_email_domains", "require_2fa", "min_free_mb", "default_retention",
         "step_timeout_s", "deploy_timeout_s", "audit_retention_days", "db_backup_keep", "notify_webhook_url",
+        "panel_theme", "update_channel", "update_repo",
     ]
 
     private func value(_ key: String, _ fallback: String) -> String { draft[key] ?? settings?[key] ?? fallback }
@@ -60,6 +61,16 @@ struct PanelSettingsView: View {
                 OptionRow(title: "Daily panel backups", subtitle: "How many to keep.", options: choices([("Off", "0"), ("3", "3"), ("7", "7"), ("14", "14"), ("30", "30")], current: value("db_backup_keep", "7"), unit: ""), selection: binding("db_backup_keep", "7"))
                 BentoTile(title: "Notification webhook", icon: "bell") {
                     TextField("https://…, empty turns it off", text: binding("notify_webhook_url", "")).textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
+                }
+
+                SectionTitle("Platform theme")
+                ThemePicker(selection: binding("panel_theme", "midnight-ink"))
+
+                SectionTitle("Platform update")
+                OptionRow(title: "Release channel", subtitle: "Beta gets new features first.", options: [("Stable", "stable"), ("Beta", "beta")], selection: binding("update_channel", "stable"))
+                BentoTile(title: "Update source", icon: "link") {
+                    TextField("owner/repository", text: binding("update_repo", "")).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text("The GitHub repository the panel checks for updates.").appText(.caption).foregroundStyle(.secondary)
                 }
 
                 Button { save() } label: { Text(busy ? "Saving…" : "Save changes") }
@@ -126,14 +137,18 @@ struct PanelSettingsView: View {
     }
 
     private func save() {
-        let body = changed
+        var body = changed
+        let channel = body.removeValue(forKey: "update_channel")
+        let repo = body.removeValue(forKey: "update_repo")
         busy = true
         notice = nil
         Task {
             defer { busy = false }
             guard await model.authenticate(reason: "Change platform settings") else { return }
             do {
-                try await model.call { try await $0.send("PUT", "/api/settings", body: body) }
+                if !body.isEmpty { try await model.call { try await $0.send("PUT", "/api/settings", body: body) } }
+                if let channel { try await model.call { try await $0.send("PUT", "/api/system/update/channel", body: ["channel": channel]) } }
+                if let repo { try await model.call { try await $0.send("POST", "/api/system/update/repo", body: ["repo": repo]) } }
                 notice = "Settings saved."
                 await load()
             } catch {
@@ -239,5 +254,65 @@ struct PanelBackupsView: View {
                 self.error = describe(error)
             }
         }
+    }
+}
+
+/// The platform themes from the website, in a menu with a colour preview.
+struct ThemePicker: View {
+    @Binding var selection: String
+
+    struct Theme { let id: String, name: String, category: String, colors: [String] }
+    static let themes: [Theme] = [
+        .init(id: "midnight-ink", name: "Midnight Ink", category: "Dark • Cobalt", colors: ["0b101d", "111829", "4f8ef7", "eef1f7"]),
+        .init(id: "obsidian-carbon", name: "Obsidian Carbon", category: "OLED • Cyan", colors: ["090a0d", "111318", "38bdf8", "f1f5f9"]),
+        .init(id: "nordic-frost", name: "Nordic Frost", category: "Dark • Glacier", colors: ["1a1f29", "222836", "88c0d0", "eceff4"]),
+        .init(id: "emerald-terminal", name: "Emerald Terminal", category: "Dark • Mint", colors: ["08110e", "0e1c17", "34d399", "ecfdf5"]),
+        .init(id: "catppuccin-mocha", name: "Catppuccin Mocha", category: "Dark • Mocha", colors: ["181825", "1e1e2e", "89b4fa", "cdd6f4"]),
+        .init(id: "tokyo-dusk", name: "Tokyo Dusk", category: "Dark • Indigo", colors: ["131521", "1a1d2d", "7aa2f7", "c0caf5"]),
+        .init(id: "gruvbox-warm", name: "Gruvbox Warm", category: "Dark • Amber", colors: ["1b1917", "24211e", "e09f3e", "ebdbb2"]),
+        .init(id: "crimson-ember", name: "Crimson Ember", category: "Dark • Rose", colors: ["120c0e", "1b1215", "fb7185", "f8eff1"]),
+        .init(id: "daylight-crisp", name: "Daylight Crisp", category: "Light • Sapphire", colors: ["f3f6fb", "ffffff", "2563eb", "0f172a"]),
+        .init(id: "paper-espresso", name: "Paper Pine", category: "Light • Forest", colors: ["f4f1ea", "fcfbf7", "15803d", "1c1917"]),
+        .init(id: "sage-mist", name: "Sage Mist", category: "Dark • Soft Sage", colors: ["1b201d", "222925", "8fb39b", "d6ddd7"]),
+        .init(id: "lavender-dusk", name: "Lavender Dusk", category: "Dark • Soft Violet", colors: ["1c1b22", "24232c", "a99bd6", "dcd9e6"]),
+        .init(id: "harbor-slate", name: "Harbor Slate", category: "Dark • Soft Teal", colors: ["192127", "202a31", "7fb4bf", "d3dee3"]),
+        .init(id: "cocoa-ember", name: "Cocoa Ember", category: "Dark • Soft Amber", colors: ["1f1b18", "28231f", "d1a774", "e3dbd2"]),
+        .init(id: "soft-linen", name: "Soft Linen", category: "Light • Dimmed", colors: ["e7e2d8", "efebe3", "4f7f7a", "38342f"]),
+    ]
+
+    private var current: Theme { Self.themes.first { $0.id == selection } ?? Self.themes[0] }
+
+    var body: some View {
+        BentoTile {
+            HStack(spacing: Spacing.m) {
+                swatch(current)
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    Text(current.name).appText(.bodyMedium)
+                    Text(current.category).appText(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: Spacing.s)
+                Picker("Theme", selection: $selection) {
+                    ForEach(Self.themes, id: \.id) { Text($0.name).tag($0.id) }
+                }
+                .labelsHidden().tint(Brand.blue)
+            }
+        }
+    }
+
+    private func swatch(_ t: Theme) -> some View {
+        HStack(spacing: 0) {
+            ForEach(t.colors, id: \.self) { Rectangle().fill(Color(hex: $0)) }
+        }
+        .frame(width: 64, height: 36)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
+        .accessibilityHidden(true)
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        let v = UInt32(hex, radix: 16) ?? 0
+        self.init(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
     }
 }
