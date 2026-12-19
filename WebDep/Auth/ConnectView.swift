@@ -12,6 +12,7 @@ struct ConnectView: View {
     @State private var server: URL?
     @State private var busy = false
     @State private var error: String?
+    @State private var showReset = false
 
     var body: some View {
         ScrollView {
@@ -72,6 +73,10 @@ struct ConnectView: View {
                 .buttonStyle(BrandButtonStyle())
                 .disabled(busy || !canSubmit)
 
+                Button("Have a reset link?") { showReset = true }
+                    .appText(.footnote).foregroundStyle(Brand.blue)
+                    .accessibilityIdentifier("connect.reset")
+
                 Text("Your password is used once to pair this device and is never stored. Revoke the device any time from the panel's sessions list.")
                     .appText(.footnote).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -81,6 +86,7 @@ struct ConnectView: View {
             .padding(.bottom, 32)
         }
         .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $showReset) { ResetPasswordView() }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
     }
 

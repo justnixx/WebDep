@@ -11,7 +11,7 @@ The list comes from the panel's API routes (`src/api/mod.rs`), so it stays check
 - ✅ My sessions: list, sign out one, sign out all others
 - ✅ Two-factor: set up (secret + otpauth link), enable, disable
 - 🌐 Passkeys: need an associated domain for the panel's own address
-- 🌐 Self-registration and password-reset pages: public web pages
+- ✅ Password reset from an admin link (sign-in screen). 🌐 Self-registration stays web-only: it needs the panel's anti-bot challenge
 
 ## Apps (websites and services)
 - ✅ List, status, CPU, memory, disk

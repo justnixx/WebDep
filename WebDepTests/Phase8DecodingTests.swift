@@ -27,3 +27,13 @@ final class Phase8DecodingTests: XCTestCase {
         XCTAssertNil(APIClient.fileName(from: nil))
     }
 }
+
+final class ResetLinkTests: XCTestCase {
+    func testParse() {
+        let r = ResetPasswordView.parse("https://panel.example.com/?reset=abc123")
+        XCTAssertEqual(r?.token, "abc123")
+        XCTAssertEqual(r?.server.host, "panel.example.com")
+        XCTAssertNil(ResetPasswordView.parse("https://panel.example.com/"))
+        XCTAssertNil(ResetPasswordView.parse("nonsense"))
+    }
+}
