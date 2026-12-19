@@ -11,22 +11,18 @@ struct DatabaseLogsView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     ForEach(entries ?? []) { entry in
-                        Text(entry.message)
-                            .appText(.monoSmall)
-                            .foregroundStyle(color(entry.level))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id(entry.id)
+                        LogLineText(text: entry.message, level: entry.level).id(entry.id)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(Spacing.s)
             }
             .scrollIndicators(.hidden)
+            .logTile()
             .onChange(of: entries?.last?.id) { _, last in
                 if let last { proxy.scrollTo(last, anchor: .bottom) }
             }
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(Color.surfaceScreen.ignoresSafeArea())
         .overlay {
             if let error { ErrorBanner(text: error).padding() }
             else if entries == nil { ProgressView() }

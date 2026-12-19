@@ -136,7 +136,7 @@ struct RequestsView: View {
                                 HStack {
                                     Text(r.displayName.isEmpty ? r.username : r.displayName).appText(.bodyMedium)
                                     Spacer()
-                                    Badge(text: r.status.capitalized, tint: r.pending ? .orange : (r.status == "approved" ? .green : .gray))
+                                    StatusPill(text: r.status.capitalized, state: r.pending ? .warn : (r.status == "approved" ? .good : .idle))
                                 }
                                 Text("\(r.username) · \(r.email)").appText(.caption).foregroundStyle(.secondary)
                                 if let reason = r.reason, !reason.isEmpty { Text(reason).appText(.footnote) }

@@ -196,6 +196,3 @@ struct StatusPill: View {
     }
 }
 
-extension Radius {
-    static let xl: CGFloat = 22
-}

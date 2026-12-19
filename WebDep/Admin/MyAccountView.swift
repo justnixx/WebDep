@@ -141,7 +141,7 @@ struct MySessionsView: View {
                                 VStack(alignment: .leading, spacing: Spacing.xxs) {
                                     HStack {
                                         Text(s.userAgent.isEmpty ? (s.device ? "Mobile app" : "Browser") : s.userAgent).appText(.subheadMedium).lineLimit(1)
-                                        if s.ref == list.current { Badge(text: "This device", tint: .green) }
+                                        if s.ref == list.current { StatusPill(text: "This device", state: .good) }
                                     }
                                     Text("\(s.ip) · active \(epochDate(s.lastActiveAt).formatted(.relative(presentation: .named)))")
                                         .appText(.caption).foregroundStyle(.secondary).lineLimit(1)

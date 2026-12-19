@@ -21,7 +21,7 @@ struct ModulesView: View {
                                         Text("\(node.installedCount) of \(node.totalCount) installed · \(node.packageManager)").appText(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    if node.requiredMissingCount > 0 { Badge(text: "\(node.requiredMissingCount) required missing", tint: Color.statusWarning) }
+                                    if node.requiredMissingCount > 0 { StatusPill(text: "\(node.requiredMissingCount) missing", state: .warn) }
                                     Image(systemName: "chevron.right").appText(.footnoteStrong).foregroundStyle(.tertiary).accessibilityHidden(true)
                                 }
                             }

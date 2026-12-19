@@ -8,6 +8,10 @@ enum Spacing {
     static let s: CGFloat = 8
     static let m: CGFloat = 12
     static let l: CGFloat = 16
+    /// Buttons and dialog buttons.
+    static let control: CGFloat = 16
+    /// Banners.
+    static let banner: CGFloat = 18
     static let xl: CGFloat = 24
     static let xxl: CGFloat = 32
 }
@@ -16,6 +20,12 @@ enum Radius {
     static let s: CGFloat = 9
     static let m: CGFloat = 12
     static let l: CGFloat = 16
+    /// Tiles and fields.
+    static let xl: CGFloat = 22
+    /// Buttons, including the ones in dialogs.
+    static let control: CGFloat = 16
+    /// Banners.
+    static let banner: CGFloat = 18
 }
 
 /// Role-named colours. They mirror the website palette; semantic system colours do the rest

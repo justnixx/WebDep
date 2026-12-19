@@ -22,7 +22,7 @@ struct DeploymentsView: View {
                                     }
                                     Spacer()
                                     if item.isRunning { ProgressView().controlSize(.small) }
-                                    else { Badge(text: item.status.capitalized, tint: tint(item)) }
+                                    else { StatusPill(text: item.status.capitalized, state: item.failed ? .bad : .good) }
                                 }
                             }
                         }

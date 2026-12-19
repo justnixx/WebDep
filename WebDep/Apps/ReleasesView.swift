@@ -24,7 +24,7 @@ struct ReleasesView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(rel.shortSha).appText(.monoStrong)
-                                    Badge(text: rel.status.capitalized, tint: rel.isCurrent ? .green : .gray)
+                                    StatusPill(text: rel.isCurrent ? "Live" : rel.status.capitalized, state: rel.isCurrent ? .good : .idle)
                                     Spacer()
                                     Text(epochDate(rel.createdAt).formatted(date: .abbreviated, time: .shortened))
                                         .appText(.micro).foregroundStyle(.secondary)

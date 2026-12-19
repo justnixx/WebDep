@@ -87,7 +87,7 @@ struct ConnectView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $showReset) { ResetPasswordView() }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(Color.surfaceScreen.ignoresSafeArea())
     }
 
     private var canSubmit: Bool {

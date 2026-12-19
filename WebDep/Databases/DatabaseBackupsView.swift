@@ -85,8 +85,8 @@ struct DatabaseBackupsView: View {
     @ViewBuilder private func badge(_ item: DBBackupItem) -> some View {
         switch item.status {
         case "running": ProgressView().controlSize(.small)
-        case "failed": Badge(text: "Failed", tint: .red)
-        default: Badge(text: "Complete", tint: .green)
+        case "failed": StatusPill(text: "Failed", state: .bad)
+        default: StatusPill(text: "Complete", state: .good)
         }
     }
 

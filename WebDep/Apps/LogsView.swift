@@ -11,21 +11,18 @@ struct LogsView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(stream.lines) { line in
-                        Text(line.message)
-                            .appText(.monoSmall)
-                            .foregroundStyle(color(for: line.level))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id(line.id)
+                        LogLineText(text: line.message, level: line.level).id(line.id)
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(Spacing.s)
             }
             .scrollIndicators(.hidden)
+            .logTile()
             .onChange(of: stream.lines.last?.id) { _, last in
                 if let last { proxy.scrollTo(last, anchor: .bottom) }
             }
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(Color.surfaceScreen.ignoresSafeArea())
         .overlay { if stream.lines.isEmpty { placeholder } }
         .navigationTitle("\(title) logs")
         .navigationBarTitleDisplayMode(.inline)

@@ -26,7 +26,7 @@ struct CommitsView: View {
                             VStack(alignment: .leading, spacing: Spacing.xs) {
                                 HStack {
                                     Text(c.shortSha).appText(.monoStrong)
-                                    if c.live { Badge(text: "Live", tint: .green) }
+                                    if c.live { StatusPill(text: "Live", state: .good) }
                                     else if c.deployedBefore { Badge(text: "Deployed before", tint: .gray) }
                                     Spacer()
                                     Text(epochDate(c.date).formatted(date: .abbreviated, time: .omitted)).appText(.micro).foregroundStyle(.secondary)

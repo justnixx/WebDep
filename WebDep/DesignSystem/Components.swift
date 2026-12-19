@@ -33,8 +33,9 @@ struct SectionTitle: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text).appText(.title)
+        Text(text).appText(.subheadStrong).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, Spacing.xs)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -73,7 +74,7 @@ struct IconTile: View {
             .appText(.subheadStrong)
             .foregroundStyle(tint)
             .frame(width: side, height: side)
-            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
+            .background(tint.opacity(0.14), in: Circle())
             .accessibilityHidden(true)
     }
 }
@@ -120,23 +121,6 @@ struct InfoRow: View {
     }
 }
 
-struct StatTile: View {
-    let title: LocalizedStringKey
-    let value: String
-    let icon: String
-    let tint: Color
-
-    var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: Spacing.s - 2) {
-                Image(systemName: icon).foregroundStyle(tint).accessibilityHidden(true)
-                Text(value).appText(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                Text(title).appText(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
 
 struct MeterBar: View {
     let title: LocalizedStringKey
@@ -175,7 +159,7 @@ struct ErrorBanner: View {
             .foregroundStyle(Color.statusDanger)
             .padding(Spacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.statusDanger.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
+            .background(Color.statusDanger.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.banner, style: .continuous))
             .accessibilityIdentifier("banner.error")
     }
 }
@@ -193,7 +177,7 @@ struct NoticeBanner: View {
                     .foregroundStyle(Color.statusSuccess)
                     .padding(Spacing.m)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.statusSuccess.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
+                    .background(Color.statusSuccess.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.banner, style: .continuous))
                     .accessibilityIdentifier("banner.notice")
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -219,8 +203,8 @@ struct FieldBox<Content: View>: View {
             content
         }
         .padding(.horizontal, Spacing.m + Spacing.xxs)
-        .padding(.vertical, Spacing.m + 1)
-        .background(Color.surfaceCard, in: RoundedRectangle(cornerRadius: Radius.m + 2, style: .continuous))
+        .frame(minHeight: 56)
+        .background(Color.surfaceCard, in: RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
     }
 }
 
@@ -232,9 +216,8 @@ struct BrandButtonStyle: ButtonStyle {
         configuration.label
             .appText(.headline)
             .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.vertical, Spacing.xs)
-            .background(Brand.gradient.opacity(isEnabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: Radius.m + 2, style: .continuous))
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(Brand.blue.opacity(isEnabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
@@ -248,8 +231,8 @@ struct ActionButtonStyle: ButtonStyle {
         configuration.label
             .appText(.subheadStrong)
             .foregroundStyle(tint)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(tint.opacity(configuration.isPressed ? 0.25 : 0.13), in: RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(tint.opacity(configuration.isPressed ? 0.25 : 0.13), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .opacity(isEnabled ? 1 : 0.45)
     }
 }

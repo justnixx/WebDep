@@ -23,8 +23,8 @@ struct UsersView: View {
                                     }
                                     Spacer()
                                     VStack(alignment: .trailing, spacing: 4) {
-                                        if user.disabled { Badge(text: "Disabled", tint: .red) } else if user.admin { Badge(text: "Admin", tint: .orange) }
-                                        if user.totpEnabled == true { Badge(text: "2FA", tint: .green) }
+                                        if user.disabled { StatusPill(text: "Disabled", state: .bad) } else if user.admin { Badge(text: "Admin", tint: .orange) }
+                                        if user.totpEnabled == true { Badge(text: "2FA", tint: Color.statusSuccess) }
                                     }
                                 }
                             }
