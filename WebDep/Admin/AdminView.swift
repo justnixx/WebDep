@@ -16,7 +16,7 @@ struct AdminView: View {
                 NavigationLink { PortConfigView() } label: { LinkRow(icon: "number.square", title: "Port Config") }
                 NavigationLink { MoveAppsView() } label: { LinkRow(icon: "arrow.left.arrow.right", title: "Move Apps") }
                 NavigationLink { AppConfigsView() } label: { LinkRow(icon: "gauge.with.needle", title: "App Configs", subtitle: "CPU, memory and disk limits") }
-                NavigationLink { PanelStatusView() } label: { LinkRow(icon: "gearshape", title: "Platform Settings", subtitle: "Updates, monitor, backups") }
+                NavigationLink { PanelStatusView() } label: { LinkRow(icon: "gearshape", title: "Platform Settings", subtitle: "Updates, settings, backups") }
                 NavigationLink { AuditView() } label: { LinkRow(icon: "list.bullet.rectangle", title: "Audit") }
                 Text("You").appText(.subheadStrong).foregroundStyle(.secondary).padding(.top, Spacing.s)
                 NavigationLink { MyAccountView() } label: { LinkRow(icon: "person.crop.circle", title: "Account", subtitle: "Profile, password, sessions, two-factor") }
