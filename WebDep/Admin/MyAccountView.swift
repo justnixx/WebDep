@@ -33,7 +33,7 @@ struct MyAccountView: View {
                         NavigationLink { TwoFactorView(enabled: me.user.totpEnabled == true) { await load() } } label: {
                             LinkRow(icon: "lock.shield", title: "Two-factor sign-in", subtitle: me.user.totpEnabled == true ? "On" : "Off")
                         }
-                        NavigationLink { MySessionsView() } label: { LinkRow(icon: "iphone.and.laptop", title: "My sessions") }
+                        NavigationLink { MySessionsView() } label: { LinkRow(icon: "laptopcomputer.and.iphone", title: "My sessions") }
                         Button { changingPassword = true } label: { LinkRow(icon: "key", title: "Change password") }
                     }
                     .buttonStyle(.plain)
