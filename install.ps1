@@ -2,12 +2,12 @@
 # WebDep one-line installer for Windows (PowerShell 5.1+)
 #
 #   Menu (install / update / status / uninstall):
-#     irm https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.ps1 | iex
+#     irm https://raw.githubusercontent.com/justnixx/WebDep/main/install.ps1 | iex
 #
 #   Direct, no questions:
-#     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.ps1))) both
-#     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.ps1))) core
-#     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.ps1))) node -Join http://<CORE_IP>:4600 -Token <TOKEN>
+#     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/justnixx/WebDep/main/install.ps1))) both
+#     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/justnixx/WebDep/main/install.ps1))) core
+#     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/justnixx/WebDep/main/install.ps1))) node -Join http://<CORE_IP>:4600 -Token <TOKEN>
 #
 # Options: -Dir <path> (default %LOCALAPPDATA%\WebDep)  -Branch <name>  -Repo <owner/name>
 #          -Name <node name>  -Region <label>  -PublicIp <ip>
@@ -19,7 +19,7 @@ param(
     [Parameter(Position = 0)][string]$Action = "",
     [string]$Dir = "",
     [string]$Branch = "main",
-    [string]$Repo = "ded-lmfao/WebDep",
+    [string]$Repo = "justnixx/WebDep",
     [string]$Join = "",
     [string]$Token = "",
     [string]$Name = "",

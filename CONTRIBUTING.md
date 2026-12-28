@@ -10,7 +10,7 @@ By participating in this project, you agree to abide by our
 
 ## Reporting Bugs & Suggesting Features
 
-- Use the structured [Issue Templates](https://github.com/ded-lmfao/WebDep/issues/new/choose)
+- Use the structured [Issue Templates](https://github.com/justnixx/WebDep/issues/new/choose)
   for bug reports and feature requests.
 - **Do not report security vulnerabilities in public issues.** Follow
   [SECURITY.md](SECURITY.md) to report them privately.
@@ -31,7 +31,7 @@ By participating in this project, you agree to abide by our
 ### Build & Run
 
 ```bash
-git clone https://github.com/ded-lmfao/WebDep.git
+git clone https://github.com/justnixx/WebDep.git
 cd WebDep
 cargo build --locked
 cargo run --locked

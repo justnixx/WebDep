@@ -60,8 +60,8 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported privately to the project maintainers via GitHub at
-https://github.com/ded-lmfao/WebDep/security/advisories/new or by contacting the
-repository owner (`@ded-lmfao`). All complaints will be reviewed and
+https://github.com/justnixx/WebDep/security/advisories/new or by contacting the
+repository owner (`@justnixx`). All complaints will be reviewed and
 investigated promptly and fairly.
 
 All project maintainers are obligated to respect the privacy and security of the

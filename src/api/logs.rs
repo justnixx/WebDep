@@ -111,11 +111,13 @@ pub(crate) async fn logs_sse_handler(
     let rev_rx = state.auth.subscribe_revocations();
     let rev_state = state.clone();
     let rev_user = actor;
+    let rev_session = extract_session_id(&headers).unwrap_or_default();
     let live_stream = futures_util::stream::unfold(
         (log_rx, rev_rx, false),
         move |(mut log_rx, mut rev_rx, done)| {
             let state = rev_state.clone();
             let user = rev_user.clone();
+            let session_id = rev_session.clone();
             let level_filter = level_filter.clone();
             async move {
                 if done {
@@ -129,6 +131,8 @@ pub(crate) async fn logs_sse_handler(
                                 Ok(ev) if ev.user_id == user.id => {
                                     let revoked = if matches!(ev.kind.as_str(), "session_revoked" | "user_disabled") {
                                         true
+                                    } else if ev.kind == crate::auth::manager::SESSIONS_ENDED {
+                                        state.auth.get_session(&session_id).await.is_none()
                                     } else if let Some(pid) = project_filter {
                                         !state.auth.has_power_for_scope(&user, "logs", "project", Some(pid)).await
                                     } else {
@@ -144,6 +148,12 @@ pub(crate) async fn logs_sse_handler(
                                     }
                                 }
                                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                    if state.auth.get_session(&session_id).await.is_none() {
+                                        let evt = Event::default()
+                                            .event("revoked")
+                                            .data(r#"{"reason":"Signed out","kind":"sessions_ended"}"#);
+                                        return Some((Ok::<Event, Infallible>(evt), (log_rx, rev_rx, true)));
+                                    }
                                     if let Some(pid) = project_filter {
                                         if !state.auth.has_power_for_scope(&user, "logs", "project", Some(pid)).await {
                                             let evt = Event::default()

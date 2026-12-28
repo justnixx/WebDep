@@ -19,7 +19,7 @@ discussions, or pull requests.**
 To report a security issue privately:
 
 1. Open a private advisory using GitHub Security Advisories:
-   **https://github.com/ded-lmfao/WebDep/security/advisories/new**
+   **https://github.com/justnixx/WebDep/security/advisories/new**
 2. Include as much detail as possible:
    - Affected component (authentication, WebAuthn/TOTP, RBAC, secrets vault,
      PostgreSQL firewall automation, PTY shell/workspace, file manager, or Caddy routing)

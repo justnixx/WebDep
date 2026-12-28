@@ -3,18 +3,18 @@
 # WebDep one-line installer
 #
 #   Both (dashboard + host apps on this VPS)   — recommended for 1 VPS:
-#     curl -fsSL https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.sh | sudo bash
+#     curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash
 #
 #   Core only (dashboard, no apps on this VPS):
-#     curl -fsSL https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.sh | sudo bash -s -- core
+#     curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- core
 #
 #   Node only (extra VPS joining an existing dashboard):
-#     curl -fsSL https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.sh | sudo bash -s -- node --join http://<CORE_IP>:4600 --token <TOKEN>
+#     curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- node --join http://<CORE_IP>:4600 --token <TOKEN>
 #
 # Options:
 #   --dir <path>        Install folder (default: /opt/webdep)
 #   --branch <name>     Git branch to install (default: main)
-#   --repo <owner/name> GitHub repository to install from (default: ded-lmfao/WebDep)
+#   --repo <owner/name> GitHub repository to install from (default: justnixx/WebDep)
 #   --join <url>        Node: Core panel URL
 #   --token <token>     Node: enrollment token from the panel (Cluster -> Add Node)
 #   --name <name>       Node: display name        --region <region>   Node: region label
@@ -34,7 +34,7 @@ set -euo pipefail
 # Everything lives in main() so bash reads the whole script before running it:
 # under `curl | bash`, child commands could otherwise swallow the rest of the script from stdin.
 main() {
-REPO="${WEBDEP_REPO:-ded-lmfao/WebDep}"
+REPO="${WEBDEP_REPO:-justnixx/WebDep}"
 INSTALL_DIR="${WEBDEP_DIR:-/opt/webdep}"
 DIR_GIVEN="${WEBDEP_DIR:-}"
 BRANCH="${WEBDEP_BRANCH:-main}"
@@ -330,6 +330,12 @@ fi
 
 if [[ -d "${INSTALL_DIR}/.git" ]]; then
     say "Existing install found - updating code (data/ and .env are kept)..."
+    # The project moved from ded-lmfao: never pull from the old name again.
+    origin=$(git -C "$INSTALL_DIR" remote get-url origin 2>/dev/null || true)
+    if [[ "${origin,,}" == *ded-lmfao/webdep* ]]; then
+        git -C "$INSTALL_DIR" remote set-url origin "https://github.com/justnixx/WebDep.git" \
+            || die "Could not point ${INSTALL_DIR} at justnixx/WebDep."
+    fi
     git -C "$INSTALL_DIR" fetch --depth 1 origin "$BRANCH"
     git -C "$INSTALL_DIR" checkout -B "$BRANCH" FETCH_HEAD >/dev/null 2>&1 \
         || die "Could not update ${INSTALL_DIR} (local file changes?). Fix or move that folder, then retry."

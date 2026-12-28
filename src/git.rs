@@ -71,6 +71,16 @@ impl Git {
         Ok(())
     }
 
+    /// WebDep moved from `ded-lmfao/WebDep`. Installs made before still name it (git origin, saved
+    /// settings). Whoever registers the old name could serve them code, so it is never used.
+    pub fn current_webdep_slug(slug: &str) -> String {
+        if slug.eq_ignore_ascii_case("ded-lmfao/WebDep") {
+            "justnixx/WebDep".to_string()
+        } else {
+            slug.to_string()
+        }
+    }
+
     pub fn extract_github_slug(repo_url: &str) -> Option<String> {
         let s = repo_url.trim().trim_end_matches('/');
         if s.is_empty() {

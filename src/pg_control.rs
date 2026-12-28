@@ -352,7 +352,7 @@ pub async fn ensure_local_pg_with_port(
             std::io::ErrorKind::NotFound,
             format!(
                 "{}. WebDep now stores its data in PostgreSQL. Install it by re-running the installer \
-                 (curl -fsSL https://raw.githubusercontent.com/ded-lmfao/WebDep/main/install.sh | sudo bash -s -- --dir <your WebDep folder>), \
+                 (curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- --dir <your WebDep folder>), \
                  or set DATABASE_URL to an existing PostgreSQL server.",
                 e
             ),

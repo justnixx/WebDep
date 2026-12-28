@@ -14,6 +14,8 @@ use super::user::{User, USER_COLUMNS};
 pub const DEVICE_SESSION_TTL_S: u64 = 60 * 60 * 24 * 90;
 
 pub const ACCESS_REVOKE_CHANNEL: &str = "webdep_access_revoke";
+/// Event kind: one or more of a user's sessions were deleted (sign-out or revoke).
+pub const SESSIONS_ENDED: &str = "sessions_ended";
 
 /// A session as shown to its owner or an admin (never the secret id itself).
 #[derive(Debug, Clone, Serialize)]
@@ -776,10 +778,29 @@ impl Auth {
         if let Ok(mut map) = self.session_presence.lock() {
             map.remove(session_id);
         }
-        let _ = sqlx::query("DELETE FROM sessions WHERE id = $1")
+        let owner: Option<i64> = sqlx::query_scalar("DELETE FROM sessions WHERE id = $1 RETURNING user_id")
             .bind(session_key(session_id))
-            .execute(&self.db)
-            .await;
+            .fetch_optional(&self.db)
+            .await
+            .ok()
+            .flatten();
+        if let Some(user_id) = owner {
+            self.notify_sessions_ended(user_id).await;
+        }
+    }
+
+    /// Tells open streams that some of a user's sessions are gone; each checks whether its own is.
+    /// Call it after the rows are deleted.
+    async fn notify_sessions_ended(&self, user_id: i64) {
+        self.notify_revocation(AccessRevocationEvent {
+            kind: SESSIONS_ENDED.to_string(),
+            user_id,
+            scope_type: None,
+            scope_id: None,
+            reason: "Signed out".to_string(),
+            ts: Self::now_secs() as i64,
+        })
+        .await;
     }
 
     /// Live sessions of a user. Session ids are secrets, so each is identified by a short hash.
@@ -822,6 +843,7 @@ impl Auth {
                     .bind(&key)
                     .execute(&self.db)
                     .await;
+                self.notify_sessions_ended(user_id).await;
                 true
             }
             None => false,
@@ -833,13 +855,15 @@ impl Auth {
         if let Ok(mut map) = self.session_presence.lock() {
             map.retain(|sid, (uid, _, _)| *uid != user_id || sid == keep_session_id);
         }
-        sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND id != $2")
+        let removed = sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND id != $2")
             .bind(user_id)
             .bind(session_key(keep_session_id))
             .execute(&self.db)
             .await
             .map(|r| r.rows_affected() as usize)
-            .unwrap_or(0)
+            .unwrap_or(0);
+        self.notify_sessions_ended(user_id).await;
+        removed
     }
 
     pub async fn revoke_all_user_sessions(&self, user_id: i64, reason: &str) -> usize {

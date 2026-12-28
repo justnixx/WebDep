@@ -1318,4 +1318,48 @@ mod tests {
         assert_eq!(tag, "HIT");
         assert_eq!(public_of(&again_redacted).as_deref(), Some(""));
     }
+
+    #[tokio::test]
+    async fn a_revoked_session_loses_its_open_log_stream() {
+        use std::time::Duration;
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let keeper = state.auth.create_session(1).await.unwrap();
+        let phone = state.auth.create_device_session(1, "203.0.113.5", "WebDep app: iPhone").await.unwrap();
+
+        let open = |sid: String| {
+            let router = router.clone();
+            async move {
+                let req = Request::builder()
+                    .uri("/api/logs/stream")
+                    .header(header::AUTHORIZATION, format!("Bearer {sid}"))
+                    .body(Body::empty())
+                    .unwrap();
+                let res = router.oneshot(req).await.unwrap();
+                assert_eq!(res.status(), StatusCode::OK);
+                tokio::spawn(axum::body::to_bytes(res.into_body(), 64 * 1024))
+            }
+        };
+        let phone_stream = open(phone.id.clone()).await;
+        let keeper_stream = open(keeper.id.clone()).await;
+
+        let phone_ref = crate::auth::manager::session_ref(&crate::auth::manager::session_key(&phone.id));
+        let (st, _) = call(&router, Method::DELETE, &format!("/api/auth/sessions/{phone_ref}"),
+            Some((keeper.id.as_str(), keeper.csrf_token.as_str())), serde_json::json!({})).await;
+        assert_eq!(st, StatusCode::OK);
+
+        let body = tokio::time::timeout(Duration::from_secs(5), phone_stream).await
+            .expect("the revoked stream must end").unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("event: revoked"));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!keeper_stream.is_finished(), "another session's stream stays open");
+        keeper_stream.abort();
+    }
+
+    #[test]
+    fn the_old_repository_name_is_never_used() {
+        use crate::git::Git;
+        assert_eq!(Git::current_webdep_slug("Ded-LMFAO/webdep"), "justnixx/WebDep");
+        assert_eq!(Git::current_webdep_slug("someone/fork"), "someone/fork");
+    }
 }
