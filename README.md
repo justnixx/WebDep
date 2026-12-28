@@ -65,6 +65,8 @@ curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | s
 curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash
 ```
 
+**Panel domain:** the menu asks for it when you install. Point the domain's DNS A record at the server and ports 80 and 443 open; the panel is then at `https://<your-domain>`. Without the menu, add `--domain panel.yourdomain.com`.
+
 **Windows** (PowerShell, no admin needed; installs to `%LOCALAPPDATA%\WebDep` and starts at logon):
 
 ```powershell

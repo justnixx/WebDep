@@ -47,6 +47,7 @@ JOIN_TOKEN=""
 NODE_NAME=""
 NODE_REGION=""
 NODE_PUBLIC_IP=""
+PANEL_DOMAIN="${WEBDEP_DOMAIN:-}"
 
 for ((i=1; i<=$#; i++)); do
     arg="${!i}"
@@ -61,8 +62,35 @@ for ((i=1; i<=$#; i++)); do
         --name) next=$((i+1)); NODE_NAME="${!next:-}"; i=$next ;;
         --region) next=$((i+1)); NODE_REGION="${!next:-}"; i=$next ;;
         --public-ip) next=$((i+1)); NODE_PUBLIC_IP="${!next:-}"; i=$next ;;
+        --domain) next=$((i+1)); PANEL_DOMAIN="${!next:-}"; i=$next ;;
     esac
 done
+
+# The domain goes into a file Caddy loads as configuration: nothing but a plain host name may pass.
+if [[ -n "$PANEL_DOMAIN" && ! "$PANEL_DOMAIN" =~ ^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$ ]]; then
+    echo "[webdep] ERROR: '${PANEL_DOMAIN}' is not a domain name (expected something like panel.example.com)." >&2
+    exit 1
+fi
+
+# Serves the panel itself on its own domain. The file sits with the site configs Caddy imports,
+# so updates keep it and uninstall removes it.
+configure_panel_domain() {
+    local site="${APP_DIR}/data/caddy/_panel.caddy" port
+    [[ -n "$PANEL_DOMAIN" ]] || return 0
+    if [[ ! -f /etc/caddy/Caddyfile ]]; then
+        echo "[!] Caddy is not set up, so ${PANEL_DOMAIN} was not configured. The panel stays on its port."
+        return 0
+    fi
+    port=$(grep -E '^PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '[:space:]' || true)
+    printf '%s {\n    reverse_proxy 127.0.0.1:%s\n}\n' "$PANEL_DOMAIN" "${port:-4600}" > "$site"
+    chmod o+r "$site" 2>/dev/null || true
+    if $SUDO systemctl reload caddy >/dev/null 2>&1; then
+        echo "[+] Panel: https://${PANEL_DOMAIN} (point its DNS A record at this server)."
+    else
+        rm -f "$site"
+        echo "[!] Caddy rejected ${PANEL_DOMAIN} (already used by a site?). The panel stays on its port."
+    fi
+}
 
 if [[ "$MODE" == "--stop" || "$MODE" == "stop" ]]; then
     echo "[*] Stopping WebDep..."
@@ -438,6 +466,9 @@ if [[ "$HAS_PRIVS" == "1" ]]; then
         $SUDO chmod o+x "${APP_DIR}" "${APP_DIR}/data" 2>/dev/null || true
         $SUDO chmod -R o+rX "${APP_DIR}/data/caddy" 2>/dev/null || true
         $SUDO systemctl reload caddy >/dev/null 2>&1 || true
+    fi
+    if [[ "$ROLE_MODE" != "node" ]]; then
+        configure_panel_domain
     fi
 fi
 

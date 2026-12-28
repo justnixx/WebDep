@@ -15,6 +15,7 @@
 #   --dir <path>        Install folder (default: /opt/webdep)
 #   --branch <name>     Git branch to install (default: main)
 #   --repo <owner/name> GitHub repository to install from (default: justnixx/WebDep)
+#   --domain <name>     Serve the panel on this domain over HTTPS (the menu asks for it)
 #   --join <url>        Node: Core panel URL
 #   --token <token>     Node: enrollment token from the panel (Cluster -> Add Node)
 #   --name <name>       Node: display name        --region <region>   Node: region label
@@ -45,6 +46,7 @@ ASSUME_YES=0
 NODE_ARGS=()
 JOIN_URL=""
 JOIN_TOKEN=""
+DOMAIN="${WEBDEP_DOMAIN:-}"
 
 say()  { printf '\033[1;36m[webdep]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[webdep]\033[0m %s\n' "$*" >&2; }
@@ -61,12 +63,13 @@ while [[ $# -gt 0 ]]; do
         --repo) need_value "$1" "${2:-}"; REPO="$2"; shift ;;
         --join) need_value "$1" "${2:-}"; JOIN_URL="$2"; shift ;;
         --token) need_value "$1" "${2:-}"; JOIN_TOKEN="$2"; shift ;;
+        --domain) need_value "$1" "${2:-}"; DOMAIN="$2"; shift ;;
         --name|--region|--public-ip) need_value "$1" "${2:-}"; NODE_ARGS+=("$1" "$2"); shift ;;
         --uninstall|uninstall)
             UNINSTALL=1
             case "${2:-}" in services|save-data|all|all-caddy) LEVEL="$2"; shift ;; esac ;;
         --yes) ASSUME_YES=1 ;;
-        -h|--help) sed -n '2,32p' "$0" 2>/dev/null || echo "See https://github.com/${REPO}#readme"; exit 0 ;;
+        -h|--help) sed -n '2,33p' "$0" 2>/dev/null || echo "See https://github.com/${REPO}#readme"; exit 0 ;;
         *) die "Unknown option '$1'. Use: both | core | node [--join URL --token TOKEN] [--dir PATH]" ;;
     esac
     shift
@@ -262,6 +265,17 @@ if [[ "$UNINSTALL" == "1" ]]; then
     exit 0
 fi
 
+# clean_domain <input> — "https://Panel.Example.com/" becomes "panel.example.com"; fails if it is no domain.
+clean_domain() {
+    local d="${1,,}"
+    d="${d//[[:space:]]/}"
+    d="${d#http://}"
+    d="${d#https://}"
+    d="${d%%/*}"
+    [[ "$d" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || return 1
+    printf '%s' "$d"
+}
+
 # Interactive menu when no role was given and a keyboard is attached.
 if [[ -z "$ROLE" ]] && ( : </dev/tty ) 2>/dev/null; then
     exec 3</dev/tty
@@ -291,6 +305,15 @@ if [[ -z "$ROLE" ]] && ( : </dev/tty ) 2>/dev/null; then
         0) exit 0 ;;
         *) die "Invalid choice '${choice}'." ;;
     esac
+    if [[ "$ROLE" != "node" && -z "$DOMAIN" ]]; then
+        echo "  A domain gives the panel HTTPS. Point its DNS A record at this server."
+        while true; do
+            ask reply "Domain for the panel (Enter to skip)" ""
+            [[ -n "$reply" ]] || break
+            DOMAIN=$(clean_domain "$reply") && break
+            warn "'${reply}' is not a domain name. Example of the shape: panel.yourdomain.com"
+        done
+    fi
     ask INSTALL_DIR "Install folder" "$INSTALL_DIR"
     if [[ "$ROLE" == "node" ]]; then
         echo "  (Get the URL and token from your dashboard: Nodes -> + Add Node)"
@@ -305,6 +328,11 @@ if [[ -z "$ROLE" ]] && ( : </dev/tty ) 2>/dev/null; then
     exec 3<&-
 fi
 ROLE="${ROLE:-both}"
+
+if [[ -n "$DOMAIN" ]]; then
+    DOMAIN=$(clean_domain "$DOMAIN") || die "--domain needs a domain name, without a port or path."
+    export WEBDEP_DOMAIN="$DOMAIN"
+fi
 
 if [[ "$ROLE" == "node" ]]; then
     [[ -n "$JOIN_URL" && -n "$JOIN_TOKEN" ]] || die "Node install needs --join <dashboard URL> and --token <token>. Get both from the dashboard: Cluster -> Add Node."
@@ -360,7 +388,11 @@ say "Installed in ${INSTALL_DIR}."
 if [[ "$ROLE" != "node" ]]; then
     PORT=$(grep -E '^PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '[:space:]' || true)
     # Display text only: a fresh panel serves plain HTTP on its port until HTTPS is set up for a domain.
-    say "Open the dashboard:  http://<this-server-ip>:${PORT:-4600}"  # NOSONAR
+    if [[ -n "$DOMAIN" && -f data/caddy/_panel.caddy ]]; then
+        say "Open the dashboard:  https://${DOMAIN}"
+    else
+        say "Open the dashboard:  http://<this-server-ip>:${PORT:-4600}"  # NOSONAR
+    fi
     say "First-login password: sudo journalctl -u webdep-core | grep -i password   (or see ${INSTALL_DIR}/.env)"
 fi
 say "Update later: run the same install command again."
