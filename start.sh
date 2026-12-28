@@ -343,6 +343,57 @@ print_panel_info() {
     fi
 }
 
+# Caddy serves every site domain on 80/443 with automatic HTTPS. Installs the official package when
+# Caddy is missing. Never fails the installer: the panel still works on its own port without it.
+install_caddy_package() {
+    if command -v apt-get >/dev/null 2>&1; then
+        local base="https://dl.cloudsmith.io/public/caddy/stable"
+        local keyring="/usr/share/keyrings/caddy-stable-archive-keyring.gpg"
+        local list="/etc/apt/sources.list.d/caddy-stable.list"
+        local tmp ok=0
+        tmp=$(mktemp -d) || return 1
+        if apt_get update -y >/dev/null 2>&1 \
+            && apt_get install -y curl ca-certificates gnupg >/dev/null 2>&1 \
+            && curl -fsSL --proto '=https' --tlsv1.2 --max-time 60 "${base}/gpg.key" -o "${tmp}/key" \
+            && curl -fsSL --proto '=https' --tlsv1.2 --max-time 60 "${base}/debian.deb.txt" -o "${tmp}/list" \
+            && gpg --batch --yes --dearmor -o "${tmp}/keyring" "${tmp}/key" \
+            && $SUDO install -m 0644 "${tmp}/keyring" "$keyring" \
+            && $SUDO install -m 0644 "${tmp}/list" "$list" \
+            && apt_get update -y >/dev/null 2>&1 \
+            && apt_get install -y caddy >/dev/null 2>&1; then
+            ok=1
+        else
+            # A half-added repository would break every later 'apt-get update' on this server.
+            $SUDO rm -f "$list" "$keyring"
+        fi
+        rm -rf "$tmp"
+        [[ "$ok" == "1" ]]
+    elif command -v dnf >/dev/null 2>&1; then
+        { $SUDO dnf install -y dnf5-plugins >/dev/null 2>&1 || $SUDO dnf install -y dnf-plugins-core >/dev/null 2>&1; } \
+            && $SUDO dnf copr enable -y @caddy/caddy >/dev/null 2>&1 \
+            && $SUDO dnf install -y caddy >/dev/null 2>&1
+    else
+        return 1
+    fi
+}
+
+ensure_caddy() {
+    command -v caddy >/dev/null 2>&1 && return 0
+    # Another web server (nginx, Apache, a container) owns the ports: Caddy could not start beside it.
+    if command -v ss >/dev/null 2>&1 && [[ -n "$(ss -Htln '( sport = :80 or sport = :443 )' 2>/dev/null)" ]]; then
+        echo "[!] Port 80 or 443 is already used by another program, so Caddy was not installed."
+        echo "    Site domains need Caddy. Free those ports, then run the installer again."
+        return 0
+    fi
+    echo "[*] Installing Caddy (serves your domains with automatic HTTPS)..."
+    if install_caddy_package && $SUDO systemctl enable --now caddy >/dev/null 2>&1; then
+        echo "[+] Caddy is running on port 80."
+    else
+        echo "[!] Caddy could not be installed or started. Site domains will not work until it runs."
+        echo "    Install it from https://caddyserver.com/docs/install, then run the installer again."
+    fi
+}
+
 if [[ "$HAS_PRIVS" == "1" ]]; then
     echo "[*] Configuring automatic firewall rules (UFW & iptables)..."
     if ! command -v ufw >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
@@ -373,6 +424,7 @@ if [[ "$HAS_PRIVS" == "1" ]]; then
         echo "${SERVICE_USER} ALL=(ALL) NOPASSWD: /usr/sbin/ufw, /usr/sbin/iptables, /usr/bin/wg, /usr/bin/wg-quick, /usr/bin/apt-get, /usr/bin/dnf, /usr/bin/yum, /sbin/apk, /usr/bin/apk, /usr/bin/pacman, /usr/bin/systemctl reload caddy, /usr/bin/systemctl restart webdep, /bin/systemctl restart webdep, /usr/bin/systemctl restart webdep-core, /bin/systemctl restart webdep-core, /usr/bin/systemctl restart webdep-node, /bin/systemctl restart webdep-node" | $SUDO tee /etc/sudoers.d/webdep-firewall >/dev/null 2>&1 || true
         $SUDO chmod 0440 /etc/sudoers.d/webdep-firewall 2>/dev/null || true
     fi
+    ensure_caddy
     # A system Caddy (systemd unit) reads only /etc/caddy/Caddyfile, but the panel writes each
     # site to data/caddy/<slug>.caddy and reloads that unit. Import those files so panel domains go live.
     if [[ -f /etc/caddy/Caddyfile ]]; then
