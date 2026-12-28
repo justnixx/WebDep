@@ -568,6 +568,10 @@ jobs:
               git commit -m "chore(release): ${RELEASE_TAG} [skip ci]"
               if git push origin HEAD:main; then
                 TAG_TARGET=$(git rev-parse HEAD)
+                # Bring develop level with main. Never forced: if develop has newer work it stays put.
+                if [[ "${GITHUB_REF_NAME}" == "main" ]] && ! git push origin HEAD:develop; then
+                  echo "Note: develop has commits that are not on main; left as it is."
+                fi
               else
                 echo "Note: could not push version commit to main (continuing with release tag on ${TARGET_SHA})."
                 git reset --hard "${TARGET_SHA}"
