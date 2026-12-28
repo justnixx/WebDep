@@ -46,6 +46,8 @@ Then:
 > [!TIP]
 > The first sign-in is over plain HTTP. To keep it private, open an SSH tunnel from your computer, `ssh -N -L 4600:127.0.0.1:4600 root@YOUR_SERVER_IP`, and use `http://localhost:4600`. Add a domain with HTTPS afterwards.
 
+The Linux installer also sets up [Caddy](https://caddyserver.com), which serves your domains with HTTPS. If another web server already uses port 80 or 443, it skips Caddy and tells you.
+
 <details>
 <summary><b>Other ways to install</b></summary>
 
