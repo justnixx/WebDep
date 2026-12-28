@@ -384,7 +384,16 @@ jobs:
           WEBDEP_COMMIT_SHA: ${{ needs.meta_and_test.outputs.short_sha }}
           WEBDEP_COMMIT_MSG: ${{ needs.meta_and_test.outputs.commit_msg }}
           WEBDEP_DEFAULT_REPO: ${{ github.repository }}
-        run: cargo zigbuild --release --locked --target "${RUST_TARGET}"
+          CARGO_TERM_COLOR: never
+        # A failure is repeated as an annotation: step logs need a GitHub sign-in, annotations do not.
+        run: |
+          set -o pipefail
+          if ! cargo zigbuild --release --locked --target "${RUST_TARGET}" 2>&1 | tee build.log; then
+            msg=$( { cargo-zigbuild --version; rustc -V; grep -E -A15 '^error' build.log || tail -n 40 build.log; } | head -c 3500 )
+            msg=${msg//'%'/'%25'}
+            echo "::error title=aarch64 build::${msg//$'\n'/'%0A'}"
+            exit 1
+          fi
 
       - name: Package tarball and verify binary
         shell: bash
