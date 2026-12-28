@@ -45,14 +45,14 @@ function scheduleLabelling() {
   requestAnimationFrame(labelAllTables);
 }
 
-function init() {
+function watchTables() {
   labelAllTables();
   // Only structure changes matter; attribute writes above do not re-trigger the observer.
   new MutationObserver(scheduleLabelling).observe(document.body, { childList: true, subtree: true });
 }
 
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init);
+  document.addEventListener('DOMContentLoaded', watchTables);
 } else {
-  init();
+  watchTables();
 }

@@ -28,7 +28,7 @@ const b64uToBytes = (s) => {
   const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad);
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 };
-const bytesToB64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const bytesToB64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replaceAll('=', '');
 
 async function json(path, opts = {}) {
   const res = await fetch(path, {
@@ -154,4 +154,4 @@ async function init() {
   }
 }
 
-init();
+init().catch((err) => say(err.message || 'Could not load this page.'));
