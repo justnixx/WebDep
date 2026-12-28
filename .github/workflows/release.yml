@@ -341,7 +341,9 @@ jobs:
       - name: Setup Rust toolchain (${{ matrix.rust_target }})
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: stable
+          # aarch64 is linked by zig, which rejects the `-mfix-cortex-a53-843419` flag Rust 1.101 passes.
+          # Stay on 1.100 for that target until cargo-zigbuild handles it.
+          toolchain: ${{ matrix.use_zig == 'true' && '1.100.0' || 'stable' }}
           targets: ${{ matrix.rust_target }}
 
       - name: Cache Cargo dependencies
