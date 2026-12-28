@@ -633,4 +633,11 @@ mod tests {
         decoder.read_to_end(&mut decoded).unwrap();
         assert_eq!(decoded.as_slice(), &raw_body[..]);
     }
+
+    #[test]
+    fn the_app_pairing_page_is_bundled() {
+        let html = Assets::get("app-pair.html").expect("app-pair.html is embedded");
+        assert!(std::str::from_utf8(&html.data).unwrap().contains("/js/app_pair.js"));
+        assert!(Assets::get("js/app_pair.js").is_some());
+    }
 }

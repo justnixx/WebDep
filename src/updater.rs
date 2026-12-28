@@ -318,6 +318,10 @@ async fn resolve_channel_from_db(db: Option<&DbPool>) -> &'static str {
 }
 
 async fn resolve_repo_slug_from_db(db: Option<&DbPool>) -> String {
+    Git::current_webdep_slug(&configured_repo_slug(db).await)
+}
+
+async fn configured_repo_slug(db: Option<&DbPool>) -> String {
     if let Some(pool) = db {
         if let Ok(Some(val)) = sqlx::query_scalar::<_, String>(
             "SELECT value FROM settings WHERE key = 'update_repo'",

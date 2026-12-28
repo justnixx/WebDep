@@ -196,7 +196,8 @@ impl ClusterManager {
                     .collect::<String>()
             })
             .filter(|s| s.contains('/'))
-            .unwrap_or_else(|| "ded-lmfao/WebDep".to_string());
+            .unwrap_or_else(|| "justnixx/WebDep".to_string());
+        let clean_slug = crate::git::Git::current_webdep_slug(&clean_slug);
 
         let sanitize_quoted = |val: &str| -> String {
             val.chars()
@@ -236,7 +237,7 @@ impl ClusterManager {
         if branch != "main" {
             installer_opts.push_str(&format!(" --branch {branch}"));
         }
-        if clean_slug != "ded-lmfao/WebDep" {
+        if clean_slug != "justnixx/WebDep" {
             installer_opts.push_str(&format!(" --repo {clean_slug}"));
         }
         let fresh_vps_command = format!(

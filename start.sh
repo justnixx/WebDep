@@ -3,6 +3,15 @@ set -e
 
 cd "$(dirname "$0")"
 APP_DIR="$(pwd)"
+
+# The project moved from ded-lmfao/WebDep: never pull code or releases from the old name again.
+if [[ -d .git ]] && command -v git >/dev/null 2>&1; then
+    origin_url=$(git remote get-url origin 2>/dev/null || true)
+    if [[ "${origin_url,,}" == *ded-lmfao/webdep* ]]; then
+        git remote set-url origin "https://github.com/justnixx/WebDep.git" \
+            || { echo "[webdep] ERROR: could not point this install at justnixx/WebDep." >&2; exit 1; }
+    fi
+fi
 chmod +x "$APP_DIR/start.sh" 2>/dev/null || true
 
 if [[ "$(id -u)" -eq 0 ]]; then
@@ -83,7 +92,7 @@ detect_repo_slug() {
         echo "${BASH_REMATCH[1]}"
         return 0
     fi
-    echo "ded-lmfao/WebDep"
+    echo "justnixx/WebDep"
 }
 
 install_release_binary() {

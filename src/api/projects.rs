@@ -83,9 +83,9 @@ pub(crate) async fn list_projects_handler(
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
     let user = require_current_user(&state, &headers).await.map_err(|(c, _)| c)?;
-    let cache_key = format!("projects:u{}", user.id);
+    let cache_key = format!("projects:{}", crate::cache::scope_of(&user));
 
-    singleflight_json_bytes(&state.cache, cache_key, std::time::Duration::from_secs(4), &headers, || async {
+    singleflight_json_bytes(&state.cache, cache_key, crate::cache::ttl::LIST, &headers, || async {
         let user = user.clone();
         let all = state
             .projects

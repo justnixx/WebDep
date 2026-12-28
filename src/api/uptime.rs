@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::{extract::State, http::HeaderMap, Json};
+use axum::{extract::State, http::HeaderMap};
 use serde::Serialize;
 use sqlx::Row;
 
@@ -364,10 +364,15 @@ fn target(summary: &Summary, kind: &'static str, id: i64, name: String, sub: Str
 pub(crate) async fn uptime_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+) -> Result<axum::response::Response, (axum::http::StatusCode, String)> {
     let user = require_current_user(&state, &headers).await?;
+    let key = format!("uptime:{}", crate::cache::scope_of(&user));
+    cached_json(&state.cache, key, crate::cache::ttl::SLOW, &headers, |s| (s, "Could not build the response".to_string()), || uptime_value(&state, &user)).await
+}
+
+async fn uptime_value(state: &AppState, user: &crate::auth::User) -> Result<serde_json::Value, (axum::http::StatusCode, String)> {
     let internal = |e: sqlx::Error| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-    let summary = summary(&state).await.map_err(internal)?;
+    let summary = summary(state).await.map_err(internal)?;
     let mut out = Vec::new();
 
     if user.is_admin && !user.disabled {
@@ -410,11 +415,11 @@ pub(crate) async fn uptime_handler(
         out.push(target(&summary, "database", id, r.get(1), engine, r.get(3)));
     }
 
-    Ok(Json(serde_json::json!({
+    Ok(serde_json::json!({
         "computedAt": summary.computed_at,
         "intervalS": TICK.as_secs(),
         "targets": out,
-    })))
+    }))
 }
 
 #[cfg(test)]

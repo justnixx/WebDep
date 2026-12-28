@@ -1205,4 +1205,161 @@ mod tests {
         assert!(!archive_dir.exists());
         let _ = std::fs::remove_dir_all(&deploy);
     }
+
+    #[tokio::test]
+    async fn app_pairing_codes_are_one_time_and_bound_to_the_apps_secret() {
+        use base64::Engine;
+        use sha2::{Digest, Sha256};
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        let challenge_of = |v: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(v.as_bytes()));
+        let verifier = "v".repeat(43);
+
+        // A code needs a signed-in browser session and a well-formed challenge.
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/code", None, json!({"name": "iPhone", "challenge": challenge_of(&verifier)})).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/code", admin_s, json!({"name": "iPhone", "challenge": "short"})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        // Wrong secret: refused, and the code is burned, so the right secret no longer works either.
+        let (st, body) = call(&router, Method::POST, "/api/auth/device-pair/code", admin_s, json!({"name": "iPhone", "challenge": challenge_of(&verifier)})).await;
+        assert_eq!(st, StatusCode::OK);
+        let code = body["code"].as_str().unwrap().to_string();
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/redeem", None, json!({"code": code, "verifier": "x".repeat(43)})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/redeem", None, json!({"code": code, "verifier": verifier})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        // Right secret: a device token, once.
+        let (_, body) = call(&router, Method::POST, "/api/auth/device-pair/code", admin_s, json!({"name": "iPhone", "challenge": challenge_of(&verifier)})).await;
+        let code = body["code"].as_str().unwrap().to_string();
+        let (st, tok) = call(&router, Method::POST, "/api/auth/device-pair/redeem", None, json!({"code": code, "verifier": verifier})).await;
+        assert_eq!(st, StatusCode::OK);
+        let token = tok["token"].as_str().unwrap().to_string();
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/redeem", None, json!({"code": code, "verifier": verifier})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        // The new device token is a device session, which cannot start another pairing.
+        let (device, _) = state.auth.get_session(&token).await.unwrap();
+        assert!(device.device);
+        let dev_s = Some((device.id.as_str(), device.csrf_token.as_str()));
+        let (st, _) = call(&router, Method::POST, "/api/auth/device-pair/code", dev_s, json!({"name": "other", "challenge": challenge_of(&verifier)})).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
+
+    async fn get_cached(router: &axum::Router, uri: &str, session: Option<(&str, &str)>) -> (StatusCode, String, serde_json::Value) {
+        let mut req = Request::builder().method(Method::GET).uri(uri);
+        if let Some((sid, csrf)) = session {
+            req = req.header(header::COOKIE, format!("nd_session={sid}")).header("x-csrf-token", csrf);
+        }
+        let res = router.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        let status = res.status();
+        let tag = res.headers().get("x-cache").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let bytes = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024).await.unwrap();
+        (status, tag, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    #[tokio::test]
+    async fn cached_lists_count_once_clear_on_writes_and_never_leak_redacted_nodes() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        let (_, u) = call(&router, Method::POST, "/api/users", admin_s,
+            json!({"username": "viewer", "password": "ViewerPass12", "mustChangePassword": false})).await;
+        let viewer = state.auth.create_session(u["id"].as_i64().unwrap()).await.unwrap();
+        let viewer_s = Some((viewer.id.as_str(), viewer.csrf_token.as_str()));
+
+        // One request, one count: a miss, then a hit.
+        state.cache.invalidate_all();
+        let before = state.cache.stats();
+        let (st, tag, _) = get_cached(&router, "/api/projects", admin_s).await;
+        assert_eq!((st, tag.as_str()), (StatusCode::OK, "MISS"));
+        let (_, tag, _) = get_cached(&router, "/api/projects", admin_s).await;
+        assert_eq!(tag, "HIT");
+        let after = state.cache.stats();
+        assert_eq!(after.misses - before.misses, 1, "a cold request counts one miss, not two");
+        assert_eq!(after.hits - before.hits, 1);
+
+        // Any successful write clears the cache at once.
+        call(&router, Method::POST, "/api/users", admin_s, json!({"username": "another", "password": "AnotherPass12", "mustChangePassword": false})).await;
+        let (_, tag, _) = get_cached(&router, "/api/projects", admin_s).await;
+        assert_eq!(tag, "MISS");
+
+        // Overview: administrators share a copy, other people have their own.
+        let (_, tag, _) = get_cached(&router, "/api/overview", admin_s).await;
+        assert_eq!(tag, "MISS");
+        let (_, tag, _) = get_cached(&router, "/api/overview", admin_s).await;
+        assert_eq!(tag, "HIT");
+        let (_, tag, _) = get_cached(&router, "/api/overview", viewer_s).await;
+        assert_eq!(tag, "MISS", "a viewer never gets the administrator's copy");
+
+        // Nodes: the redacted copy (no public address) and the full one stay apart.
+        sqlx::query(
+            "INSERT INTO nodes(name, status, is_local, public_ip, created_at, updated_at)
+             VALUES('core-test', 'online', TRUE, '203.0.113.7', 1, 1)
+             ON CONFLICT (name) DO UPDATE SET public_ip = '203.0.113.7'",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        state.cache.invalidate_all();
+        let (_, _, full) = get_cached(&router, "/api/cluster/nodes", admin_s).await;
+        let (_, _, redacted) = get_cached(&router, "/api/cluster/nodes", viewer_s).await;
+        let public_of = |v: &serde_json::Value| v.as_array().and_then(|a| a.iter().find(|n| n["isLocal"] == true)).map(|n| n["publicIp"].as_str().unwrap_or("").to_string());
+        assert_eq!(public_of(&full).as_deref(), Some("203.0.113.7"));
+        assert_eq!(public_of(&redacted).as_deref(), Some(""), "a viewer must not see the public address");
+        let (_, tag, again_full) = get_cached(&router, "/api/cluster/nodes", admin_s).await;
+        assert_eq!(tag, "HIT");
+        assert_eq!(public_of(&again_full).as_deref(), Some("203.0.113.7"));
+        let (_, tag, again_redacted) = get_cached(&router, "/api/cluster/nodes", viewer_s).await;
+        assert_eq!(tag, "HIT");
+        assert_eq!(public_of(&again_redacted).as_deref(), Some(""));
+    }
+
+    #[tokio::test]
+    async fn a_revoked_session_loses_its_open_log_stream() {
+        use std::time::Duration;
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let keeper = state.auth.create_session(1).await.unwrap();
+        let phone = state.auth.create_device_session(1, "203.0.113.5", "WebDep app: iPhone").await.unwrap();
+
+        let open = |sid: String| {
+            let router = router.clone();
+            async move {
+                let req = Request::builder()
+                    .uri("/api/logs/stream")
+                    .header(header::AUTHORIZATION, format!("Bearer {sid}"))
+                    .body(Body::empty())
+                    .unwrap();
+                let res = router.oneshot(req).await.unwrap();
+                assert_eq!(res.status(), StatusCode::OK);
+                tokio::spawn(axum::body::to_bytes(res.into_body(), 64 * 1024))
+            }
+        };
+        let phone_stream = open(phone.id.clone()).await;
+        let keeper_stream = open(keeper.id.clone()).await;
+
+        let phone_ref = crate::auth::manager::session_ref(&crate::auth::manager::session_key(&phone.id));
+        let (st, _) = call(&router, Method::DELETE, &format!("/api/auth/sessions/{phone_ref}"),
+            Some((keeper.id.as_str(), keeper.csrf_token.as_str())), serde_json::json!({})).await;
+        assert_eq!(st, StatusCode::OK);
+
+        let body = tokio::time::timeout(Duration::from_secs(5), phone_stream).await
+            .expect("the revoked stream must end").unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("event: revoked"));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!keeper_stream.is_finished(), "another session's stream stays open");
+        keeper_stream.abort();
+    }
+
+    #[test]
+    fn the_old_repository_name_is_never_used() {
+        use crate::git::Git;
+        assert_eq!(Git::current_webdep_slug("Ded-LMFAO/webdep"), "justnixx/WebDep");
+        assert_eq!(Git::current_webdep_slug("someone/fork"), "someone/fork");
+    }
 }

@@ -134,9 +134,9 @@ pub(crate) async fn list_databases_handler(
             "Permission denied: Requires one of [databases, databases_manage].".to_string(),
         ));
     }
-    let cache_key = format!("databases:u{}", user.id);
+    let cache_key = format!("databases:{}", crate::cache::scope_of(&user));
 
-    singleflight_json_bytes(&state.cache, cache_key, std::time::Duration::from_secs(4), &headers, || async {
+    singleflight_json_bytes(&state.cache, cache_key, crate::cache::ttl::LIST, &headers, || async {
         let user = user.clone();
         let all = state
             .databases

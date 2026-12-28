@@ -82,21 +82,28 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
 pub(crate) async fn list_cluster_nodes_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<Vec<ClusterNode>>, (StatusCode, String)> {
+) -> Result<Response, (StatusCode, String)> {
     let user = require_current_user(&state, &headers).await?;
-    let mut nodes = state
-        .cluster
-        .list_nodes()
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     // Every signed-in user needs node names (cards, target-node pickers), but network details
-    // are infrastructure secrets: only operators with `system_manage` see them.
-    if !user.has_power("system_manage") {
-        for n in nodes.iter_mut() {
-            redact_node_network_details(n);
+    // are infrastructure secrets: only operators with `system_manage` see them. The two views
+    // are cached separately, so a redacted copy can never reach someone who may see everything,
+    // or the other way round.
+    let full = user.has_power("system_manage");
+    let key = format!("nodes:{}", if full { "full" } else { "redacted" });
+    cached_json(&state.cache, key, crate::cache::ttl::LIST, &headers, |s| (s, "Could not build the response".to_string()), || async {
+        let mut nodes = state
+            .cluster
+            .list_nodes()
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        if !full {
+            for n in nodes.iter_mut() {
+                redact_node_network_details(n);
+            }
         }
-    }
-    Ok(Json(nodes))
+        Ok::<_, (StatusCode, String)>(nodes)
+    })
+    .await
 }
 
 async fn resume_running_workloads_on_node(state: &AppState, node_id: i64) {

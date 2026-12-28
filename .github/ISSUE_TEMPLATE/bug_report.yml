@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thanks for reporting a bug! For security vulnerabilities, please use our private advisory form instead of a public issue:
-        https://github.com/ded-lmfao/WebDep/security/advisories/new
+        https://github.com/justnixx/WebDep/security/advisories/new
 
   - type: textarea
     id: summary

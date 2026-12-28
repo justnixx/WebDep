@@ -13,3 +13,4 @@ tmp-*
 
 # Local Claude Code files (knowledge graph, launch config)
 .claude/
+

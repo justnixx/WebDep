@@ -6,6 +6,33 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
+/// How long each kind of answer is kept. Anything a person changes clears the cache at once (every
+/// successful write does), so these only bound how late a change made outside the panel can show up.
+pub mod ttl {
+    use std::time::Duration;
+
+    /// Overview: apps and databases with their live numbers. Screens refresh every few seconds.
+    pub const OVERVIEW: Duration = Duration::from_secs(6);
+    /// Plain lists: apps, databases, nodes.
+    pub const LIST: Duration = Duration::from_secs(8);
+    /// Things that change slowly or are recorded once a minute: uptime, limits.
+    pub const SLOW: Duration = Duration::from_secs(20);
+}
+
+/// The part of a cache key that says whose view of the data this is. Administrators see the same
+/// data, so they share one copy; everyone else has their own, because what they may see differs.
+pub fn scope_of(user: &crate::auth::User) -> String {
+    scope_for(user.id, user.is_admin, user.disabled)
+}
+
+pub fn scope_for(user_id: i64, is_admin: bool, disabled: bool) -> String {
+    if is_admin && !disabled {
+        "admin".to_string()
+    } else {
+        format!("u{user_id}")
+    }
+}
+
 struct CacheEntry {
     bytes: Bytes,
     gzip: OnceLock<Option<Bytes>>,
@@ -87,12 +114,38 @@ impl AppCache {
 
     /// Returns cached payload along with an encoded gzip copy when requested by the caller.
     /// Lazily compresses payloads >= 1 KiB once per cache entry using shared read locking.
+    /// Counts one hit or one miss for the lookup.
     pub fn get_bytes_negotiated(&self, key: &str, want_gzip: bool) -> Option<(Bytes, bool)> {
+        self.lookup(key, want_gzip, true)
+    }
+
+    /// The same lookup without touching the hit and miss counters. A request that already counted
+    /// its miss uses this to look again (after waiting for another request to fill the entry).
+    pub fn peek_bytes_negotiated(&self, key: &str, want_gzip: bool) -> Option<(Bytes, bool)> {
+        self.lookup(key, want_gzip, false)
+    }
+
+    /// A request that counted a miss and was then answered from another request's work did not
+    /// touch the database, so it counts as a hit instead.
+    pub fn convert_miss_to_hit(&self) {
+        let mut current = self.misses.load(Ordering::Relaxed);
+        while current > 0 {
+            match self.misses.compare_exchange_weak(current, current - 1, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => break,
+                Err(seen) => current = seen,
+            }
+        }
+        self.hits.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn lookup(&self, key: &str, want_gzip: bool, count: bool) -> Option<(Bytes, bool)> {
         let now = Instant::now();
         if let Ok(map) = self.store.read() {
             if let Some(entry) = map.get(key) {
                 if entry.expires_at > now {
-                    self.hits.fetch_add(1, Ordering::Relaxed);
+                    if count {
+                        self.hits.fetch_add(1, Ordering::Relaxed);
+                    }
                     if want_gzip {
                         let gz = entry
                             .gzip
@@ -105,7 +158,9 @@ impl AppCache {
                 }
             }
         }
-        self.misses.fetch_add(1, Ordering::Relaxed);
+        if count {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+        }
         None
     }
 
@@ -171,6 +226,9 @@ impl AppCache {
                     && !k.starts_with("deployments:")
                     && !k.starts_with("audit:")
                     && !k.starts_with("databases:")
+                    && !k.starts_with("nodes:")
+                    && !k.starts_with("uptime:")
+                    && !k.starts_with("limits:")
             });
         }
     }
@@ -213,6 +271,29 @@ impl AppCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn administrators_share_a_copy_and_nobody_else_does() {
+        assert_eq!(scope_for(1, true, false), "admin");
+        assert_eq!(scope_for(7, false, false), "u7");
+        assert_eq!(scope_for(1, true, true), "u1", "a disabled administrator is not treated as one");
+    }
+
+    #[test]
+    fn each_lookup_counts_once_and_a_peek_counts_nothing() {
+        let c = AppCache::new();
+        assert!(c.get_bytes_negotiated("k", false).is_none());
+        assert_eq!((c.stats().hits, c.stats().misses), (0, 1));
+        c.set_bytes_with_gzip("k".into(), Bytes::from_static(b"v"), None, Duration::from_secs(60));
+        assert!(c.peek_bytes_negotiated("k", false).is_some());
+        assert_eq!((c.stats().hits, c.stats().misses), (0, 1), "peeking does not count");
+        assert!(c.get_bytes_negotiated("k", false).is_some());
+        assert_eq!((c.stats().hits, c.stats().misses), (1, 1));
+        c.convert_miss_to_hit();
+        assert_eq!((c.stats().hits, c.stats().misses), (2, 0));
+        c.convert_miss_to_hit();
+        assert_eq!((c.stats().hits, c.stats().misses), (3, 0), "the miss count never goes below zero");
+    }
 
     #[test]
     fn write_after_invalidation_is_dropped() {

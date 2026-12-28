@@ -10,7 +10,7 @@ By participating in this project, you agree to abide by our
 
 ## Reporting Bugs & Suggesting Features
 
-- Use the structured [Issue Templates](https://github.com/ded-lmfao/WebDep/issues/new/choose)
+- Use the structured [Issue Templates](https://github.com/justnixx/WebDep/issues/new/choose)
   for bug reports and feature requests.
 - **Do not report security vulnerabilities in public issues.** Follow
   [SECURITY.md](SECURITY.md) to report them privately.
@@ -31,7 +31,7 @@ By participating in this project, you agree to abide by our
 ### Build & Run
 
 ```bash
-git clone https://github.com/ded-lmfao/WebDep.git
+git clone https://github.com/justnixx/WebDep.git
 cd WebDep
 cargo build --locked
 cargo run --locked
@@ -82,8 +82,12 @@ When opening documentation-only PRs or commits, include `docs:` or
 
 ## Branch Structure
 
-- `main`: Rust control plane, embedded frontend (`public/`), and release workflows.
+- `main`: Rust control plane, embedded frontend (`public/`), and release workflows. Stable releases.
+- `develop`: the same panel code, beta channel. Open pull requests here. Every push publishes a beta pre-release.
+- `ios`: the SwiftUI iPhone app only, with its own history. It has no panel code and no workflows.
 - `website`: Static GitHub Pages documentation and showcase site.
+
+Each branch has its own README that says what it holds and how to run it.
 
 ---
 

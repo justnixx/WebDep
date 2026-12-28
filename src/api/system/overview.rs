@@ -371,14 +371,14 @@ pub(crate) async fn overview_handler(
     state.monitor.touch_activity();
     let selected_node_id = parse_node_filter(query.node_id.as_deref());
     let cache_key = format!(
-        "overview:u{}:n{}",
-        user.id,
+        "overview:{}:n{}",
+        crate::cache::scope_of(&user),
         selected_node_id
             .map(|id| id.to_string())
             .unwrap_or_else(|| "all".to_string())
     );
 
-    singleflight_json_bytes(&state.cache, cache_key, std::time::Duration::from_secs(2), &headers, || async {
+    singleflight_json_bytes(&state.cache, cache_key, crate::cache::ttl::OVERVIEW, &headers, || async {
         compute_overview_bytes(&state, &user, selected_node_id).await
     })
     .await
