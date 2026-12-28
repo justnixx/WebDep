@@ -44,6 +44,20 @@ async fn load_node(state: &AppState, node_id: i64) -> Result<crate::cluster::Clu
         .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Node #{node_id} not found")))
 }
 
+/// Applies firewall changes in a task of their own: a large pool takes minutes, and a browser that
+/// gives up must not stop the outcome from being recorded.
+async fn apply_firewall(
+    state: &AppState,
+    node: &crate::cluster::ClusterNode,
+    allow: Vec<u16>,
+    deny: Vec<u16>,
+) -> Result<(), String> {
+    let (db, cluster, node) = (state.db.clone(), state.cluster.clone(), node.clone());
+    tokio::spawn(async move { ports::apply_on_node(&db, &cluster, &node, allow, deny).await })
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Brings the node's firewall in line with the pool for `changed` ports: open and public
 /// ports are allowed, everything else loses WebDep's allow rule. Returns a note when the
 /// change couldn't be applied yet (offline node, firewall error); the pool change stands and
@@ -53,7 +67,7 @@ async fn sync_ports(state: &AppState, node: &crate::cluster::ClusterNode, change
         return None;
     }
     let (allow, deny) = ports::firewall_targets(&state.db, node.id, &changed).await;
-    ports::apply_on_node(&state.db, &state.cluster, node, allow, deny).await.err()
+    apply_firewall(state, node, allow, deny).await.err()
 }
 
 async fn pool_response(state: &AppState, node_id: i64, firewall_note: Option<String>) -> Result<Json<serde_json::Value>, ApiError> {
@@ -206,7 +220,7 @@ pub(crate) async fn sync_node_firewall_handler(
     verify_admin(&state, &headers).await?;
     let node = load_node(&state, node_id).await?;
     let (allow, deny) = ports::firewall_plan(&state.db, node_id).await;
-    let note = ports::apply_on_node(&state.db, &state.cluster, &node, allow, deny).await.err();
+    let note = apply_firewall(&state, &node, allow, deny).await.err();
     pool_response(&state, node_id, note).await
 }
 
@@ -577,4 +591,42 @@ pub(crate) async fn set_app_ip_handler(
     log_audit_project(&state, Some(id), &actor.username, "app.ip", Some(&updated.name), Some(&format!("Now served on {shown}"))).await;
     state.cache.invalidate_all();
     Ok(Json(updated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::FutureExt;
+
+    #[tokio::test]
+    async fn firewall_outcome_is_recorded_after_the_browser_gives_up() {
+        let state = crate::api::common::tests_state_helper().await;
+        let token = state.cluster.create_enroll_token(None, Default::default(), "https://core.example.com").await.unwrap();
+        let joined = state
+            .cluster
+            .enroll_node(
+                serde_json::from_value(serde_json::json!({ "token": token.token, "name": "far" })).unwrap(),
+                "203.0.113.9",
+                "wss://core.example.com/api/cluster/node-ws",
+            )
+            .await
+            .unwrap();
+        let node = state.cluster.get_node(joined.node_id).await.unwrap().unwrap();
+
+        // Polled once and dropped, as the server does with a request whose client went away.
+        assert!(apply_firewall(&state, &node, vec![25000], vec![]).now_or_never().is_none());
+
+        for _ in 0..100 {
+            let error: Option<String> = sqlx::query_scalar("SELECT firewall_error FROM nodes WHERE id = $1")
+                .bind(node.id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap();
+            if error.is_some_and(|e| e.contains("offline")) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the outcome was not recorded");
+    }
 }

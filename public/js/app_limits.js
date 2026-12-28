@@ -99,14 +99,14 @@ async function savePorts(row, tr) {
   const { port, extra } = readPorts(tr);
   const notes = [];
   if (port && port !== Number(row.port)) {
-    const res = await api(`${base}/port`, { method: 'PUT', body: { port } });
+    const res = await api(`${base}/port`, { method: 'PUT', body: { port }, timeoutMs: 600000 });
     row.port = port;
     if (res && res.linkedAppNeedsRestart) notes.push('Restart the linked app to use the new database port.');
   }
   const wanted = extra ? extra.split(/[\s,]+/).filter(Boolean).join(',') : '';
   const current = (row.extraPorts || []).join(',');
   if (wanted !== current) {
-    const res = await api(`${base}/extra-ports`, { method: 'PUT', body: { ports: extra } });
+    const res = await api(`${base}/extra-ports`, { method: 'PUT', body: { ports: extra }, timeoutMs: 600000 });
     row.extraPorts = res && Array.isArray(res.extraPorts) ? res.extraPorts : [];
     if (res && res.firewallNote) notes.push(res.firewallNote);
     else if (row.kind !== 'database') notes.push('Restart the app to use its extra ports.');

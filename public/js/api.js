@@ -35,6 +35,9 @@ async function networkFetch(path, options = {}) {
       ...fetchOpts,
       headers,
     });
+  } catch (err) {
+    if (err.name !== 'AbortError') throw err;
+    throw new Error('The server took too long to answer. The change may still be running; reload in a moment.');
   } finally {
     clearTimeout(timeoutId);
   }
