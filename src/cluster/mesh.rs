@@ -7,6 +7,46 @@ use super::models::{NodeCapabilities, NodeStateManifest, PeerConfig};
 
 pub const DEFAULT_WG_PORT: u16 = 51820;
 
+// Peer fields are sent by the nodes themselves and end up in root-run config files (`webdep0.conf`,
+// `pg_hba.conf`), where a line break would add directives such as `PostUp = <command>`.
+
+/// A value as it may appear inside a one-line config comment.
+pub fn one_line(value: &str) -> String {
+    value.chars().map(|c| if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect()
+}
+
+/// Base64 of exactly 32 bytes, the only shape a WireGuard key has.
+pub fn is_wg_key(value: &str) -> bool {
+    STANDARD.decode(value).is_ok_and(|bytes| bytes.len() == 32)
+}
+
+/// An IP address or host name, without anything that could end the line.
+pub fn is_safe_host(value: &str) -> bool {
+    !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']' | '%'))
+}
+
+pub fn is_safe_endpoint(value: &str) -> bool {
+    value.rsplit_once(':').is_some_and(|(host, port)| is_safe_host(host) && port.parse::<u16>().is_ok_and(|p| p > 0))
+}
+
+/// The peer with every unusable value blanked. A blank key or address drops the peer from the configs.
+pub fn sanitize_peer(mut peer: PeerConfig) -> PeerConfig {
+    peer.name = one_line(&peer.name);
+    if !is_wg_key(&peer.wg_pubkey) {
+        peer.wg_pubkey.clear();
+    }
+    if peer.mesh_ip.parse::<std::net::Ipv4Addr>().is_err() {
+        peer.mesh_ip.clear();
+    }
+    if !is_safe_host(&peer.public_ip) {
+        peer.public_ip.clear();
+    }
+    if !is_safe_endpoint(&peer.wg_endpoint) {
+        peer.wg_endpoint.clear();
+    }
+    peer
+}
+
 /// Allocates the next available `10.200.<hi>.<lo>` IPv4 inside the private mesh subnet.
 pub fn next_available_mesh_ip(existing: &[String]) -> String {
     let used: HashSet<&str> = existing.iter().map(|s| s.trim()).collect();
@@ -348,14 +388,14 @@ fn resolve_peer_endpoint(manifest: &NodeStateManifest, peer: &PeerConfig) -> Opt
 pub fn render_wg_conf(manifest: &NodeStateManifest) -> String {
     let mut out = String::new();
     out.push_str("[Interface]\n");
-    out.push_str(&format!("# WebDep Web-Node: {} (node #{})\n", manifest.name, manifest.node_id));
+    out.push_str(&format!("# WebDep Web-Node: {} (node #{})\n", one_line(&manifest.name), manifest.node_id));
     out.push_str(&format!("PrivateKey = {}\n", manifest.wg_private_key));
     out.push_str(&format!("Address = {}/16\n", manifest.mesh_ip));
     out.push_str(&format!("ListenPort = {}\n", manifest.wg_listen_port));
     // Clamp MTU to 1280 so WireGuard avoids Path-MTU blackholes across cloud overlays (e.g. Oracle OCI)
     out.push_str("MTU = 1280\n");
 
-    for peer in &manifest.peers {
+    for peer in manifest.peers.iter().cloned().map(sanitize_peer) {
         if peer.node_id == manifest.node_id || peer.wg_pubkey.trim().is_empty() || peer.mesh_ip.trim().is_empty() {
             continue;
         }
@@ -363,7 +403,7 @@ pub fn render_wg_conf(manifest: &NodeStateManifest) -> String {
         out.push_str(&format!("# {} (node #{})\n", peer.name, peer.node_id));
         out.push_str(&format!("PublicKey = {}\n", peer.wg_pubkey));
         out.push_str(&format!("AllowedIPs = {}/32\n", peer.mesh_ip));
-        if let Some(ep) = resolve_peer_endpoint(manifest, peer) {
+        if let Some(ep) = resolve_peer_endpoint(manifest, &peer).filter(|ep| is_safe_endpoint(ep)) {
             out.push_str(&format!("Endpoint = {ep}\n"));
         }
         out.push_str("PersistentKeepalive = 25\n");
@@ -474,8 +514,13 @@ pub async fn reconcile_mesh_network(manifest: &NodeStateManifest, data_dir: &Pat
                     .args(["ufw", "allow", &format!("{}/udp", manifest.wg_listen_port)])
                     .output()
                     .await;
+                // Trust the mesh interface, not the address range: any network can claim 10.200.x.x.
                 let _ = tokio::process::Command::new("sudo")
-                    .args(["ufw", "allow", "from", "10.200.0.0/16"])
+                    .args(["ufw", "allow", "in", "on", "webdep0"])
+                    .output()
+                    .await;
+                let _ = tokio::process::Command::new("sudo")
+                    .args(["ufw", "delete", "allow", "from", "10.200.0.0/16"])
                     .output()
                     .await;
             }
@@ -485,9 +530,8 @@ pub async fn reconcile_mesh_network(manifest: &NodeStateManifest, data_dir: &Pat
                 "(sudo -n iptables -C INPUT -p udp --dport {wg_port} -j ACCEPT >/dev/null 2>&1 || \
                   sudo -n iptables -I INPUT 1 -p udp --dport {wg_port} -j ACCEPT >/dev/null 2>&1 || true) && \
                  (sudo -n iptables -C INPUT -i webdep0 -j ACCEPT >/dev/null 2>&1 || \
-                  sudo -n iptables -I INPUT 1 -i webdep0 -j ACCEPT >/dev/null 2>&1 || true) && \
-                 (sudo -n iptables -C INPUT -s 10.200.0.0/16 -j ACCEPT >/dev/null 2>&1 || \
-                  sudo -n iptables -I INPUT 1 -s 10.200.0.0/16 -j ACCEPT >/dev/null 2>&1 || true)"
+                  sudo -n iptables -I INPUT 1 -i webdep0 -j ACCEPT >/dev/null 2>&1 || true); \
+                 sudo -n iptables -D INPUT -s 10.200.0.0/16 -j ACCEPT >/dev/null 2>&1 || true"
             );
             let _ = tokio::process::Command::new("sh")
                 .args(["-c", &ipt_cmd])
@@ -504,8 +548,8 @@ fn update_managed_pg_hba_files(dbs_dir: &Path, peers: &[PeerConfig]) {
         return;
     };
     let mut peer_lines = String::new();
-    for p in peers {
-        if !p.mesh_ip.trim().is_empty() {
+    for p in peers.iter().cloned().map(sanitize_peer) {
+        if !p.mesh_ip.is_empty() {
             peer_lines.push_str(&format!(
                 "host    all             all             {:<23} scram-sha-256 # peer:{}\n",
                 format!("{}/32", p.mesh_ip),
@@ -558,6 +602,25 @@ mod tests {
     }
 
     #[test]
+    fn peer_values_cannot_add_config_lines() {
+        let key = STANDARD.encode([7u8; 32]);
+        let evil = "x\n[Interface]\nPostUp = id";
+        let peer = sanitize_peer(PeerConfig {
+            node_id: 2,
+            name: evil.to_string(),
+            mesh_ip: "10.200.0.2".to_string(),
+            public_ip: evil.to_string(),
+            wg_pubkey: format!("{key}\nPostUp = id"),
+            wg_endpoint: format!("{evil}:51820"),
+            status: "online".to_string(),
+        });
+        assert!(!peer.name.contains('\n'));
+        assert!(peer.wg_pubkey.is_empty() && peer.public_ip.is_empty() && peer.wg_endpoint.is_empty());
+        assert!(is_wg_key(&key));
+        assert!(is_safe_endpoint("vps.example.com:51820") && is_safe_endpoint("[2001:db8::1]:51820"));
+    }
+
+    #[test]
     fn test_render_wg_conf_skips_self_and_includes_peers() {
         let manifest = NodeStateManifest {
             node_id: 1,
@@ -568,7 +631,7 @@ mod tests {
             mesh_ip: "10.200.0.1".to_string(),
             public_ip: "1.1.1.1".to_string(),
             wg_private_key: "priv1==".to_string(),
-            wg_pubkey: "pub1==".to_string(),
+            wg_pubkey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_string(),
             wg_listen_port: 51820,
             node_token: "tok".to_string(),
             peers: vec![
@@ -577,7 +640,7 @@ mod tests {
                     name: "vps-1".to_string(),
                     mesh_ip: "10.200.0.1".to_string(),
                     public_ip: "1.1.1.1".to_string(),
-                    wg_pubkey: "pub1==".to_string(),
+                    wg_pubkey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_string(),
                     wg_endpoint: "1.1.1.1:51820".to_string(),
                     status: "online".to_string(),
                 },
@@ -586,7 +649,7 @@ mod tests {
                     name: "vps-2".to_string(),
                     mesh_ip: "10.200.0.2".to_string(),
                     public_ip: "2.2.2.2".to_string(),
-                    wg_pubkey: "pub2==".to_string(),
+                    wg_pubkey: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".to_string(),
                     wg_endpoint: "2.2.2.2:51820".to_string(),
                     status: "online".to_string(),
                 },
@@ -597,8 +660,8 @@ mod tests {
         let conf = render_wg_conf(&manifest);
         assert!(conf.contains("Address = 10.200.0.1/16"));
         assert!(conf.contains("MTU = 1280"));
-        assert!(!conf.contains("PublicKey = pub1=="));
-        assert!(conf.contains("PublicKey = pub2=="));
+        assert!(!conf.contains("PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="));
+        assert!(conf.contains("PublicKey = AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="));
         assert!(conf.contains("AllowedIPs = 10.200.0.2/32"));
 
         // Verify loopback Core endpoint on worker resolves to core_url host
@@ -619,7 +682,7 @@ mod tests {
                 name: "core".to_string(),
                 mesh_ip: "10.200.0.1".to_string(),
                 public_ip: "127.0.0.1".to_string(),
-                wg_pubkey: "pub1==".to_string(),
+                wg_pubkey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_string(),
                 wg_endpoint: "127.0.0.1:51820".to_string(),
                 status: "online".to_string(),
             }],

@@ -86,6 +86,12 @@ pub async fn enroll_with_core(
     opts: JoinOptions,
 ) -> Result<NodeStateManifest, String> {
     let core_url = normalize_core_http_url(&opts.core_url)?;
+    if core_url.starts_with("http://") && !["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|p| core_url.starts_with(p)) {
+        eprintln!(
+            "WARNING: joining over plain http. The join token, the node's credentials and every command \
+             from the Core can be read or changed on the way. Use an https:// Core address."
+        );
+    }
     let (wg_private_key, wg_pubkey) = generate_wireguard_keypair();
     let name = opts
         .name

@@ -147,7 +147,12 @@ pub async fn sync_firewall_rules(port: u16, access_mode: &str, allowed_ips: &str
         // The WireGuard mesh is private and encrypted: other nodes (and the core) may always reach
         // the database over it, whatever the public access mode is.
         let _ = Command::new("sudo")
-            .args(["ufw", "allow", "proto", "tcp", "from", MESH_SUBNET, "to", "any", "port", &port.to_string()])
+            .args(["ufw", "allow", "in", "on", "webdep0", "proto", "tcp", "from", MESH_SUBNET, "to", "any", "port", &port.to_string()])
+            .output()
+            .await;
+        // Older releases allowed the range on every interface.
+        let _ = Command::new("sudo")
+            .args(["ufw", "delete", "allow", "proto", "tcp", "from", MESH_SUBNET, "to", "any", "port", &port.to_string()])
             .output()
             .await;
         if access_mode == "local" {
@@ -181,6 +186,10 @@ pub async fn remove_firewall_rules(port: u16, allowed_ips: &str) {
         let _ = Command::new("sudo").args(["ufw", "delete", "allow", &format!("{}/tcp", port)]).output().await;
         let _ = Command::new("sudo")
             .args(["ufw", "delete", "allow", "proto", "tcp", "from", MESH_SUBNET, "to", "any", "port", &port.to_string()])
+            .output()
+            .await;
+        let _ = Command::new("sudo")
+            .args(["ufw", "delete", "allow", "in", "on", "webdep0", "proto", "tcp", "from", MESH_SUBNET, "to", "any", "port", &port.to_string()])
             .output()
             .await;
         for raw in allowed_ips.split(|c| c == ',' || c == '\n' || c == ';') {

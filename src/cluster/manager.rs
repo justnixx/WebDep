@@ -315,6 +315,15 @@ impl ClusterManager {
         if node_name.is_empty() {
             return Err("Node name is required".to_string());
         }
+        let fields = [
+            Some(node_name),
+            Some(req.wg_pubkey.trim()),
+            req.wg_endpoint.as_deref().map(str::trim),
+            req.public_ip.as_deref().map(str::trim),
+        ];
+        if fields.into_iter().flatten().any(|v| v.chars().any(char::is_control)) {
+            return Err("Node details must not contain line breaks or control characters".to_string());
+        }
 
         let now = now_secs();
         let token_hash = hash_token(raw_token);
@@ -878,7 +887,8 @@ impl ClusterManager {
 
         let mut peers = Vec::with_capacity(rows.len());
         for r in rows {
-            peers.push(PeerConfig {
+            // Cleaned here too, so nodes on older releases never receive an unsafe value.
+            peers.push(super::mesh::sanitize_peer(PeerConfig {
                 node_id: r.try_get(0).map_err(|e| e.to_string())?,
                 name: r.try_get(1).map_err(|e| e.to_string())?,
                 mesh_ip: r.try_get(2).map_err(|e| e.to_string())?,
@@ -886,7 +896,7 @@ impl ClusterManager {
                 wg_pubkey: r.try_get(4).map_err(|e| e.to_string())?,
                 wg_endpoint: r.try_get(5).map_err(|e| e.to_string())?,
                 status: r.try_get(6).map_err(|e| e.to_string())?,
-            });
+            }));
         }
         Ok(peers)
     }
