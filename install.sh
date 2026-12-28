@@ -19,7 +19,12 @@
 #   --token <token>     Node: enrollment token from the panel (Cluster -> Add Node)
 #   --name <name>       Node: display name        --region <region>   Node: region label
 #   --public-ip <ip>    Node: public IP override
-#   --uninstall         Stop and remove WebDep services (keeps the install folder)
+#   --uninstall [level] Uninstall. Without a level a menu asks (no keyboard: 'services').
+#                         services   remove the services; every file stays
+#                         save-data  delete WebDep, moving data/ and .env to /var/backups first
+#                         all        delete WebDep with its apps, databases and backups
+#                         all-caddy  'all', and also uninstall Caddy with its sites and certificates
+#   --yes               Do not ask to type DELETE (for scripts)
 #
 # Run with no role on an interactive terminal to get a menu (install / update / status / uninstall).
 # Re-running the same command repairs/updates an existing install; data/ and .env are kept.
@@ -31,9 +36,12 @@ set -euo pipefail
 main() {
 REPO="${WEBDEP_REPO:-ded-lmfao/WebDep}"
 INSTALL_DIR="${WEBDEP_DIR:-/opt/webdep}"
+DIR_GIVEN="${WEBDEP_DIR:-}"
 BRANCH="${WEBDEP_BRANCH:-main}"
 ROLE=""
 UNINSTALL=0
+LEVEL=""
+ASSUME_YES=0
 NODE_ARGS=()
 JOIN_URL=""
 JOIN_TOKEN=""
@@ -48,14 +56,17 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         both|all|core|node) ROLE="$1" ;;
         --both|--all|--core|--node) ROLE="${1#--}" ;;
-        --dir|--path) need_value "$1" "${2:-}"; INSTALL_DIR="$2"; shift ;;
+        --dir|--path) need_value "$1" "${2:-}"; INSTALL_DIR="$2"; DIR_GIVEN=1; shift ;;
         --branch) need_value "$1" "${2:-}"; BRANCH="$2"; shift ;;
         --repo) need_value "$1" "${2:-}"; REPO="$2"; shift ;;
         --join) need_value "$1" "${2:-}"; JOIN_URL="$2"; shift ;;
         --token) need_value "$1" "${2:-}"; JOIN_TOKEN="$2"; shift ;;
         --name|--region|--public-ip) need_value "$1" "${2:-}"; NODE_ARGS+=("$1" "$2"); shift ;;
-        --uninstall|uninstall) UNINSTALL=1 ;;
-        -h|--help) sed -n '2,27p' "$0" 2>/dev/null || echo "See https://github.com/${REPO}#readme"; exit 0 ;;
+        --uninstall|uninstall)
+            UNINSTALL=1
+            case "${2:-}" in services|save-data|all|all-caddy) LEVEL="$2"; shift ;; esac ;;
+        --yes) ASSUME_YES=1 ;;
+        -h|--help) sed -n '2,32p' "$0" 2>/dev/null || echo "See https://github.com/${REPO}#readme"; exit 0 ;;
         *) die "Unknown option '$1'. Use: both | core | node [--join URL --token TOKEN] [--dir PATH]" ;;
     esac
     shift
@@ -64,17 +75,6 @@ done
 
 [[ "$(id -u)" -eq 0 ]] || die "Please run as root. Put 'sudo' before 'bash', e.g.:  curl -fsSL <url> | sudo bash"
 [[ "$(uname -s)" == "Linux" ]] || die "This installer supports Linux servers only (Ubuntu/Debian/Fedora/RHEL)."
-
-do_uninstall() {
-    say "Stopping and removing WebDep services..."
-    for svc in webdep-node webdep-core webdep; do
-        systemctl disable --now "$svc" >/dev/null 2>&1 || true
-        rm -f "/etc/systemd/system/${svc}.service"
-    done
-    rm -f /etc/sudoers.d/webdep-firewall
-    systemctl daemon-reload >/dev/null 2>&1 || true
-    say "Done. Your files are still in ${INSTALL_DIR} (delete that folder to remove everything)."
-}
 
 do_status() {
     local svc state any=0
@@ -98,8 +98,167 @@ ask() {
     printf -v "$__var" '%s' "${__ans:-$__def}"
 }
 
+# The install folder: what --dir says, else what the installed service points at.
+find_install_dir() {
+    [[ -z "$DIR_GIVEN" ]] || return 0
+    local svc dir
+    for svc in webdep-core webdep webdep-node; do
+        dir=$(sed -n 's/^WorkingDirectory=//p' "/etc/systemd/system/${svc}.service" 2>/dev/null | head -n1)
+        if [[ -n "$dir" ]]; then INSTALL_DIR="$dir"; return 0; fi
+    done
+}
+
+# Never delete a folder that is not a WebDep install.
+check_install_dir() {
+    local dir
+    dir=$(cd "$INSTALL_DIR" 2>/dev/null && pwd -P) || die "No folder at ${INSTALL_DIR}. Pass --dir <path>."
+    [[ "$dir" != "/" ]] || die "Refusing to delete /."
+    if ! grep -q '^name = "webdep"' "$dir/Cargo.toml" 2>/dev/null && [[ ! -d "$dir/data/control-pg" ]]; then
+        die "${dir} does not look like a WebDep install. Nothing was changed."
+    fi
+    INSTALL_DIR="$dir"
+}
+
+# Apps and databases outlive the service (KillMode=process), so find them by control group,
+# plus anything running a program from the install folder.
+webdep_pids() {
+    local proc exe
+    cat /sys/fs/cgroup/system.slice/webdep{,-core,-node}.service/cgroup.procs \
+        /sys/fs/cgroup/systemd/system.slice/webdep{,-core,-node}.service/cgroup.procs \
+        /sys/fs/cgroup/webdep/*/cgroup.procs 2>/dev/null || true
+    for proc in /proc/[0-9]*; do
+        exe=$(readlink "$proc/exe" 2>/dev/null) || continue
+        if [[ "$exe" == "$INSTALL_DIR"/* ]]; then echo "${proc#/proc/}"; fi
+    done
+}
+
+stop_processes() {
+    local pids
+    pids=$(webdep_pids | sort -un | grep -vx "$$" || true)
+    [[ -n "$pids" ]] || return 0
+    say "Stopping hosted apps and databases..."
+    # shellcheck disable=SC2086  # one argument per process id
+    kill -TERM $pids 2>/dev/null || true
+    sleep 10
+    pids=$(webdep_pids | sort -un | grep -vx "$$" || true)
+    # shellcheck disable=SC2086
+    [[ -z "$pids" ]] || kill -KILL $pids 2>/dev/null || true
+}
+
+remove_services() {
+    say "Stopping and removing WebDep services..."
+    local svc
+    for svc in webdep-node webdep-core webdep; do
+        systemctl disable --now "$svc" >/dev/null 2>&1 || true
+        rm -f "/etc/systemd/system/${svc}.service"
+    done
+    rm -f /etc/sudoers.d/webdep-firewall
+    systemctl daemon-reload >/dev/null 2>&1 || true
+}
+
+remove_caddy() {
+    if ! command -v caddy >/dev/null 2>&1; then say "Caddy is not installed."; return 0; fi
+    say "Uninstalling Caddy..."
+    systemctl disable --now caddy >/dev/null 2>&1 || true
+    if command -v apt-get >/dev/null 2>&1; then DEBIAN_FRONTEND=noninteractive apt-get purge -y caddy >/dev/null
+    elif command -v dnf >/dev/null 2>&1; then dnf remove -y caddy >/dev/null
+    elif command -v yum >/dev/null 2>&1; then yum remove -y caddy >/dev/null
+    else false
+    fi || { warn "Could not uninstall the Caddy package. Its files were left in place."; return 0; }
+    rm -rf /etc/caddy /var/lib/caddy
+}
+
+# Take WebDep's site import out of a Caddyfile that stays.
+remove_caddy_import() {
+    local file=/etc/caddy/Caddyfile tmp
+    [[ -f "$file" ]] && grep -qF "${INSTALL_DIR}/" "$file" || return 0
+    tmp=$(mktemp)
+    awk -v dir="${INSTALL_DIR}/" '!($1 == "import" && index($0, dir))' "$file" > "$tmp"
+    cat "$tmp" > "$file"
+    rm -f "$tmp"
+    systemctl reload caddy >/dev/null 2>&1 || true
+}
+
+save_data() {
+    local dest
+    dest="/var/backups/webdep-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$dest"
+    chmod 700 "$dest"
+    [[ ! -d "${INSTALL_DIR}/data" ]] || mv "${INSTALL_DIR}/data" "$dest/"
+    [[ ! -f "${INSTALL_DIR}/.env" ]] || mv "${INSTALL_DIR}/.env" "$dest/"
+    say "Your data and .env are in ${dest}"
+    say "To restore: install again into ${INSTALL_DIR}, stop the service, copy them back, start it."
+}
+
+# do_uninstall <services|save-data|all|all-caddy>
+do_uninstall() {
+    local level="$1" answer=""
+    find_install_dir
+    if [[ "$level" == "services" ]]; then
+        remove_services
+        say "Done. Your files are still in ${INSTALL_DIR}. Apps already running stop at the next reboot."
+        return 0
+    fi
+
+    check_install_dir
+    if [[ "$ASSUME_YES" != "1" ]]; then
+        # The menu has the keyboard open already; a flag such as '--uninstall all' does not.
+        if ! ( : <&3 ) 2>/dev/null; then
+            ( : </dev/tty ) 2>/dev/null || die "Deleting needs confirmation. Add --yes to run without a keyboard."
+            exec 3</dev/tty
+        fi
+        echo ""
+        case "$level" in
+            save-data) warn "This deletes WebDep in ${INSTALL_DIR}. data/ and .env are moved to /var/backups." ;;
+            all) warn "This PERMANENTLY deletes ${INSTALL_DIR}: every app, database and backup in it." ;;
+            all-caddy) warn "This PERMANENTLY deletes ${INSTALL_DIR} (apps, databases, backups) and Caddy, including OTHER sites Caddy serves here." ;;
+        esac
+        ask answer "Type DELETE to continue" "no"
+        [[ "$answer" == "DELETE" ]] || { say "Cancelled. Nothing was changed."; return 0; }
+    fi
+
+    remove_services
+    stop_processes
+    command -v wg-quick >/dev/null 2>&1 && wg-quick down webdep0 >/dev/null 2>&1 || true
+    rm -f /etc/wireguard/webdep0.conf
+    if [[ "$level" == "all-caddy" ]]; then remove_caddy; fi
+    remove_caddy_import
+    if [[ "$level" == "save-data" ]]; then save_data; fi
+    cd /
+    rm -rf -- "$INSTALL_DIR"
+    say "WebDep was removed. Firewall rules and other installed packages were left as they are."
+}
+
+uninstall_menu() {
+    local choice=""
+    echo ""
+    echo "  Uninstall WebDep - what should be removed?"
+    echo "    1) Services only     - WebDep stops starting; every file stays"
+    echo "    2) WebDep, save data - delete WebDep, keep a copy of data/ and .env"
+    echo "    3) Everything        - WebDep, its apps, databases and backups"
+    echo "    4) Everything + Caddy - also uninstall Caddy and its certificates"
+    echo "    0) Cancel"
+    echo ""
+    ask choice "Choose an option" 0
+    case "$choice" in
+        1) do_uninstall services ;;
+        2) do_uninstall save-data ;;
+        3) do_uninstall all ;;
+        4) do_uninstall all-caddy ;;
+        0) say "Cancelled. Nothing was changed." ;;
+        *) die "Invalid choice '${choice}'." ;;
+    esac
+}
+
 if [[ "$UNINSTALL" == "1" ]]; then
-    do_uninstall
+    if [[ -n "$LEVEL" ]]; then
+        do_uninstall "$LEVEL"
+    elif ( : </dev/tty ) 2>/dev/null; then
+        exec 3</dev/tty
+        uninstall_menu
+    else
+        do_uninstall services
+    fi
     exit 0
 fi
 
@@ -115,7 +274,7 @@ if [[ -z "$ROLE" ]] && ( : </dev/tty ) 2>/dev/null; then
     echo "    3) Install Node  - extra server joining an existing dashboard"
     echo "    4) Update        - get the latest version"
     echo "    5) Status        - show whether WebDep is running"
-    echo "    6) Uninstall     - stop and remove the services"
+    echo "    6) Uninstall     - choose what to remove"
     echo "    0) Exit"
     echo ""
     ask choice "Choose an option" 1
@@ -128,9 +287,7 @@ if [[ -z "$ROLE" ]] && ( : </dev/tty ) 2>/dev/null; then
            ( cd "$INSTALL_DIR" && bash ./start.sh --update </dev/null )
            exit 0 ;;
         5) do_status; exit 0 ;;
-        6) ask confirm "Remove WebDep services? Your files stay. Type yes to confirm" "no"
-           [[ "$confirm" == "yes" ]] || { say "Cancelled."; exit 0; }
-           do_uninstall; exit 0 ;;
+        6) uninstall_menu; exit 0 ;;
         0) exit 0 ;;
         *) die "Invalid choice '${choice}'." ;;
     esac

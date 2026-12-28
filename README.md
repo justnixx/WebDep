@@ -80,7 +80,8 @@ git clone https://github.com/justnixx/WebDep.git webdep && cd webdep && sudo ./s
 | `--dir /path` | Install somewhere other than `/opt/webdep` |
 | `--branch <name>` | Install another Git branch (default `main`) |
 | `--name`, `--region`, `--public-ip` | Server name, region label and public IP |
-| `--uninstall` | Stop and remove the services; your files stay |
+| `--uninstall` | Opens a menu: services only, save data, everything, or everything with Caddy |
+| `--uninstall all --yes` | Uninstall without questions (`services`, `save-data`, `all`, `all-caddy`) |
 
 </details>
 
