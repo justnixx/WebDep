@@ -103,7 +103,7 @@ find_install_dir() {
     [[ -z "$DIR_GIVEN" ]] || return 0
     local svc dir
     for svc in webdep-core webdep webdep-node; do
-        dir=$(sed -n 's/^WorkingDirectory=//p' "/etc/systemd/system/${svc}.service" 2>/dev/null | head -n1)
+        dir=$(sed -n 's/^WorkingDirectory=//p' "/etc/systemd/system/${svc}.service" 2>/dev/null | head -n1 || true)
         if [[ -n "$dir" ]]; then INSTALL_DIR="$dir"; return 0; fi
     done
 }
@@ -358,7 +358,7 @@ esac
 echo ""
 say "Installed in ${INSTALL_DIR}."
 if [[ "$ROLE" != "node" ]]; then
-    PORT=$(grep -E '^PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '[:space:]')
+    PORT=$(grep -E '^PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '[:space:]' || true)
     # Display text only: a fresh panel serves plain HTTP on its port until HTTPS is set up for a domain.
     say "Open the dashboard:  http://<this-server-ip>:${PORT:-4600}"  # NOSONAR
     say "First-login password: sudo journalctl -u webdep-core | grep -i password   (or see ${INSTALL_DIR}/.env)"
