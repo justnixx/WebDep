@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use crate::db::DbPool;
 use crate::monitor::invalidate_path_disk_cache;
 
-/// Maximum number of deployment records kept per project.
-pub const MAX_DEPLOYMENT_RECORDS: usize = 5;
+/// Deployments kept per project in the tests below.
+#[cfg(test)]
+const MAX_DEPLOYMENT_RECORDS: usize = 5;
 
 #[cfg(windows)]
 fn unlink_reparse_or_symlink(path: &Path) -> bool {
@@ -658,6 +659,7 @@ mod tests {
     async fn test_create_deployment_immediately_prunes_oldest_on_sixth_start() {
         let root = test_temp_dir("create-dep-cap");
         let db = isolated_pool().await;
+        sqlx::query("UPDATE settings SET value = '5' WHERE key = 'default_retention'").execute(&db).await.unwrap();
         let deploy_dir = root.join("apps").join("myapp");
         let releases_dir = deploy_dir.join("releases");
         fs::create_dir_all(&releases_dir).unwrap();

@@ -531,6 +531,71 @@ pub async fn check_assignable_for(db: &DbPool, node_id: i64, port: u16, owner: O
     Ok(())
 }
 
+/// Whether an app or database other than `owner` uses `port`, on any node.
+async fn taken_by_other(db: &DbPool, port: u16, owner: Owner) -> Result<bool, String> {
+    let (pid, did) = match owner {
+        Owner::Nobody => (0, 0),
+        Owner::Project(id) => (id, 0),
+        Owner::Database(id) => (0, id),
+    };
+    if RESERVED.contains(&port) {
+        return Ok(true);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE (port = $1 OR assigned_port = $1) AND id <> $2)
+             OR EXISTS(SELECT 1 FROM databases WHERE port = $1 AND id <> $3)
+             OR EXISTS(SELECT 1 FROM node_ports WHERE port = $1 AND (project_id <> $2 OR database_id <> $3))",
+    )
+    .bind(i32::from(port))
+    .bind(pid)
+    .bind(did)
+    .fetch_one(db)
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Whether `port` is one of the owner's own extra ports, which its program may be using already.
+async fn is_own_extra(db: &DbPool, port: u16, owner: Owner) -> bool {
+    let (column, id) = match owner {
+        Owner::Nobody => return false,
+        Owner::Project(id) => ("project_id", id),
+        Owner::Database(id) => ("database_id", id),
+    };
+    // The column is one of the two names above, never input.
+    sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM node_ports WHERE port = $1 AND {column} = $2)"))
+        .bind(i32::from(port))
+        .bind(id)
+        .fetch_one(db)
+        .await
+        .unwrap_or(false)
+}
+
+/// Refuses a port someone picked for an existing app or database when anything else uses it. It is
+/// never swapped for another one. `Ok(true)` means that only the node itself can tell whether one
+/// of its programs uses the port (see `node_says_port_is_free`).
+pub async fn check_move(db: &DbPool, node_id: i64, port: u16, owner: Owner) -> Result<bool, String> {
+    if port < MIN_POOL_PORT {
+        return Err(format!("Ports below {MIN_POOL_PORT} are reserved for the system."));
+    }
+    if taken_by_other(db, port, owner).await? {
+        return Err(format!("Port {port} is already used by another app or database. Choose another port."));
+    }
+    if is_own_extra(db, port, owner).await {
+        return Ok(false);
+    }
+    if !is_local(db, node_id).await {
+        return Ok(true);
+    }
+    if !Runtime::is_port_free(port) {
+        return Err(busy_message(port));
+    }
+    Ok(false)
+}
+
+pub fn busy_message(port: u16) -> String {
+    format!("Port {port} is already used by another program on that server. Choose another port.")
+}
+
 /// Replaces an app's extra ports. Each must be an open pool port nobody else uses.
 pub async fn set_extra_ports(db: &DbPool, node_id: i64, project_id: i64, ports: &[u16]) -> Result<(), String> {
     replace_extra_ports(db, node_id, Owner::Project(project_id), ports).await
@@ -764,6 +829,38 @@ mod tests {
         set_open(&db, node_id, &[9302, 9303], false).await.unwrap();
         let err = suggest_port(&db, node_id, 3000).await.unwrap_err();
         assert!(err.starts_with(NO_FREE_PORT), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_busy_port_is_refused_instead_of_swapped() {
+        let db = crate::pg_control::test_db::isolated_pool().await;
+        let node: i64 = sqlx::query_scalar(
+            "INSERT INTO nodes (name, is_local, created_at, updated_at) VALUES ('here', TRUE, 1, 1)
+             ON CONFLICT DO NOTHING RETURNING id",
+        )
+        .fetch_optional(&db)
+        .await
+        .unwrap()
+        .unwrap_or(1);
+        let database = |port: i32| {
+            sqlx::query_scalar::<_, i64>(
+                "INSERT INTO databases (name, engine, db_name, db_user, db_password, port, status, data_dir, created_at, updated_at)
+                 VALUES ('db-' || $1::int, 'postgres', 'a', 'a', '', $1, 'stopped', '', 1, 1) RETURNING id",
+            )
+            .bind(port)
+            .fetch_one(&db)
+        };
+        let (mine, _other) = (database(20111).await.unwrap(), database(20112).await.unwrap());
+        let me = Owner::Database(mine);
+        assert!(check_move(&db, node, 20112, me).await.unwrap_err().contains("another app or database"));
+        assert!(check_move(&db, node, 80, me).await.is_err());
+        assert!(check_move(&db, node, 4600, me).await.is_err(), "the panel's own port");
+        let program = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let busy = program.local_addr().unwrap().port();
+        assert_eq!(check_move(&db, node, busy, me).await.unwrap_err(), busy_message(busy));
+        drop(program);
+        assert_eq!(check_move(&db, node, busy, me).await, Ok(false));
+        db.close().await;
     }
 
     #[tokio::test]

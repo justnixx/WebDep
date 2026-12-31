@@ -374,6 +374,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             if resume_databases.resume_after_restart(&local_node_ids).await > 0 {
                 resume_cache.invalidate_all();
             }
+            resume_databases.watch_for_crashes(resume_cache.clone());
             if let Ok(list) = resume_projects.list().await {
                 for p in list.into_iter().filter(|p| p.node_id.is_none_or(|n| local_node_ids.contains(&n))) {
                     let _ = resume_runtime.ensure_container(&p).await;
@@ -446,7 +447,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     // Enforce max-5 deployment retention cleanup across existing projects at startup.
-    crate::deployer::retention::prune_all_projects(&db, crate::deployer::MAX_DEPLOYMENT_RECORDS).await;
+    let keep = crate::deployer::limits::configured_keep(&db).await;
+    crate::deployer::retention::prune_all_projects(&db, keep).await;
 
     let interrupted = crate::backups::recover_interrupted(&db, &config.data_dir).await
         + crate::db_backups::recover_interrupted(&db, &config.data_dir).await;

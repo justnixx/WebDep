@@ -75,6 +75,7 @@ async function loadProjects(force = false) {
     if (typeof renderWebsiteWorkspaceHeader === 'function') {
       renderWebsiteWorkspaceHeader();
     }
+    window.leaveMissingEntity?.('project', force);
   } catch (err) {
     toast(`Failed to load projects: ${err.message}`, 'error');
   }

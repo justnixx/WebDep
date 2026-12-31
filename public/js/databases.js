@@ -51,6 +51,7 @@ export async function loadDatabases(force = false) {
     }
     const badge = document.getElementById('badge-databases-count');
     if (badge) badge.textContent = state.databases.length;
+    window.leaveMissingEntity?.('database', force);
   } catch (err) {
     console.warn('Failed to load databases:', err);
     state.databases = [];

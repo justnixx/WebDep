@@ -46,6 +46,7 @@ async fn send_to_node(
     mut params: serde_json::Value,
 ) -> Result<(), (StatusCode, String)> {
     params["deploymentId"] = dep_id.into();
+    params["limits"] = serde_json::json!(crate::deployer::limits::DeployLimits::load(&state.db).await);
     params["concurrency"] = crate::deployer::queue::configured_concurrency(&state.db).await.into();
     let sent = state.cluster.call_node(node_id, op, params, std::time::Duration::from_secs(20)).await;
     if let Err(err) = sent {

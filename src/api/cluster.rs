@@ -735,6 +735,9 @@ pub(crate) async fn node_ws_handler(
         if !node_is_local {
             tokio::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                // Databases first: apps connect to them as they start.
+                resume_state.databases.resume_on_node(node_id).await;
+                resume_state.cache.invalidate_all();
                 resume_running_workloads_on_node(&resume_state, node_id).await;
             });
         }

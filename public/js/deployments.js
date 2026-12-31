@@ -278,8 +278,8 @@ async function loadDeploymentsView() {
   }
   if (depDesc) {
     depDesc.textContent = isService
-      ? 'Live resource usage, service lifecycle pipeline, and last 5 deployment records'
-      : 'Live resource usage, deployment pipeline, and last 5 deployment records';
+      ? 'Live resource usage, service lifecycle pipeline, and recent deployment records'
+      : 'Live resource usage, deployment pipeline, and recent deployment records';
   }
 
   if (p) recallPipeline('main-pipeline-track', `project:${p.id}`);
@@ -369,7 +369,7 @@ async function loadDeploymentsView() {
 
     const countBadge = document.getElementById('deployments-count-badge');
     if (countBadge) {
-      countBadge.textContent = `${deployments.length} / 5 kept`;
+      countBadge.textContent = `${deployments.length} kept`;
     }
 
     if (!deployments.length) {

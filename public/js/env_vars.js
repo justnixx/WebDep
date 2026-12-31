@@ -66,6 +66,19 @@ function formatEnvVarsToRaw(vars) {
   }).join('\n');
 }
 
+/**
+ * The app whose variables are on the page. Null while another app's are still loading: saving then
+ * would write the previous app's variables into it.
+ */
+function shownProject() {
+  const p = getSelectedProject();
+  if (p && envUiState.projectId !== p.id) {
+    toast('The variables of this app are still loading. Try again in a moment.', 'info');
+    return null;
+  }
+  return p;
+}
+
 async function loadEnvView() {
   if (!state.projects || state.projects.length === 0) {
     try {
@@ -85,7 +98,9 @@ async function loadEnvView() {
   }
 
   try {
+    if (envUiState.projectId !== p.id) envUiState.projectId = null;
     const vars = await api(`/api/projects/${p.id}/env`, { noCache: true });
+    if (getSelectedProject()?.id !== p.id) return; // another app was opened meanwhile
     envUiState.vars = Array.isArray(vars) ? vars : [];
     envUiState.projectId = p.id;
     envUiState.secrets.clear();
@@ -330,7 +345,7 @@ function handleInlineEditKeydown(e, originalKey) {
 }
 
 async function saveInlineEnvEdit(originalKey) {
-  const p = getSelectedProject();
+  const p = shownProject();
   if (!p) return;
   const newKey = (document.getElementById('env-inline-edit-key')?.value || '').trim();
   const newVal = document.getElementById('env-inline-edit-val')?.value ?? '';
@@ -373,11 +388,12 @@ function toggleQuickAddSecret() {
 
 async function handleInlineQuickAddEnv(e) {
   if (e) e.preventDefault();
-  const p = getSelectedProject();
-  if (!p) {
+  if (!getSelectedProject()) {
     toast('Please select or create a website first.', 'warning');
     return;
   }
+  const p = shownProject();
+  if (!p) return;
 
   const keyInput = document.getElementById('env-quick-key-input');
   const valInput = document.getElementById('env-quick-val-input');
@@ -482,7 +498,7 @@ function updateSelectedEnvToolbar() {
 }
 
 async function deleteSelectedEnvVars() {
-  const p = getSelectedProject();
+  const p = shownProject();
   if (!p || !envUiState.selectedKeys.size) return;
   const keys = Array.from(envUiState.selectedKeys);
   const ok = await showConfirmDialog({
@@ -587,7 +603,7 @@ async function finishEnvSave(p, countMsg, andRestart) {
 }
 
 async function saveMultiEditEnv(andRestart = false) {
-  const p = getSelectedProject();
+  const p = shownProject();
   if (!p) return;
   syncMultiEditDomToState();
 
@@ -636,7 +652,7 @@ function updateRawEnvLineStats() {
 document.getElementById('env-raw-editor-textarea')?.addEventListener('input', updateRawEnvLineStats);
 
 async function saveInlineRawEnv(andRestart = false) {
-  const p = getSelectedProject();
+  const p = shownProject();
   if (!p) return;
   const content = document.getElementById('env-raw-editor-textarea')?.value || '';
   const replace_all = document.getElementById('env-raw-sync-delete-check')?.checked ?? true;
@@ -722,7 +738,7 @@ async function exportEnvFile() {
 }
 
 async function deleteEnvVar(key) {
-  const p = getSelectedProject();
+  const p = shownProject();
   if (!p) return;
   const ok = await showConfirmDialog({
     title: 'Delete Environment Variable',

@@ -30,6 +30,7 @@ use crate::cluster::archive::{
     pack_dir_to_tar_gz, pack_project_shift_to_zip, unpack_archive_auto_safe,
 };
 use crate::cluster::mesh::detect_capabilities_with_p2p;
+use crate::deployer::limits::DeployClock;
 use crate::deployer::builder::{
     merge_copy_dir, record_release_start_cmd, recorded_release_start_cmd, run_shell_cmd_with_logger, switch_current,
 };
@@ -60,6 +61,9 @@ pub struct RemoteContextPayload {
     /// The app's linked GitHub token, if any. Used for this request only, never stored.
     #[serde(default)]
     pub git_token: Option<String>,
+    /// The platform's deployment limits, set for each deployment.
+    #[serde(default)]
+    pub limits: crate::deployer::limits::DeployLimits,
 }
 
 #[derive(Debug, Clone)]
@@ -613,6 +617,22 @@ async fn remote_deploy(
         ..Default::default()
     });
 
+    let fail = |channel: &str, e: String| {
+        send_log(&ws_tx, Some(p.id), Some(dep_id), channel, "error", &e);
+        emit_state(DeployStateUpdate {
+            deployment_id: dep_id,
+            project_id: p.id,
+            status: Some("failed".to_string()),
+            error: Some(e),
+            ..Default::default()
+        });
+    };
+    let clock = DeployClock::start(ctx.limits);
+    if let Err(e) = ctx.limits.check_disk(Path::new(&p.deploy_dir)).await {
+        fail("deployment", e);
+        return;
+    }
+
     let repo_dir = Path::new(&p.deploy_dir).join("repo");
     let local_source = crate::git::is_local_source(&p.repo_url);
     let fetch_res = if local_source {
@@ -631,7 +651,7 @@ async fn remote_deploy(
             let rd = repo_dir.clone();
             let br = p.branch.clone();
             let tok = ctx.git_token.clone();
-            move || Git::clone_or_fetch(&url, &rd, &br, tok.as_deref())
+            move || Git::clone_or_fetch_until(&url, &rd, &br, tok.as_deref(), Some(clock.deadline()))
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
@@ -766,7 +786,7 @@ async fn remote_deploy(
                 stage: Some("installing".to_string()),
                 ..Default::default()
             });
-            if let Err(e) = crate::deployer::builder::run_install_cmd(&cmd, &release_dir, build_logger.clone()).await {
+            if let Err(e) = crate::deployer::builder::run_install_cmd(&cmd, &release_dir, Some(&clock), build_logger.clone()).await {
                 emit_state(DeployStateUpdate {
                     deployment_id: dep_id,
                     project_id: p.id,
@@ -798,7 +818,7 @@ async fn remote_deploy(
             ..Default::default()
         });
         send_log(&ws_tx, Some(p.id), Some(dep_id), "build", "info", &format!("Running build: {effective_build}"));
-        if let Err(e) = run_shell_cmd_with_logger(&effective_build, &release_dir, build_logger).await {
+        if let Err(e) = run_shell_cmd_with_logger(&effective_build, &release_dir, Some(clock.step()), build_logger).await {
             emit_state(DeployStateUpdate {
                 deployment_id: dep_id,
                 project_id: p.id,
@@ -808,6 +828,12 @@ async fn remote_deploy(
             });
             return;
         }
+    }
+
+    // The last moment to give up: from here on the new version goes live.
+    if let Err(e) = clock.check() {
+        fail("deployment", e);
+        return;
     }
 
     emit_state(DeployStateUpdate {
@@ -1200,7 +1226,8 @@ pub async fn execute_rpc(
             };
             let dep_id = params["deploymentId"].as_i64().unwrap_or(0);
             let requested_sha = params["sha"].as_str().map(|s| s.to_string());
-            let ctx: RemoteContextPayload = serde_json::from_value(params["context"].clone()).unwrap_or_default();
+            let mut ctx: RemoteContextPayload = serde_json::from_value(params["context"].clone()).unwrap_or_default();
+            ctx.limits = serde_json::from_value(params["limits"].clone()).unwrap_or_default();
             let exec_c = exec.clone();
             let tx_c = ws_tx.clone();
             tokio::spawn(async move {
@@ -1219,7 +1246,8 @@ pub async fn execute_rpc(
             let target_rel_id = params["releaseId"].as_i64().unwrap_or(0);
             let target_rel_dir = params["releaseDir"].as_str().unwrap_or("").to_string();
             let target_sha = params["sha"].as_str().unwrap_or("").to_string();
-            let ctx: RemoteContextPayload = serde_json::from_value(params["context"].clone()).unwrap_or_default();
+            let mut ctx: RemoteContextPayload = serde_json::from_value(params["context"].clone()).unwrap_or_default();
+            ctx.limits = serde_json::from_value(params["limits"].clone()).unwrap_or_default();
             let exec_c = exec.clone();
             let tx_c = ws_tx.clone();
             tokio::spawn(async move {
@@ -2224,7 +2252,7 @@ pub async fn execute_rpc(
                 ),
             }
         }
-        "db.start" => {
+        "db.start" | "db.resume" => {
             let Ok(mut spec) = serde_json::from_value::<crate::databases::EngineSpec>(params["spec"].clone()) else {
                 return err_resp(req_id, 400, "Invalid database payload");
             };
@@ -2235,6 +2263,11 @@ pub async fn execute_rpc(
             crate::databases::Databases::sync_firewall_rules(spec.port, &spec.access_mode, &spec.allowed_ips).await;
             if let Some(pid) = crate::databases::engine_pid(&spec.engine, &spec.db_dir, spec.port).await {
                 return ok_resp(req_id, json!({ "ok": true, "containerId": format!("pid-{pid}") }));
+            }
+            // Bringing a database back without its data would create an empty one in its place, for
+            // example while the disk that holds it isn't mounted.
+            if op == "db.resume" && !crate::databases::has_data(&spec.engine, &spec.db_dir) {
+                return err_resp(req_id, 409, format!("its data was not found in {}", spec.db_dir.display()));
             }
             let logs = spec.db_dir.join("webdep-node.log");
             let log_fn = move |level: &str, msg: &str| {

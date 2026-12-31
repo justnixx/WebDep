@@ -10,8 +10,10 @@ pub use security::*;
 
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::process::Command;
 use tracing::{info, warn};
 
@@ -132,7 +134,46 @@ pub struct Databases {
     public_ip: String,
     /// Set once the cluster exists: databases on other nodes are run through it.
     cluster: std::sync::OnceLock<Arc<crate::cluster::ClusterManager>>,
+    /// Databases that are being started, stopped or moved right now, and how often each was stopped.
+    ops: Arc<Mutex<HashMap<i64, DbOps>>>,
 }
+
+#[derive(Default)]
+struct DbOps {
+    held: usize,
+    stops: u64,
+}
+
+/// While it exists, a database that isn't running is not taken for a crashed one.
+pub struct DbHold {
+    ops: Arc<Mutex<HashMap<i64, DbOps>>>,
+    id: i64,
+}
+
+impl Drop for DbHold {
+    fn drop(&mut self) {
+        if let Some(op) = self.ops.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&self.id) {
+            op.held = op.held.saturating_sub(1);
+        }
+    }
+}
+
+/// What the crash watcher remembers about one database.
+#[derive(Default)]
+struct CrashWatch {
+    /// Checks in a row that found it not running.
+    missing: u32,
+    /// Set while it is being brought back.
+    next_try: Option<Instant>,
+    tries: Vec<Instant>,
+}
+
+const WATCH_EVERY: Duration = Duration::from_secs(5);
+/// Databases on other servers are asked every this many checks.
+const REMOTE_CHECK_EVERY: u64 = 3;
+/// Restarts within `RESTART_WINDOW` before the watcher gives up.
+const RESTART_LIMIT: usize = 5;
+const RESTART_WINDOW: Duration = Duration::from_secs(600);
 
 struct RawDatabaseRow {
     id: i64,
@@ -176,6 +217,7 @@ impl Databases {
             base_dir: clean_base,
             public_ip,
             cluster: std::sync::OnceLock::new(),
+            ops: Arc::default(),
         }
     }
 
@@ -570,7 +612,28 @@ impl Databases {
             .ok_or_else(|| "Failed to retrieve created database".to_string())
     }
 
+    /// Keeps the crash watcher away from a database until the returned value is dropped.
+    pub fn hold(&self, id: i64) -> DbHold {
+        self.ops.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default().held += 1;
+        DbHold { ops: self.ops.clone(), id }
+    }
+
+    fn hold_if_free(&self, id: i64) -> Option<DbHold> {
+        let mut ops = self.ops.lock().unwrap_or_else(|e| e.into_inner());
+        let op = ops.entry(id).or_default();
+        if op.held > 0 {
+            return None;
+        }
+        op.held = 1;
+        Some(DbHold { ops: self.ops.clone(), id })
+    }
+
+    fn stops(&self, id: i64) -> u64 {
+        self.ops.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map_or(0, |op| op.stops)
+    }
+
     pub async fn start(&self, id: i64) -> Result<(), String> {
+        let _hold = self.hold(id);
         let db_rec = self.get(id).await?.ok_or_else(|| "Database not found".to_string())?;
         if let Some((cluster, nid)) = self.remote_node(db_rec.node_id).await {
             let spec = self.engine_spec(&db_rec).await;
@@ -672,7 +735,164 @@ impl Databases {
         changed
     }
 
+    /// Starts a database that should be running, never creating a new empty one. `None` when someone
+    /// is working on it, or stopped it meanwhile.
+    async fn bring_back(&self, id: i64) -> Option<Result<(), String>> {
+        let _hold = self.hold_if_free(id)?;
+        let stops = self.stops(id);
+        let rec = self.get(id).await.ok()??;
+        if !matches!(rec.status.as_str(), "running" | "error") {
+            return None;
+        }
+        let result = if let Some((cluster, nid)) = self.remote_node(rec.node_id).await {
+            let spec = self.engine_spec(&rec).await;
+            match self.call_remote(&cluster, nid, "db.resume", serde_json::json!({ "spec": spec }), 180).await {
+                Ok(res) if self.stops(id) == stops => self.mark_running(id, res["containerId"].as_str().unwrap_or("remote")).await,
+                Ok(_) => Ok(()),
+                Err(e) => Err(e),
+            }
+        } else if has_data(&rec.engine, Path::new(&rec.data_dir)) {
+            self.start(id).await
+        } else {
+            Err(format!("its data was not found in {}", rec.data_dir))
+        };
+        if self.stops(id) != stops {
+            // Stopped by someone while it was starting: their wish counts.
+            let _ = self.stop(id).await;
+            return None;
+        }
+        Some(result)
+    }
+
+    async fn mark_crashed(&self, id: i64) {
+        let _ = sqlx::query("UPDATE databases SET status = 'error', updated_at = $1 WHERE id = $2 AND status = 'running'")
+            .bind(now())
+            .bind(id)
+            .execute(&self.db)
+            .await;
+    }
+
+    /// After another server connected again: starts its databases that should be running but aren't,
+    /// such as after a reboot. The server skips the ones that kept running.
+    pub async fn resume_on_node(&self, node_id: i64) {
+        let list = self.query_databases(None, false).await.unwrap_or_default();
+        for rec in list.into_iter().filter(|d| d.status == "running" && d.node_id == Some(node_id)) {
+            let Some((cluster, nid)) = self.remote_node(rec.node_id).await else { continue };
+            let status = serde_json::json!({ "id": rec.id, "port": rec.port, "engine": rec.engine });
+            match self.call_remote(&cluster, nid, "db.status", status, 20).await {
+                Ok(res) if res["running"].as_bool() == Some(false) => {}
+                _ => continue,
+            }
+            match self.bring_back(rec.id).await {
+                Some(Ok(())) => self.logs.add(
+                    None,
+                    None,
+                    "database",
+                    "info",
+                    &format!("Started database '{}' again after its server came back", rec.name),
+                ),
+                Some(Err(e)) => {
+                    self.mark_crashed(rec.id).await;
+                    let msg = format!("Could not start database '{}' after its server came back: {e}", rec.name);
+                    self.logs.add(None, None, "database", "error", &msg);
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Whether the server process of a database is gone. `None` when that can't be told right now.
+    async fn is_gone(&self, rec: &ManagedDatabase) -> Option<bool> {
+        let Some((cluster, nid)) = self.remote_node(rec.node_id).await else {
+            let pid = read_pg_pid(&Path::new(&rec.data_dir).join("data"));
+            return Some(!pid.is_some_and(is_process_alive));
+        };
+        let params = serde_json::json!({ "id": rec.id, "port": rec.port, "engine": rec.engine });
+        let res = self.call_remote(&cluster, nid, "db.status", params, 10).await.ok()?;
+        res["running"].as_bool().map(|running| !running)
+    }
+
+    /// One look at every database that should be running. Returns whether a status changed.
+    async fn check_for_crashes(&self, watched: &mut HashMap<i64, CrashWatch>, include_remote: bool) -> bool {
+        let mut changed = false;
+        let list = self.query_databases(None, false).await.unwrap_or_default();
+        watched.retain(|id, _| list.iter().any(|d| d.id == *id));
+        for rec in list {
+            let watch = watched.entry(rec.id).or_default();
+            if rec.status == "running" {
+                watch.next_try = None;
+                if !include_remote && self.remote_node(rec.node_id).await.is_some() {
+                    continue;
+                }
+                let held = self.ops.lock().unwrap_or_else(|e| e.into_inner()).get(&rec.id).is_some_and(|op| op.held > 0);
+                if held || self.is_gone(&rec).await != Some(true) {
+                    watch.missing = 0;
+                    continue;
+                }
+                // Seen twice, so a restart that is just under way isn't taken for a crash.
+                watch.missing += 1;
+                if watch.missing < 2 {
+                    continue;
+                }
+                watch.missing = 0;
+                watch.next_try = Some(Instant::now());
+                self.mark_crashed(rec.id).await;
+                changed = true;
+                self.logs.add(None, None, "database", "warn", &format!("Database '{}' stopped unexpectedly", rec.name));
+            } else if rec.status != "error" {
+                watch.next_try = None;
+            }
+            if watch.next_try.is_none_or(|at| at > Instant::now()) {
+                continue;
+            }
+            watch.tries.retain(|t| t.elapsed() < RESTART_WINDOW);
+            if watch.tries.len() >= RESTART_LIMIT {
+                watch.next_try = None;
+                let msg = format!(
+                    "Not restarting database '{}': {RESTART_LIMIT} restarts in {} minutes didn't help. Fix the cause, then start it again.",
+                    rec.name,
+                    RESTART_WINDOW.as_secs() / 60
+                );
+                self.logs.add(None, None, "database", "error", &msg);
+                continue;
+            }
+            watch.tries.push(Instant::now());
+            let attempt = watch.tries.len();
+            match self.bring_back(rec.id).await {
+                Some(Ok(())) => {
+                    watch.next_try = None;
+                    let msg = format!("Database '{}' was restarted (attempt {attempt}/{RESTART_LIMIT})", rec.name);
+                    self.logs.add(None, None, "database", "info", &msg);
+                }
+                Some(Err(e)) => {
+                    watch.next_try = Some(Instant::now() + Duration::from_secs(2u64.pow(attempt as u32).min(60)));
+                    let msg = format!("Could not restart database '{}' (attempt {attempt}/{RESTART_LIMIT}): {e}", rec.name);
+                    self.logs.add(None, None, "database", "warn", &msg);
+                }
+                None => watch.next_try = None,
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Keeps noticing databases that stopped by themselves and starts them again.
+    pub fn watch_for_crashes(self: &Arc<Self>, cache: Arc<crate::cache::AppCache>) {
+        let databases = self.clone();
+        tokio::spawn(async move {
+            let mut watched = HashMap::new();
+            for round in 1u64.. {
+                tokio::time::sleep(WATCH_EVERY).await;
+                if databases.check_for_crashes(&mut watched, round.is_multiple_of(REMOTE_CHECK_EVERY)).await {
+                    cache.invalidate_all();
+                }
+            }
+        });
+    }
+
     pub async fn stop(&self, id: i64) -> Result<(), String> {
+        let _hold = self.hold(id);
+        self.ops.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default().stops += 1;
         let db_rec = self.get(id).await?.ok_or_else(|| "Database not found".to_string())?;
         if let Some((cluster, nid)) = self.remote_node(db_rec.node_id).await {
             self.call_remote(&cluster, nid, "db.stop", serde_json::json!({ "id": id, "port": db_rec.port, "engine": db_rec.engine }), 60).await?;
@@ -698,6 +918,7 @@ impl Databases {
     /// Moves a database to another port: a running one is stopped, its firewall rules follow the
     /// port, and it is started again on the new one.
     pub async fn set_port(&self, id: i64, port: u16) -> Result<(), String> {
+        let _hold = self.hold(id);
         let rec = self.get(id).await?.ok_or_else(|| "Database not found".to_string())?;
         if rec.port == port {
             return Ok(());
@@ -730,6 +951,7 @@ impl Databases {
     }
 
     pub async fn delete(&self, id: i64) -> Result<(), String> {
+        let _hold = self.hold(id);
         let db_rec = self.get(id).await?.ok_or_else(|| "Database not found".to_string())?;
         if let Some((cluster, nid)) = self.remote_node(db_rec.node_id).await {
             let params = serde_json::json!({ "id": id, "port": db_rec.port, "allowedIps": db_rec.allowed_ips, "engine": db_rec.engine });
@@ -1185,7 +1407,7 @@ fn is_new_cluster(data_dir: &Path) -> bool {
 }
 
 /// Whether a database folder already holds data (as opposed to one that still has to be created).
-fn has_data(engine: &str, db_dir: &Path) -> bool {
+pub fn has_data(engine: &str, db_dir: &Path) -> bool {
     let data_dir = db_dir.join("data");
     match Engine::from_db(engine) {
         Engine::Postgres => data_dir.join("PG_VERSION").is_file(),
@@ -1299,5 +1521,57 @@ mod tests {
         assert_eq!(databases.get(ids[1]).await.unwrap().unwrap().status, "stopped", "a stopped database stays stopped");
         let _ = std::fs::remove_dir_all(&tmp);
     }
-}
 
+    #[tokio::test]
+    async fn a_crashed_database_is_noticed_but_one_being_worked_on_is_left_alone() {
+        let tmp = std::env::temp_dir().join(format!("webdep-db-crash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let db = crate::pg_control::test_db::isolated_pool().await;
+        let vault = Arc::new(crate::vault::Vault::new(&tmp).unwrap());
+        let databases = Databases::new(db.clone(), vault, crate::logs::Logs::new(db.clone()), &tmp);
+        let mut ids = Vec::new();
+        for (i, (name, status)) in [("crashed", "running"), ("off", "stopped"), ("busy", "running"), ("alive", "running")].iter().enumerate() {
+            let data = tmp.join(name).join("data");
+            std::fs::create_dir_all(&data).unwrap();
+            if *name == "alive" {
+                std::fs::write(data.join("postmaster.pid"), format!("{}\n", std::process::id())).unwrap();
+            }
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO databases (name, engine, db_name, db_user, db_password, port, status, data_dir, created_at, updated_at) \
+                 VALUES ($1, 'postgres', 'app', 'app', '', $2, $3, $4, 1, 1) RETURNING id",
+            )
+            .bind(name)
+            .bind(i as i32 + 1)
+            .bind(status)
+            .bind(tmp.join(name).to_string_lossy().to_string())
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+        let hold = databases.hold(ids[2]);
+        let mut watched = HashMap::new();
+        let status = async |i: usize| databases.get(ids[i]).await.unwrap().unwrap().status;
+
+        assert!(!databases.check_for_crashes(&mut watched, true).await, "one look is not enough");
+        assert!(databases.check_for_crashes(&mut watched, true).await);
+        assert_eq!(status(0).await, "error");
+        assert!(!tmp.join("crashed/data/PG_VERSION").exists(), "no new empty database may be created");
+        assert_eq!((status(1).await, status(2).await, status(3).await), ("stopped".into(), "running".into(), "running".into()));
+
+        // It gives up after a few tries, and a stop by the user ends them at once.
+        assert_eq!(watched[&ids[0]].tries.len(), 1);
+        assert!(watched[&ids[0]].next_try.is_some());
+        databases.mark_stopped(ids[0]).await.unwrap();
+        databases.check_for_crashes(&mut watched, true).await;
+        assert!(watched[&ids[0]].next_try.is_none());
+        assert_eq!(status(0).await, "stopped");
+
+        drop(hold);
+        databases.check_for_crashes(&mut watched, true).await;
+        databases.check_for_crashes(&mut watched, true).await;
+        assert_eq!(status(2).await, "error", "watched again once the work is done");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

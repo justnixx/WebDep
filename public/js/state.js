@@ -775,14 +775,17 @@ function restoreButtonIdle(btn, fallbackHtml = '') {
   delete btn.dataset.idleHtml;
 }
 
+/**
+ * The app whose pages are open, or null when it isn't in the list. Never another app instead: what
+ * is saved on the page would go to that one.
+ */
 function getSelectedProject() {
-  const list = state.projects || [];
-  return list.find((p) => p.id === state.selectedProjectId) || list[0] || null;
+  return (state.projects || []).find((p) => p.id === state.selectedProjectId) || null;
 }
 
+/** The database whose pages are open, or null when it isn't in the list. */
 function getSelectedDatabase() {
-  const list = state.databases || [];
-  return list.find((d) => d.id === state.selectedDatabaseId) || list[0] || null;
+  return (state.databases || []).find((d) => d.id === state.selectedDatabaseId) || null;
 }
 
 function getFilesEntityContext() {

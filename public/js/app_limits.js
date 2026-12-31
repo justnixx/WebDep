@@ -100,7 +100,7 @@ async function savePorts(row, tr) {
   const notes = [];
   if (port && port !== Number(row.port)) {
     const res = await api(`${base}/port`, { method: 'PUT', body: { port }, timeoutMs: 600000 });
-    row.port = port;
+    row.port = Number(res?.port) || port;
     if (res && res.linkedAppNeedsRestart) notes.push('Restart the linked app to use the new database port.');
   }
   const wanted = extra ? extra.split(/[\s,]+/).filter(Boolean).join(',') : '';

@@ -1,4 +1,5 @@
 use std::fs;
+use super::limits::{is_time_limit, DeployClock, TimeLimit};
 use std::path::{Path, PathBuf};
 use crate::logs::Logs;
 
@@ -66,17 +67,21 @@ pub async fn run_shell_cmd(
     logs: &Logs,
     project_id: i64,
     dep_id: i64,
+    limit: TimeLimit,
 ) -> Result<(), String> {
     let logs_ref = logs.clone();
-    run_shell_cmd_with_logger(cmd_str, cwd, move |channel, level, line| {
+    run_shell_cmd_with_logger(cmd_str, cwd, Some(limit), move |channel, level, line| {
         logs_ref.add(Some(project_id), Some(dep_id), channel, level, line);
     })
     .await
 }
 
+/// Runs a command in the app's folder. One that takes longer than `limit` is ended together with
+/// everything it started.
 pub async fn run_shell_cmd_with_logger<F>(
     cmd_str: &str,
     cwd: &Path,
+    limit: Option<TimeLimit>,
     log_fn: F,
 ) -> Result<(), String>
 where
@@ -219,7 +224,11 @@ where
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    // Its own process group, so that a time limit reaches the programs it started as well.
+    #[cfg(unix)]
+    cmd.process_group(0);
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let log_ref = &log_fn;
@@ -244,7 +253,21 @@ where
         }
         tail.into_iter().collect::<Vec<_>>().join("\n")
     };
-    let (_, stderr_tail, status) = tokio::join!(out_task, err_task, child.wait());
+    let run = async { tokio::join!(out_task, err_task, child.wait()) };
+    let finished = match &limit {
+        Some(l) => tokio::time::timeout(l.max, run).await.map_err(|_| l.message.clone()),
+        None => Ok(run.await),
+    };
+    let (_, stderr_tail, status) = match finished {
+        Ok(result) => result,
+        Err(message) => {
+            if let Some(pid) = pid {
+                crate::runtime::Runtime::kill_pid_tree(pid).await;
+            }
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await;
+            return Err(message);
+        }
+    };
     let status = status.map_err(|e| e.to_string())?;
 
     if status.success() {
@@ -299,7 +322,7 @@ pub fn effective_install_cmd(dir: &Path, configured: &str) -> Option<String> {
 /// Runs an install command, with the known retries: `npm ci` falls back to `npm install`, and pip
 /// blocked by PEP 668 / Debian-managed packages retries with `--break-system-packages --ignore-installed`.
 /// The failure is logged; the returned error is the command's stderr.
-pub async fn run_install_cmd<F>(cmd: &str, dir: &Path, log_fn: F) -> Result<(), String>
+pub async fn run_install_cmd<F>(cmd: &str, dir: &Path, clock: Option<&DeployClock>, log_fn: F) -> Result<(), String>
 where
     F: Fn(&str, &str, &str) + Send + Sync + Clone,
 {
@@ -313,19 +336,21 @@ where
     }
     let cmd = &cmd;
     log_fn("build", "info", &format!("Running install: {cmd}"));
-    let mut result = run_shell_cmd_with_logger(cmd, dir, log_fn.clone()).await;
-    if let Err(e) = &result {
+    let limit = || clock.map(DeployClock::step);
+    let mut result = run_shell_cmd_with_logger(cmd, dir, limit(), log_fn.clone()).await;
+    // Another try after running out of time would only take as long again.
+    if let Some(e) = result.as_ref().err().filter(|e| !is_time_limit(e)) {
         let pip_blocked = ["externally-managed-environment", "break-system-packages", "uninstall-no-record-file", "RECORD"]
             .iter()
             .any(|s| e.contains(s));
         if cmd.contains("npm ci") && dir.join("package.json").exists() {
             log_fn("build", "warn", "npm ci failed, falling back to npm install...");
-            result = run_shell_cmd_with_logger("npm install", dir, log_fn.clone()).await;
+            result = run_shell_cmd_with_logger("npm install", dir, limit(), log_fn.clone()).await;
         } else if cmd.contains("pip") && pip_blocked {
             let flags = if own_package_folder { "--break-system-packages" } else { "--break-system-packages --ignore-installed" };
             log_fn("build", "warn", &format!("Pip hit Debian system package conflict or PEP 668. Retrying with {flags}..."));
             let retry = format!("{cmd} {flags}");
-            result = run_shell_cmd_with_logger(&retry, dir, log_fn.clone()).await;
+            result = run_shell_cmd_with_logger(&retry, dir, limit(), log_fn.clone()).await;
         }
     }
     if let Err(e) = &result {
@@ -423,7 +448,7 @@ where
     // Logged on the `app` channel: that is what the app's Logs tab shows (deploy logs use `build`).
     let app_log = move |_channel: &str, level: &str, line: &str| log_fn("app", level, line);
     app_log("app", "info", "Reinstalling dependencies before start");
-    run_install_cmd(&cmd, dir, app_log).await
+    run_install_cmd(&cmd, dir, None, app_log).await
 }
 
 pub const NO_INSTALL_MSG: &str =
@@ -449,6 +474,24 @@ pub fn recorded_release_start_cmd(release_dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::with_latest_versions as latest;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_over_its_time_limit_is_ended_with_everything_it_started() {
+        use super::{run_shell_cmd_with_logger, TimeLimit};
+        let dir = std::env::temp_dir().join(format!("webdep-step-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let limit = TimeLimit { max: std::time::Duration::from_millis(700), message: "too long".into() };
+        let started = std::time::Instant::now();
+        // The program in the background would write the file 2 seconds later.
+        let cmd = "(sleep 2; touch survived) & sleep 30";
+        let result = run_shell_cmd_with_logger(cmd, &dir, Some(limit), |_, _, _| {}).await;
+        assert_eq!(result.unwrap_err(), "too long");
+        assert!(started.elapsed().as_secs() < 5);
+        tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+        assert!(!dir.join("survived").exists(), "a program it started kept running");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn ignore_installed_is_dropped_cleanly() {

@@ -801,7 +801,28 @@ window.addEventListener('resize', () => {
 }, { passive: true });
 
 
+/**
+ * Leaves the pages of an app or database that no longer exists. Called after the list was loaded: a
+ * list from the cache may simply be too old to know it, so that one is loaded again first.
+ */
+function leaveMissingEntity(kind, listIsFresh) {
+  if (!state.user || !WEBSITE_WORKSPACE_TABS.has(state.currentView) || state.selectedEntityKind !== kind) return;
+  const isDb = kind === 'database';
+  const id = isDb ? state.selectedDatabaseId : state.selectedProjectId;
+  if (!id || (isDb ? getSelectedDatabase() : getSelectedProject())) return;
+  if (!listIsFresh) {
+    void (isDb ? window.loadDatabases : window.loadProjects)?.(true);
+    return;
+  }
+  if (isDb) state.selectedDatabaseId = null;
+  else state.selectedProjectId = null;
+  toast(`This ${isDb ? 'database' : 'app'} no longer exists, or you don't have access to it.`, 'warning');
+  navigateTo(isDb ? 'databases' : 'projects');
+}
+window.leaveMissingEntity = leaveMissingEntity;
+
 function renderCurrentView() {
+  leaveMissingEntity(state.selectedEntityKind, false);
   state.currentView = guardView(state.currentView);
   // The Settings tab shows the app's editors inline; anywhere else they are pop-ups again.
   if (state.currentView !== 'app-settings') restoreEmbeddedModals();

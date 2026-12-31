@@ -132,6 +132,8 @@ async fn pick_port(state: &AppState, node_id: i64, node_name: &str) -> Result<u1
 
 async fn run_move(state: &AppState, actor: &crate::auth::User, rec: ManagedDatabase, target: crate::cluster::ClusterNode) -> Result<(), String> {
     let id = rec.id;
+    // Stopping and starting it here is no crash.
+    let _hold = state.databases.hold(id);
     let step = |s: &str| set_status(id, "running", s, "", target.id);
 
     // 1. Everything this needs must be in place before anything is touched.

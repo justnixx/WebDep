@@ -447,10 +447,13 @@ pub(crate) async fn update_project_handler(
 
     // Ensure non-conflicting, valid port allocation across all workloads
     if let Some(port) = p.port {
-        let allocated_port = crate::db::allocate_global_unique_port(&state.db, Some(port), port, Some(id), None)
-            .await
-            .map_err(|e| (StatusCode::BAD_REQUEST, format!("Port allocation error: {}", e)))?;
-        p.port = Some(allocated_port);
+        let node_id = match prev.as_ref().and_then(|o| o.node_id) {
+            Some(nid) => nid,
+            None => state.cluster.default_local_node_id().await.unwrap_or(0),
+        };
+        if prev.as_ref().and_then(|o| o.port) != Some(port) {
+            super::ports::require_free_port(&state, node_id, port, crate::cluster::ports::Owner::Project(id)).await?;
+        }
     } else if let Some(ref old_p) = prev {
         if let Some(old_port) = old_p.port {
             p.port = Some(old_port);

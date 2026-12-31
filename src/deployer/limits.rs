@@ -1,0 +1,190 @@
+//! The platform's deployment limits: free disk, time per step, time for the whole deployment, and
+//! how many releases are kept. The panel reads them and sends them along to other servers.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::db::DbPool;
+
+pub const KEEP_SETTING: &str = "default_retention";
+pub const DEFAULT_KEEP: usize = 10;
+
+/// Setting, what it is called on the page, lowest and highest value.
+const RANGES: [(&str, &str, u64, u64); 4] = [
+    ("min_free_mb", "Min free disk", 100, 10_000_000),
+    (KEEP_SETTING, "Releases to keep", 2, 50),
+    ("step_timeout_s", "Step timeout", 30, 86_400),
+    ("deploy_timeout_s", "Deploy timeout", 60, 172_800),
+];
+
+fn parse(key: &str, value: &str) -> Option<u64> {
+    let (.., min, max) = RANGES.iter().find(|(k, ..)| *k == key)?;
+    value.trim().parse().ok().filter(|n| (min..=max).contains(&n))
+}
+
+/// Refuses a value outside its range. Settings that aren't deployment limits always pass.
+pub fn validate(key: &str, value: &str) -> Result<(), String> {
+    match RANGES.iter().find(|(k, ..)| *k == key) {
+        Some((_, label, min, max)) if parse(key, value).is_none() => Err(format!("{label} must be {min} to {max}.")),
+        _ => Ok(()),
+    }
+}
+
+async fn setting(db: &DbPool, key: &str) -> Option<u64> {
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = $1").bind(key).fetch_optional(db).await.ok().flatten();
+    parse(key, &raw?)
+}
+
+/// How many deployments (and their releases) each app keeps.
+pub async fn configured_keep(db: &DbPool) -> usize {
+    setting(db, KEEP_SETTING).await.map_or(DEFAULT_KEEP, |n| n as usize)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeployLimits {
+    pub min_free_mb: u64,
+    pub step_timeout_s: u64,
+    pub deploy_timeout_s: u64,
+}
+
+impl Default for DeployLimits {
+    fn default() -> Self {
+        Self { min_free_mb: 500, step_timeout_s: 900, deploy_timeout_s: 1800 }
+    }
+}
+
+impl DeployLimits {
+    pub async fn load(db: &DbPool) -> Self {
+        let d = Self::default();
+        Self {
+            min_free_mb: setting(db, "min_free_mb").await.unwrap_or(d.min_free_mb),
+            step_timeout_s: setting(db, "step_timeout_s").await.unwrap_or(d.step_timeout_s),
+            deploy_timeout_s: setting(db, "deploy_timeout_s").await.unwrap_or(d.deploy_timeout_s),
+        }
+    }
+
+    fn check_free(&self, free_bytes: Option<u64>) -> Result<(), String> {
+        let Some(free_mb) = free_bytes.map(|b| b / (1024 * 1024)) else { return Ok(()) };
+        if free_mb >= self.min_free_mb {
+            return Ok(());
+        }
+        Err(format!(
+            "Only {free_mb} MB of disk space is free, and deployments need at least {} MB (Min free disk in Settings). Free up space, then deploy again.",
+            self.min_free_mb
+        ))
+    }
+
+    /// Refuses to start when the disk that holds `dir` has too little free space.
+    pub async fn check_disk(&self, dir: &Path) -> Result<(), String> {
+        let dir = dir.to_path_buf();
+        let free = tokio::task::spawn_blocking(move || crate::backups::free_space_bytes(&dir)).await.ok().flatten();
+        self.check_free(free)
+    }
+}
+
+/// Part of every "took too long" message, so callers can tell it from a failed command.
+const STOPPED: &str = "and was stopped. The limit is";
+
+/// Whether an error says that a time limit ended the command.
+pub fn is_time_limit(error: &str) -> bool {
+    error.contains(STOPPED)
+}
+
+/// How long one command may run, and which setting says so.
+#[derive(Debug, Clone)]
+pub struct TimeLimit {
+    pub max: Duration,
+    pub message: String,
+}
+
+/// Counts from the moment a deployment starts working. Waiting in the queue doesn't count.
+#[derive(Debug, Clone, Copy)]
+pub struct DeployClock {
+    limits: DeployLimits,
+    started: Instant,
+}
+
+impl DeployClock {
+    pub fn start(limits: DeployLimits) -> Self {
+        Self { limits, started: Instant::now() }
+    }
+
+    pub fn deadline(&self) -> Instant {
+        self.started + Duration::from_secs(self.limits.deploy_timeout_s)
+    }
+
+    fn whole_message(&self) -> String {
+        format!("The deployment took longer than {} seconds {STOPPED} Deploy timeout in Settings.", self.limits.deploy_timeout_s)
+    }
+
+    /// Fails once the whole deployment took too long.
+    pub fn check(&self) -> Result<(), String> {
+        if Instant::now() < self.deadline() { Ok(()) } else { Err(self.whole_message()) }
+    }
+
+    /// The time the next install or build command gets: the step limit, or what is left of the
+    /// whole deployment when that is less.
+    pub fn step(&self) -> TimeLimit {
+        let step = Duration::from_secs(self.limits.step_timeout_s);
+        let left = self.deadline().saturating_duration_since(Instant::now());
+        if left < step {
+            return TimeLimit { max: left, message: self.whole_message() };
+        }
+        TimeLimit {
+            max: step,
+            message: format!("This step took longer than {} seconds {STOPPED} Step timeout in Settings.", self.limits.step_timeout_s),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_outside_their_range_are_refused() {
+        assert!(validate("step_timeout_s", "900").is_ok());
+        for bad in ["0", "29", "-5", "", "abc", "999999999"] {
+            assert!(validate("step_timeout_s", bad).is_err(), "{bad}");
+        }
+        assert!(validate(KEEP_SETTING, "1").is_err());
+        assert!(validate("panel_theme", "anything").is_ok());
+    }
+
+    #[test]
+    fn a_nearly_full_disk_stops_a_deployment() {
+        let limits = DeployLimits { min_free_mb: 500, ..Default::default() };
+        assert!(limits.check_free(Some(499 * 1024 * 1024)).unwrap_err().contains("499 MB"));
+        assert!(limits.check_free(Some(500 * 1024 * 1024)).is_ok());
+        assert!(limits.check_free(None).is_ok(), "an unknown disk never blocks a deployment");
+    }
+
+    #[test]
+    fn a_step_never_gets_more_time_than_the_deployment_has_left() {
+        let clock = DeployClock::start(DeployLimits { step_timeout_s: 30, deploy_timeout_s: 60, ..Default::default() });
+        assert_eq!(clock.step().max, Duration::from_secs(30));
+        let late = DeployClock { started: Instant::now() - Duration::from_secs(50), ..clock };
+        assert!(late.step().max <= Duration::from_secs(10));
+        assert!(late.step().message.contains("Deploy timeout") && late.check().is_ok());
+        let over = DeployClock { started: Instant::now() - Duration::from_secs(61), ..clock };
+        assert_eq!(over.step().max, Duration::ZERO);
+        assert!(is_time_limit(&over.check().unwrap_err()));
+    }
+
+    #[tokio::test]
+    async fn saved_settings_are_used() {
+        let db = crate::pg_control::test_db::isolated_pool().await;
+        assert_eq!(configured_keep(&db).await, 10);
+        for (key, value) in [("min_free_mb", "1000"), ("step_timeout_s", "45"), (KEEP_SETTING, "3")] {
+            sqlx::query("INSERT INTO settings(key, value) VALUES($1, $2) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+                .bind(key).bind(value).execute(&db).await.unwrap();
+        }
+        assert_eq!(DeployLimits::load(&db).await, DeployLimits { min_free_mb: 1000, step_timeout_s: 45, deploy_timeout_s: 1800 });
+        assert_eq!(configured_keep(&db).await, 3);
+        db.close().await;
+    }
+}

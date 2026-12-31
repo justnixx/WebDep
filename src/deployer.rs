@@ -1,9 +1,9 @@
 pub mod builder;
+pub mod limits;
 pub mod queue;
 pub mod retention;
 pub mod worker;
 
-pub use retention::MAX_DEPLOYMENT_RECORDS;
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Row};
@@ -348,9 +348,9 @@ impl Deployer {
             crate::api::common::trim_app_audit(&self.db, p.id).await;
         }
 
-        // Keep at most the latest 5 deployment records per project and reclaim old storage
+        // Keep only the configured number of deployments per project and reclaim old storage
         // immediately as the new deployment starts.
-        retention::prune_project_deployments(&self.db, p.id, retention::MAX_DEPLOYMENT_RECORDS).await;
+        retention::prune_project_deployments(&self.db, p.id, limits::configured_keep(&self.db).await).await;
 
         if id > 0 {
             if let Ok(mut active) = self.active_projects.lock() {
@@ -464,7 +464,7 @@ impl Deployer {
                     active_map.remove(&pid);
                 }
             }
-            retention::prune_project_deployments(&self.db, pid, retention::MAX_DEPLOYMENT_RECORDS).await;
+            retention::prune_project_deployments(&self.db, pid, limits::configured_keep(&self.db).await).await;
             self.cache.invalidate_project(pid);
         } else {
             self.cache.invalidate_all();

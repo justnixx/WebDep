@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
+use std::time::Instant;
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct CommitInfo {
@@ -44,6 +45,49 @@ pub fn snapshot_local_files(app_dir: &Path, destination_dir: &Path) -> Result<()
     }
     // The app's own code may have put symlinks in app/: never follow them (see fs_safe).
     crate::fs_safe::copy_tree(app_dir, destination_dir, true)
+}
+
+/// Like `Command::output`, but ends the command (and the programs it started) at `deadline`.
+fn output_until(cmd: &mut Command, deadline: Option<Instant>) -> std::io::Result<std::process::Output> {
+    use std::io::Read;
+    let Some(deadline) = deadline else { return cmd.output() };
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    fn reader(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let (out, err) = (reader(child.stdout.take()), reader(child.stderr.take()));
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            #[cfg(unix)]
+            if let Ok(group) = libc::pid_t::try_from(child.id()) {
+                // SAFETY: the child leads its own group and has not been waited for yet.
+                unsafe { libc::kill(-group, libc::SIGKILL) };
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "it was stopped because the deployment took longer than Deploy timeout in Settings allows",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    Ok(std::process::Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
 }
 
 impl Git {
@@ -288,7 +332,7 @@ impl Git {
         Ok(())
     }
 
-    pub fn fetch(repo_dir: &Path, branch: &str, token: Option<&str>) -> Result<(), String> {
+    fn fetch(repo_dir: &Path, branch: &str, token: Option<&str>, deadline: Option<Instant>) -> Result<(), String> {
         Self::ensure_trusted_clone(repo_dir);
         let clean_branch = Self::validate_git_ref(branch)?;
         let target_branch = if clean_branch.is_empty() { "main" } else { &clean_branch };
@@ -297,18 +341,16 @@ impl Git {
             target_branch, target_branch
         );
 
-        let out = Self::git_cmd(token)
+        let out = output_until(Self::git_cmd(token)
             .current_dir(repo_dir)
-            .args(["fetch", "--prune", "--force", "origin", &refspec])
-            .output()
+            .args(["fetch", "--prune", "--force", "origin", &refspec]), deadline)
             .map_err(|e| format!("Failed to run git fetch: {}", e))?;
 
         if !out.status.success() {
             // Fallback: fetch all remote branches (handles repos whose default branch differs or when branch is a tag/SHA)
-            let fallback = Self::git_cmd(token)
+            let fallback = output_until(Self::git_cmd(token)
                 .current_dir(repo_dir)
-                .args(["fetch", "--prune", "--force", "origin"])
-                .output()
+                .args(["fetch", "--prune", "--force", "origin"]), deadline)
                 .map_err(|e| format!("Failed to run git fetch: {}", e))?;
 
             if !fallback.status.success() {
@@ -335,6 +377,17 @@ impl Git {
     /// Clones `repo_url` into `target_dir`, or fetches it when already cloned. `token` is the
     /// app's linked GitHub token (src/git_credentials.rs); `None` pulls anonymously.
     pub fn clone_or_fetch(repo_url: &str, target_dir: &Path, branch: &str, token: Option<&str>) -> Result<(), String> {
+        Self::clone_or_fetch_until(repo_url, target_dir, branch, token, None)
+    }
+
+    /// `clone_or_fetch` that gives up at `deadline`.
+    pub fn clone_or_fetch_until(
+        repo_url: &str,
+        target_dir: &Path,
+        branch: &str,
+        token: Option<&str>,
+        deadline: Option<Instant>,
+    ) -> Result<(), String> {
         Self::validate_git_url(repo_url)?;
         let clean_branch = Self::validate_git_ref(branch)?;
         let url = Self::remote_url(repo_url);
@@ -345,7 +398,7 @@ impl Git {
                 .current_dir(target_dir)
                 .args(["remote", "set-url", "origin", &url])
                 .output();
-            return Self::fetch(target_dir, &clean_branch, token).map_err(|e| Self::friendly_err(&e, token));
+            return Self::fetch(target_dir, &clean_branch, token, deadline).map_err(|e| Self::friendly_err(&e, token));
         }
 
         // Clean any partial non-git directory before cloning
@@ -364,8 +417,7 @@ impl Git {
             if with_branch && !clean_branch.is_empty() {
                 cmd.args(["--branch", &clean_branch]);
             }
-            cmd.args(["--", &url, target])
-                .output()
+            output_until(cmd.args(["--", &url, target]), deadline)
                 .map_err(|e| format!("Failed to run git clone: {}", e))
         };
 
@@ -589,6 +641,19 @@ impl Git {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hanging_git_command_ends_at_the_deadline() {
+        let start = Instant::now();
+        let soon = Some(start + std::time::Duration::from_millis(300));
+        let err = output_until(Command::new("sh").args(["-c", "sleep 20"]), soon).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(start.elapsed().as_secs() < 5);
+        let later = Some(Instant::now() + std::time::Duration::from_secs(20));
+        let out = output_until(Command::new("sh").args(["-c", "echo out; echo err >&2; exit 3"]), later).unwrap();
+        assert_eq!((out.stdout.as_slice(), out.stderr.as_slice(), out.status.code()), (&b"out\n"[..], &b"err\n"[..], Some(3)));
+    }
 
     #[test]
     fn the_default_branch_is_read_from_the_repository() {

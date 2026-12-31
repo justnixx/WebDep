@@ -243,6 +243,19 @@ pub(crate) struct AppPortPayload {
     port: Option<u16>,
 }
 
+/// Refuses a port that anything else uses, asking the node itself when the app runs elsewhere.
+pub(crate) async fn require_free_port(state: &AppState, node_id: i64, port: u16, owner: ports::Owner) -> Result<(), ApiError> {
+    if ports::check_move(&state.db, node_id, port, owner).await.map_err(bad)? {
+        let params = serde_json::json!({ "preferredPort": port, "usedPorts": [] });
+        let answer = state.cluster.call_node(node_id, "node.allocate_free_port", params, std::time::Duration::from_secs(4)).await;
+        // A node that can't be asked right now doesn't block the change.
+        if answer.ok().and_then(|v| v["port"].as_u64()).is_some_and(|free| free != u64::from(port)) {
+            return Err(bad(ports::busy_message(port)));
+        }
+    }
+    Ok(())
+}
+
 /// Moves an app to another port on its node, then refreshes its process, firewall and Caddy
 /// routes the same way saving its settings does.
 pub(crate) async fn set_app_port_handler(
@@ -266,9 +279,7 @@ pub(crate) async fn set_app_port_handler(
             ports::check_assignable(&state.db, node.id, port, Some(id)).await.map_err(bad)?;
             port
         }
-        (Some(port), false) => crate::db::allocate_global_unique_port(&state.db, Some(port), port, Some(id), None)
-            .await
-            .map_err(bad)?,
+        (Some(port), false) => port,
         (None, true) => ports::next_free_port(&state.db, node.id, &current.into_iter().collect::<Vec<_>>())
             .await
             .map_err(internal)?
@@ -278,9 +289,7 @@ pub(crate) async fn set_app_port_handler(
     if Some(target) == current {
         return Ok(Json(prev));
     }
-    if target < ports::MIN_POOL_PORT {
-        return Err(bad(format!("Ports below {} are reserved for the system.", ports::MIN_POOL_PORT)));
-    }
+    require_free_port(&state, node.id, target, ports::Owner::Project(id)).await?;
 
     sqlx::query("UPDATE projects SET port = $1, assigned_port = CASE WHEN assigned_port IS NULL THEN NULL ELSE $1 END WHERE id = $2")
         .bind(i32::from(target))
@@ -439,7 +448,7 @@ pub(crate) async fn set_database_port_handler(
             ports::check_assignable_for(&state.db, node.id, port, ports::Owner::Database(id)).await.map_err(bad)?;
             port
         }
-        (Some(port), false) => crate::db::allocate_global_unique_port(&state.db, Some(port), port, None, Some(id)).await.map_err(bad)?,
+        (Some(port), false) => port,
         (None, true) => ports::next_free_port(&state.db, node.id, &[current])
             .await
             .map_err(internal)?
@@ -449,9 +458,7 @@ pub(crate) async fn set_database_port_handler(
     if target == current {
         return Ok(Json(serde_json::json!({ "ok": true, "port": current })));
     }
-    if target < ports::MIN_POOL_PORT {
-        return Err(bad(format!("Ports below {} are reserved for the system.", ports::MIN_POOL_PORT)));
-    }
+    require_free_port(&state, node.id, target, ports::Owner::Database(id)).await?;
     state.databases.set_port(id, target).await.map_err(internal)?;
     if pooled {
         let _ = sync_ports(&state, &node, vec![current]).await;

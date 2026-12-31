@@ -371,6 +371,11 @@ pub(crate) async fn update_settings_handler(
         }
     }
 
+    for (key, v) in &payload {
+        let text = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+        crate::deployer::limits::validate(key, &text).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    }
+
     let concurrency_key = crate::deployer::queue::CONCURRENCY_SETTING;
     let touches_concurrency = payload.contains_key(concurrency_key);
     if let Some(v) = payload.get(concurrency_key) {

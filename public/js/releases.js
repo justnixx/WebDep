@@ -151,10 +151,10 @@ async function deleteRelease(projectId, releaseId) {
 }
 
 function openCreateReleaseModal() {
-  let p = getSelectedProject();
-  if (!p && state.projects && state.projects.length > 0) {
-    p = state.projects[0];
-    state.selectedProjectId = p.id;
+  const p = getSelectedProject();
+  if (!p && state.projects?.length) {
+    toast('Open the website or service you want a release of first.', 'warning');
+    return;
   }
   if (!p) {
     toast('Please create a website first before creating a release.', 'warning');

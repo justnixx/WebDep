@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::time::{sleep, Duration};
 
+use super::limits::{DeployClock, DeployLimits};
 use super::builder::{merge_copy_dir, record_release_start_cmd, recorded_release_start_cmd, switch_current, run_shell_cmd};
 use super::Deployer;
 use crate::db::now;
@@ -122,6 +123,13 @@ impl Deployer {
 
         // Stage 1: Fetching
         self.update_stage(dep_id, "fetching").await;
+        let limits = DeployLimits::load(&self.db).await;
+        let clock = DeployClock::start(limits);
+        if let Err(e) = limits.check_disk(Path::new(&p.deploy_dir)).await {
+            self.fail_deployment_step(dep_id, p.id, "deployment", &e).await;
+            return;
+        }
+
         let repo_dir = Path::new(&p.deploy_dir).join("repo");
         let local_source = crate::git::is_local_source(&p.repo_url);
         if local_source {
@@ -136,7 +144,7 @@ impl Deployer {
             let token = crate::git_credentials::token_for_project(&self.db, p.id).await;
             // Git blocks its thread: several deployments at once would otherwise freeze the panel.
             let (url, dir, branch) = (p.repo_url.clone(), repo_dir.clone(), p.branch.clone());
-            run_blocking(move || Git::clone_or_fetch(&url, &dir, &branch, token.as_deref())).await
+            run_blocking(move || Git::clone_or_fetch_until(&url, &dir, &branch, token.as_deref(), Some(clock.deadline()))).await
         } {
             self.logs.add(Some(p.id), Some(dep_id), "github", "error", &format!("Git fetch failed: {}", e));
             self.finish_deployment(dep_id, "failed", Some(&e)).await;
@@ -276,7 +284,7 @@ impl Deployer {
                 let log_fn = move |ch: &str, lvl: &str, line: &str| {
                     logs.add(Some(pid), Some(dep_id), ch, lvl, line);
                 };
-                if let Err(e) = super::builder::run_install_cmd(&cmd, &release_dir, log_fn).await {
+                if let Err(e) = super::builder::run_install_cmd(&cmd, &release_dir, Some(&clock), log_fn).await {
                     self.finish_deployment(dep_id, "failed", Some(&e)).await;
                     return;
                 }
@@ -300,10 +308,16 @@ impl Deployer {
         if !effective_build_cmd.trim().is_empty() {
             self.update_stage(dep_id, "building").await;
             self.logs.add(Some(p.id), Some(dep_id), "build", "info", &format!("Running build: {}", effective_build_cmd));
-            if let Err(e) = run_shell_cmd(&effective_build_cmd, &release_dir, &self.logs, p.id, dep_id).await {
+            if let Err(e) = run_shell_cmd(&effective_build_cmd, &release_dir, &self.logs, p.id, dep_id, clock.step()).await {
                 self.fail_deployment_step(dep_id, p.id, "build", &format!("Build failed: {}", e)).await;
                 return;
             }
+        }
+
+        // The last moment to give up: from here on the new version goes live.
+        if let Err(e) = clock.check() {
+            self.fail_deployment_step(dep_id, p.id, "deployment", &e).await;
+            return;
         }
 
         // Stage 5: Deploying (Atomic Symlink Switch)
