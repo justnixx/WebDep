@@ -1,0 +1,488 @@
+//! Moves the panel's own data to a newer PostgreSQL major version.
+//!
+//! An admin asks for it in Platform Settings. The panel then backs its database up, leaves a request
+//! next to the data and restarts: nothing uses the database during startup, so that is when it moves.
+//! `pg_upgrade` copies the data into a new folder and never changes the old one. The row counts of
+//! every table must match before the move is accepted; anything else puts the old folder back.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+use std::time::Duration;
+use tracing::{error, info, warn};
+
+use crate::databases::binaries::{data_major_version, ensure_pg_permissions, make_pg_server_command, PgBinaries};
+use crate::databases::security::{is_process_alive, read_pg_pid, to_clean_path_str};
+use crate::pg_control::{self, ControlPgConfig, ControlPgHandle};
+
+const REQUEST_FILE: &str = "upgrade-request.json";
+const RESULT_FILE: &str = "upgrade-result.json";
+const NEW_DIR: &str = "pgdata-new";
+const OLD_PREFIX: &str = "pgdata-old-";
+/// Room for the new server's own files, on top of a full copy of the data.
+const SPARE_BYTES: u64 = 512 * 1024 * 1024;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Request {
+    to: u32,
+}
+
+/// How the last move ended.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    pub ok: bool,
+    pub from: u32,
+    pub to: u32,
+    pub message: String,
+    pub finished_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    /// False when the panel uses its own `DATABASE_URL`, which it must not touch.
+    pub managed: bool,
+    /// Version that runs the panel's data now.
+    pub version: Option<u32>,
+    /// Newer installed version the data can move to.
+    pub target: Option<u32>,
+    pub last_result: Option<Outcome>,
+    /// Copies of the data from before earlier moves.
+    pub old_copies: Vec<String>,
+}
+
+fn control_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("control-pg")
+}
+
+fn tool(bins: &PgBinaries, name: &str) -> PathBuf {
+    bins.pg_ctl.with_file_name(format!("{name}{}", if cfg!(windows) { ".exe" } else { "" }))
+}
+
+fn old_copies(control: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(control)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with(OLD_PREFIX))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Runs a few programs to ask their version: call it from a thread that may block.
+pub fn status(data_dir: &Path) -> Status {
+    let control = control_dir(data_dir);
+    let managed = !std::env::var("DATABASE_URL").is_ok_and(|v| !v.trim().is_empty());
+    let version = managed.then(|| data_major_version(&control.join("pgdata")).ok().flatten()).flatten();
+    let target = version.and_then(|v| {
+        let newest = PgBinaries::newest_tools().ok()?;
+        let major = newest.major_version()?;
+        (major > v && tool(&newest, "pg_upgrade").is_file()).then_some(major)
+    });
+    let last_result = std::fs::read_to_string(control.join(RESULT_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok());
+    Status { managed, version, target, last_result, old_copies: old_copies(&control) }
+}
+
+/// Asks for the move at the next start of the panel.
+pub fn request(data_dir: &Path, to: u32) -> Result<(), String> {
+    let text = serde_json::to_string(&Request { to }).map_err(|e| e.to_string())?;
+    std::fs::write(control_dir(data_dir).join(REQUEST_FILE), text).map_err(|e| format!("Couldn't save the request: {e}"))
+}
+
+/// Called at every start, before the panel's database is opened. Never stops the panel: a move that
+/// fails leaves the old data in place and is reported in Platform Settings.
+pub async fn run_if_requested(data_dir: &Path) {
+    let control = control_dir(data_dir);
+    recover_interrupted_swap(&control);
+
+    let request_file = control.join(REQUEST_FILE);
+    let Ok(text) = std::fs::read_to_string(&request_file) else { return };
+    // Removed first: a move that breaks the start must not be tried again and again.
+    if let Err(e) = std::fs::remove_file(&request_file) {
+        warn!("Not moving the panel's database: can't remove {}: {e}", request_file.display());
+        return;
+    }
+    let Ok(Request { to }) = serde_json::from_str(&text) else { return };
+    let Ok(Some(from)) = data_major_version(&control.join("pgdata")) else { return };
+    if to <= from {
+        return;
+    }
+
+    info!("Moving the panel's database from PostgreSQL {from} to {to}. The panel opens when this is done.");
+    let bins = PgBinaries::for_major(from).and_then(|old| Ok((old, PgBinaries::for_major(to)?)));
+    let result = match bins {
+        Ok((old, new)) => move_data(&control, &old, &new, from).await,
+        Err(e) => Err(e),
+    };
+    let outcome = match result {
+        Ok(kept) => Outcome {
+            ok: true,
+            from,
+            to,
+            message: format!("Moved to PostgreSQL {to}. The old data is kept in {}.", kept.display()),
+            finished_at: crate::db::now(),
+        },
+        Err(e) => Outcome {
+            ok: false,
+            from,
+            to,
+            message: format!("The panel stays on PostgreSQL {from} and no data was lost. {e}"),
+            finished_at: crate::db::now(),
+        },
+    };
+    if outcome.ok {
+        info!("{}", outcome.message);
+    } else {
+        error!("Couldn't move the panel's database to PostgreSQL {to}. {}", outcome.message);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&outcome) {
+        let _ = std::fs::write(control.join(RESULT_FILE), text);
+    }
+}
+
+/// The server stopped between the two renames of a swap: `pgdata` is missing and the panel would
+/// start with an empty database. Put the old data back.
+fn recover_interrupted_swap(control: &Path) {
+    let pgdata = control.join("pgdata");
+    if pgdata.exists() {
+        return;
+    }
+    let newest = old_copies(control)
+        .into_iter()
+        .map(|n| control.join(n))
+        .max_by_key(|p| std::fs::metadata(p.join("PG_VERSION")).and_then(|m| m.modified()).ok());
+    if let Some(old) = newest {
+        match std::fs::rename(&old, &pgdata) {
+            Ok(()) => warn!("A PostgreSQL move was interrupted: put {} back", old.display()),
+            Err(e) => error!("A PostgreSQL move was interrupted and {} can't be put back: {e}", old.display()),
+        }
+    }
+}
+
+async fn run(prog: &Path, args: &[&str], cfg: &ControlPgConfig, cwd: &Path, limit: Duration) -> Result<Output, String> {
+    let name = prog.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let mut cmd = make_pg_server_command(prog, args);
+    cmd.current_dir(cwd).env("PGPASSWORD", &cfg.password).stdin(Stdio::null()).kill_on_drop(true);
+    match tokio::time::timeout(limit, cmd.output()).await {
+        Ok(Ok(out)) if out.status.success() => Ok(out),
+        Ok(Ok(out)) => {
+            let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout).trim(), String::from_utf8_lossy(&out.stderr).trim());
+            let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            Err(format!("{name} failed: {}", lines[lines.len().saturating_sub(8)..].join(" | ")))
+        }
+        Ok(Err(e)) => Err(format!("{name} couldn't run: {e}")),
+        Err(_) => Err(format!("{name} took too long and was stopped.")),
+    }
+}
+
+/// Rows in every table of the panel's database. Nothing else writes to it during a move.
+async fn row_counts(cfg: &ControlPgConfig) -> Result<BTreeMap<String, i64>, String> {
+    let pool = pg_control::connect(cfg).await.map_err(|e| format!("Couldn't open the database: {e}"))?;
+    let read = async {
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')",
+        )
+        .fetch_all(&pool)
+        .await?;
+        let mut counts = BTreeMap::new();
+        for table in tables {
+            let rows: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}")).fetch_one(&pool).await?;
+            counts.insert(table, rows);
+        }
+        Ok::<_, sqlx::Error>(counts)
+    }
+    .await;
+    pool.close().await;
+    read.map_err(|e| format!("Couldn't count the rows: {e}"))
+}
+
+async fn start(bins: &PgBinaries, cfg: &ControlPgConfig, control: &Path) -> Result<(), String> {
+    pg_control::start_control_pg_if_needed(bins, cfg.port, control, &control.join("pgdata"), &control.join("postgresql.log"))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Stops the server in `pgdata` and makes sure it is gone: its files must not be copied or renamed
+/// while it still writes to them.
+async fn stop(bins: &PgBinaries, cfg: &ControlPgConfig, pgdata: &Path) -> Result<(), String> {
+    ControlPgHandle { pg_ctl: bins.pg_ctl.clone(), pgdata_dir: pgdata.to_path_buf(), port: cfg.port }.stop().await;
+    for _ in 0..300 {
+        if !read_pg_pid(pgdata).is_some_and(is_process_alive) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Err("The running database didn't stop.".to_string())
+}
+
+/// Since version 18 new data has checksums by default, and `pg_upgrade` needs both sides to agree.
+async fn checksum_option(old: &PgBinaries, new_major: u32, cfg: &ControlPgConfig, control: &Path, pgdata: &str) -> Result<Option<&'static str>, String> {
+    let out = run(&tool(old, "pg_controldata"), &["-D", pgdata], cfg, control, Duration::from_secs(30)).await?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    // The label is translated on some systems, so an unknown answer counts as "no checksums".
+    let on = text.lines().any(|l| l.starts_with("Data page checksum version:") && !l.trim_end().ends_with(" 0"));
+    Ok(match (on, new_major >= 18) {
+        (true, _) => Some("--data-checksums"),
+        (false, true) => Some("--no-data-checksums"),
+        (false, false) => None,
+    })
+}
+
+/// Copies the data to `new`'s version, swaps the folders and checks the result. Returns where the
+/// old data is kept. On an error the old data is back in `pgdata`.
+async fn move_data(control: &Path, old: &PgBinaries, new: &PgBinaries, from: u32) -> Result<PathBuf, String> {
+    let control = &std::fs::canonicalize(control).map_err(|e| e.to_string())?;
+    let (pgdata, fresh) = (control.join("pgdata"), control.join(NEW_DIR));
+    let raw = std::fs::read_to_string(control.join("conn.json")).map_err(|e| format!("Can't read conn.json: {e}"))?;
+    let cfg: ControlPgConfig = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    if !tool(new, "pg_upgrade").is_file() {
+        return Err("pg_upgrade isn't installed with the new version.".to_string());
+    }
+    if fresh.exists() {
+        std::fs::remove_dir_all(&fresh).map_err(|e| format!("Can't remove an unfinished copy: {e}"))?;
+    }
+    let needed = crate::monitor::get_path_disk_size_fresh(&pgdata) + SPARE_BYTES;
+    if let Some(free) = crate::backups::free_space_bytes(control).filter(|free| *free < needed) {
+        return Err(format!("Not enough free disk space: {} MB needed, {} MB free.", needed >> 20, free >> 20));
+    }
+
+    start(old, &cfg, control).await?;
+    let before = row_counts(&cfg).await?;
+    stop(old, &cfg, &pgdata).await?;
+
+    if let Err(e) = copy_data(control, old, new, &cfg).await {
+        let _ = std::fs::remove_dir_all(&fresh);
+        return Err(e);
+    }
+
+    let mut kept = control.join(format!("{OLD_PREFIX}{from}"));
+    if kept.exists() {
+        kept = control.join(format!("{OLD_PREFIX}{from}-{}", crate::db::now() / 1000));
+    }
+    std::fs::rename(&pgdata, &kept).map_err(|e| format!("Can't rename the data folder: {e}"))?;
+    if let Err(e) = std::fs::rename(&fresh, &pgdata) {
+        return Err(put_back(&pgdata, &kept, format!("Can't rename the new data folder: {e}")));
+    }
+
+    let checked = async {
+        start(new, &cfg, control).await?;
+        let after = row_counts(&cfg).await?;
+        if after == before {
+            Ok(())
+        } else {
+            Err("The copy didn't have the same rows as the original.".to_string())
+        }
+    }
+    .await;
+    if let Err(e) = checked {
+        if let Err(still_running) = stop(new, &cfg, &pgdata).await {
+            return Err(format!("{e} {still_running} The old data is in {}.", kept.display()));
+        }
+        return Err(put_back(&pgdata, &kept, e));
+    }
+    Ok(kept)
+}
+
+/// Undoes the swap after `reason`, which is returned with what went wrong on the way, if anything.
+fn put_back(pgdata: &Path, kept: &Path, reason: String) -> String {
+    let undo = || {
+        if pgdata.exists() {
+            std::fs::remove_dir_all(pgdata)?;
+        }
+        std::fs::rename(kept, pgdata)
+    };
+    match undo() {
+        Ok(()) => reason,
+        Err(e) => format!("{reason} The old data couldn't be put back ({e}): it is in {}.", kept.display()),
+    }
+}
+
+async fn copy_data(control: &Path, old: &PgBinaries, new: &PgBinaries, cfg: &ControlPgConfig) -> Result<(), String> {
+    let new_major = new.major_version().ok_or("Can't read the new PostgreSQL version.")?;
+    let (pgdata, fresh) = (control.join("pgdata"), control.join(NEW_DIR));
+    let (from_dir, to_dir) = (to_clean_path_str(&pgdata), to_clean_path_str(&fresh));
+    let checksums = checksum_option(old, new_major, cfg, control, &from_dir).await?;
+
+    std::fs::create_dir_all(&fresh).map_err(|e| e.to_string())?;
+    let options: Vec<&str> = checksums.into_iter().collect();
+    pg_control::init_cluster(new, cfg, control, &fresh, &options).await?;
+
+    let (old_bin, new_bin) = (old.pg_ctl.parent(), new.pg_ctl.parent());
+    let (Some(old_bin), Some(new_bin)) = (old_bin.map(to_clean_path_str), new_bin.map(to_clean_path_str)) else {
+        return Err("Can't find the PostgreSQL folders.".to_string());
+    };
+    let ports = [free_port()?, free_port()?].map(|p| p.to_string());
+    let mut args = vec![
+        "-b", &old_bin, "-B", &new_bin, "-d", &from_dir, "-D", &to_dir, "-U", &cfg.user, "-p", &ports[0], "-P", &ports[1],
+    ];
+    if cfg!(unix) {
+        // Socket paths have a short limit, and the data folder can be deep. Only this user may connect.
+        args.extend(["--socketdir", "/tmp"]);
+    }
+    run(&tool(new, "pg_upgrade"), &args, cfg, control, Duration::from_secs(4 * 3600)).await?;
+    // pg_upgrade leaves a script that deletes the old data. Nobody should run it by accident.
+    for script in ["delete_old_cluster.sh", "delete_old_cluster.bat"] {
+        let _ = std::fs::remove_file(control.join(script));
+    }
+    ensure_pg_permissions(control, Some(&fresh));
+    Ok(())
+}
+
+fn free_port() -> Result<u16, String> {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .map_err(|e| format!("No free port: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Panel {
+        root: PathBuf,
+        cfg: ControlPgConfig,
+        old: PgBinaries,
+        new: PgBinaries,
+        from: u32,
+    }
+
+    /// The oldest and newest installed versions. With only one installed the same steps run from
+    /// that version to itself, which `pg_upgrade` allows.
+    fn versions() -> (PgBinaries, PgBinaries) {
+        let mut all: Vec<(u32, PgBinaries)> = PgBinaries::installed()
+            .into_iter()
+            .filter(|b| tool(b, "pg_upgrade").is_file())
+            .filter_map(|b| b.major_version().map(|v| (v, b)))
+            .collect();
+        all.sort_by_key(|(v, _)| *v);
+        (all.first().unwrap().1.clone(), all.last().unwrap().1.clone())
+    }
+
+    async fn panel(name: &str) -> Panel {
+        let root = std::env::temp_dir().join(format!("webdep-pgmove-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let control = root.join("control-pg");
+        std::fs::create_dir_all(control.join("pgdata")).unwrap();
+        let (old, new) = versions();
+        let from = old.major_version().unwrap();
+        println!("moving PostgreSQL {from} to {}", new.major_version().unwrap());
+        let cfg = ControlPgConfig { port: free_port().unwrap(), user: "webdep_core".into(), password: "s3cret".into(), database: "webdep_core".into() };
+        std::fs::write(control.join("conn.json"), serde_json::to_string(&cfg).unwrap()).unwrap();
+        pg_control::init_cluster(&old, &cfg, &control, &control.join("pgdata"), &[]).await.unwrap();
+        start(&old, &cfg, &control).await.unwrap();
+        pg_control::ensure_app_database(&cfg).await.unwrap();
+        let pool = pg_control::connect(&cfg).await.unwrap();
+        pg_control::run_migrations(&pool).await.unwrap();
+        sqlx::query("INSERT INTO settings(key, value) SELECT 'k' || i, 'válue ' || i FROM generate_series(1, 500) i").execute(&pool).await.unwrap();
+        pool.close().await;
+        Panel { root, cfg, old, new, from }
+    }
+
+    impl Panel {
+        fn control(&self) -> PathBuf {
+            self.root.join("control-pg")
+        }
+
+        async fn setting(&self) -> String {
+            let pool = pg_control::connect(&self.cfg).await.unwrap();
+            let v = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'k500'").fetch_one(&pool).await.unwrap();
+            pool.close().await;
+            v
+        }
+
+        async fn end(self, bins: &PgBinaries) {
+            stop(bins, &self.cfg, &self.control().join("pgdata")).await.unwrap();
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[tokio::test]
+    async fn moves_the_data_and_keeps_the_old_copy() {
+        let p = panel("ok").await;
+        let kept = move_data(&p.control(), &p.old, &p.new, p.from).await.expect("the move");
+        assert_eq!(p.setting().await, "válue 500");
+        assert_eq!(data_major_version(&p.control().join("pgdata")).unwrap(), p.new.major_version());
+        assert_eq!(data_major_version(&kept).unwrap(), Some(p.from));
+        assert!(!p.control().join(NEW_DIR).exists() && !p.control().join("delete_old_cluster.sh").exists());
+
+        // The kept copy is complete: it opens with the old version again.
+        stop(&p.new, &p.cfg, &p.control().join("pgdata")).await.unwrap();
+        assert_eq!(put_back(&p.control().join("pgdata"), &kept, String::new()), "");
+        start(&p.old, &p.cfg, &p.control()).await.unwrap();
+        assert_eq!(p.setting().await, "válue 500");
+        let old = p.old.clone();
+        p.end(&old).await;
+    }
+
+    /// The whole way the panel does it. With one version installed there is nothing to move to, and
+    /// the request must be dropped without touching the data.
+    #[tokio::test]
+    async fn a_request_is_carried_out_once_at_the_next_start() {
+        let p = panel("request").await;
+        let to = p.new.major_version().unwrap();
+        request(&p.root, to).unwrap();
+        run_if_requested(&p.root).await;
+        assert!(!p.control().join(REQUEST_FILE).exists());
+
+        let after = status(&p.root);
+        assert_eq!(after.version, Some(to));
+        if to > p.from {
+            let result = after.last_result.expect("a result");
+            assert!(result.ok && result.from == p.from && result.to == to, "{result:?}");
+            assert_eq!(after.old_copies, [format!("{OLD_PREFIX}{}", p.from)]);
+        } else {
+            assert!(after.last_result.is_none() && after.old_copies.is_empty());
+        }
+        start(&p.new, &p.cfg, &p.control()).await.unwrap();
+        assert_eq!(p.setting().await, "válue 500");
+        let new = p.new.clone();
+        p.end(&new).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_move_leaves_the_old_data_running() {
+        let p = panel("fail").await;
+        // A new version whose pg_upgrade stops with an error.
+        let broken = p.root.join("bin");
+        std::fs::create_dir_all(&broken).unwrap();
+        let real = p.new.pg_ctl.parent().unwrap();
+        for entry in std::fs::read_dir(real).unwrap().flatten() {
+            if entry.file_name() != "pg_upgrade" {
+                std::os::unix::fs::symlink(entry.path(), broken.join(entry.file_name())).unwrap();
+            }
+        }
+        std::fs::write(broken.join("pg_upgrade"), "#!/bin/sh\necho 'Your installation contains a problem'\nexit 1\n").unwrap();
+        std::fs::set_permissions(broken.join("pg_upgrade"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let bad = PgBinaries::from_dir(&broken).unwrap();
+
+        let err = move_data(&p.control(), &p.old, &bad, p.from).await.unwrap_err();
+        assert!(err.contains("contains a problem"), "{err}");
+        assert!(old_copies(&p.control()).is_empty() && !p.control().join(NEW_DIR).exists());
+        start(&p.old, &p.cfg, &p.control()).await.unwrap();
+        assert_eq!(p.setting().await, "válue 500");
+        let old = p.old.clone();
+        p.end(&old).await;
+    }
+
+    #[test]
+    fn an_interrupted_swap_is_undone() {
+        let control = std::env::temp_dir().join(format!("webdep-pgmove-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&control);
+        std::fs::create_dir_all(control.join("pgdata-old-16")).unwrap();
+        std::fs::write(control.join("pgdata-old-16/PG_VERSION"), "16\n").unwrap();
+        recover_interrupted_swap(&control);
+        assert_eq!(data_major_version(&control.join("pgdata")).unwrap(), Some(16));
+
+        // A finished move is left alone.
+        std::fs::create_dir_all(control.join("pgdata-old-15")).unwrap();
+        recover_interrupted_swap(&control);
+        assert_eq!(old_copies(&control), ["pgdata-old-15"]);
+        let _ = std::fs::remove_dir_all(&control);
+    }
+}

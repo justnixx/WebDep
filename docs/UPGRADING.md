@@ -27,6 +27,18 @@ nothing and says which version to install. To see the version of the panel's own
 cat data/control-pg/pgdata/PG_VERSION
 ```
 
+### Moving the panel's data to the newer version
+
+Open **Platform Settings › Panel Database** and choose **Move to PostgreSQL …**. WebDep backs the
+database up, restarts, copies the data with `pg_upgrade` and compares the rows of every table. The
+panel is unavailable meanwhile; your apps keep running. It needs free disk space for a second copy.
+
+If any step fails, the panel starts on the old version again and the card says why. After a
+successful move the old data stays in `data/control-pg/pgdata-old-<version>`; delete that folder
+once you are happy with the result.
+
+Databases you created in the panel are not moved. Keep the old PostgreSQL installed for them.
+
 ## Rolling back
 
 1. Stop WebDep.

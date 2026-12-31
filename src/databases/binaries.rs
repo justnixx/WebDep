@@ -27,6 +27,14 @@ impl PgBinaries {
         Self::pick_for_major(Self::installed(), major)
     }
 
+    /// The installed binaries of one major version.
+    pub fn for_major(major: u32) -> Result<Self, String> {
+        Self::installed()
+            .into_iter()
+            .find(|b| b.major_version() == Some(major))
+            .ok_or_else(|| format!("PostgreSQL {major} isn't installed."))
+    }
+
     fn pick_for_major(installed: Vec<Self>, major: u32) -> Result<Self, String> {
         let mut found: Vec<u32> = Vec::new();
         for bins in installed {
@@ -77,7 +85,7 @@ impl PgBinaries {
 
     /// Every installation on this server, in order of preference: `PG_BIN_DIR`, the standard
     /// folders (newest first), then `PATH`.
-    fn installed() -> Vec<Self> {
+    pub(crate) fn installed() -> Vec<Self> {
         let mut dirs: Vec<PathBuf> = Vec::new();
         if let Ok(dir) = std::env::var("PG_BIN_DIR") {
             if !dir.trim().is_empty() {
@@ -143,7 +151,7 @@ fn parse_major_version(text: &str) -> Option<u32> {
 
 /// Major version that created a data folder, or `None` when it holds no data yet. A version file
 /// that is there but can't be read is an error: guessing could start the wrong server.
-fn data_major_version(data_dir: &Path) -> Result<Option<u32>, String> {
+pub fn data_major_version(data_dir: &Path) -> Result<Option<u32>, String> {
     let file = data_dir.join("PG_VERSION");
     match std::fs::read_to_string(&file) {
         Ok(text) => parse_major_version(&text)

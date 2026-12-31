@@ -458,6 +458,56 @@ pub(crate) async fn create_db_backup_handler(
     Ok(Json(file))
 }
 
+async fn postgres_status(state: &AppState) -> Result<crate::pg_upgrade::Status, (StatusCode, String)> {
+    let data_dir = state.cluster.data_dir().to_path_buf();
+    tokio::task::spawn_blocking(move || crate::pg_upgrade::status(&data_dir))
+        .await
+        .map_err(|e| crate::api::common::internal_err(&e))
+}
+
+pub(crate) async fn postgres_status_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<crate::pg_upgrade::Status>, (StatusCode, String)> {
+    verify_admin(&state, &headers).await?;
+    Ok(Json(postgres_status(&state).await?))
+}
+
+/// Backs the panel's database up, then restarts the panel, which moves the data while it starts.
+pub(crate) async fn postgres_upgrade_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = verify_admin(&state, &headers).await?;
+    let status = postgres_status(&state).await?;
+    let (Some(from), Some(to)) = (status.version, status.target) else {
+        return Err((StatusCode::CONFLICT, "There is no newer PostgreSQL version to move to.".into()));
+    };
+    let deploying: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM deployments WHERE status IN ('pending', 'running', 'in_progress', 'queued')")
+            .fetch_one(&state.db)
+            .await
+            .map_err(|e| crate::api::common::internal_err(&e))?;
+    if deploying > 0 {
+        return Err((StatusCode::CONFLICT, "A deployment is running. The panel restarts for this, so wait for it to finish.".into()));
+    }
+    let data_dir = state.cluster.data_dir();
+    let backup = crate::maintenance::backup_now(data_dir, "manual")
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Nothing was changed, because the backup failed: {e}")))?;
+    log_audit(
+        &state,
+        &actor.username,
+        "system.postgres_upgrade",
+        Some("platform"),
+        Some(&format!("Started moving the panel's database from PostgreSQL {from} to {to} (backup: {})", backup.name)),
+    )
+    .await;
+    crate::pg_upgrade::request(data_dir, to).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    crate::updater::restart_service_delayed(600);
+    Ok(Json(serde_json::json!({ "ok": true, "from": from, "to": to, "backup": backup.name })))
+}
+
 pub(crate) async fn download_db_backup_handler(
     State(state): State<AppState>,
     headers: HeaderMap,

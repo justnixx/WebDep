@@ -191,6 +191,8 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/audit/export", get(audit_export_handler))
         .route("/api/system/backups", get(list_db_backups_handler).post(create_db_backup_handler))
         .route("/api/system/backups/:name", get(download_db_backup_handler))
+        .route("/api/system/postgres", get(postgres_status_handler))
+        .route("/api/system/postgres/upgrade", post(postgres_upgrade_handler))
         .route("/api/system/notify-test", post(test_webhook_handler))
         .route("/api/cache/stats", get(cache_stats_handler))
         .route("/api/cache/clear", post(cache_clear_handler))

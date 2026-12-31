@@ -19,6 +19,7 @@ mod maintenance;
 mod monitor;
 mod monitor_net;
 mod pg_control;
+mod pg_upgrade;
 mod projects;
 mod runtime;
 mod static_assets;

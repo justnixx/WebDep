@@ -254,11 +254,65 @@ pub async fn ensure_control_pg_pool(
         }
     }
 
+    crate::pg_upgrade::run_if_requested(data_dir).await;
     ensure_local_pg_with_port(data_dir, None).await
 }
 
+/// Creates an empty cluster in `pgdata_dir` with the panel's user, password and settings.
+/// `options` are passed on to `initdb`.
+pub(crate) async fn init_cluster(
+    bins: &PgBinaries,
+    cfg: &ControlPgConfig,
+    control_dir: &Path,
+    pgdata_dir: &Path,
+    options: &[&str],
+) -> Result<(), String> {
+    let pwfile_path = control_dir.join(".init_pw");
+    tokio::fs::write(&pwfile_path, format!("{}\n", cfg.password)).await.map_err(|e| e.to_string())?;
+    ensure_pg_permissions(control_dir, Some(pgdata_dir));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Owner-only: ensure_pg_permissions above already chowned it to the user initdb runs as.
+        let _ = tokio::fs::set_permissions(&pwfile_path, std::fs::Permissions::from_mode(0o600)).await;
+    }
+
+    let data_arg = to_clean_path_str(pgdata_dir);
+    let pwfile_arg = format!("--pwfile={}", to_clean_path_str(&pwfile_path));
+    let mut args = vec!["-D", &data_arg, "-U", &cfg.user, "--encoding=UTF8", "--auth=scram-sha-256", &pwfile_arg];
+    args.extend(options);
+    let out = make_pg_server_command(&bins.initdb, &args).output().await;
+    let _ = tokio::fs::remove_file(&pwfile_path).await;
+    let out = out.map_err(|e| format!("control-pg initdb couldn't run: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        return Err(format!("control-pg initdb failed: {stdout} {stderr}"));
+    }
+
+    let pg_conf = format!(
+        "\n# WebDep Control-Plane Managed Settings\nlisten_addresses = '127.0.0.1'\nport = {}\nmax_connections = 64\nshared_buffers = 32MB\n",
+        cfg.port
+    );
+    let conf_path = pgdata_dir.join("postgresql.conf");
+    let existing = tokio::fs::read_to_string(&conf_path).await.unwrap_or_default();
+    tokio::fs::write(&conf_path, format!("{existing}{pg_conf}")).await.map_err(|e| e.to_string())?;
+    tokio::fs::write(pgdata_dir.join("pg_hba.conf"), generate_pg_hba("local", "")).await.map_err(|e| e.to_string())?;
+    ensure_pg_permissions(control_dir, Some(pgdata_dir));
+    Ok(())
+}
+
+/// A small pool on the panel's own database.
+pub(crate) async fn connect(cfg: &ControlPgConfig) -> Result<PgPool, sqlx::Error> {
+    PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect_with(make_pg_connect_options("127.0.0.1", cfg.port, &cfg.user, &cfg.password, &cfg.database))
+        .await
+}
+
 /// Starts the control cluster unless a healthy server is already listening on `port`.
-async fn start_control_pg_if_needed(
+pub(crate) async fn start_control_pg_if_needed(
     bins: &PgBinaries,
     port: u16,
     control_dir: &Path,
@@ -310,7 +364,7 @@ async fn start_control_pg_if_needed(
 }
 
 /// Creates the application database if needed, through the `postgres` maintenance database.
-async fn ensure_app_database(cfg: &ControlPgConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub(crate) async fn ensure_app_database(cfg: &ControlPgConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let admin_opts = make_pg_connect_options("127.0.0.1", cfg.port, &cfg.user, &cfg.password, "postgres");
     let admin_pool = PgPoolOptions::new()
         .max_connections(2)
@@ -405,52 +459,7 @@ pub async fn ensure_local_pg_with_port(
     let pgdata_initialized = pgdata_dir.join("PG_VERSION").is_file();
     if !pgdata_initialized {
         tokio::fs::create_dir_all(&pgdata_dir).await?;
-        let pwfile_path = control_dir.join(".init_pw");
-        tokio::fs::write(&pwfile_path, format!("{}\n", cfg.password)).await?;
-        ensure_pg_permissions(&control_dir, Some(&pgdata_dir));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            // Owner-only: ensure_pg_permissions above already chowned it to the user initdb runs as.
-            let _ = tokio::fs::set_permissions(&pwfile_path, std::fs::Permissions::from_mode(0o600)).await;
-        }
-
-        let data_arg = to_clean_path_str(&pgdata_dir);
-        let pw_arg = to_clean_path_str(&pwfile_path);
-        let out = make_pg_server_command(
-            &bins.initdb,
-            &[
-                "-D",
-                &data_arg,
-                "-U",
-                &cfg.user,
-                "--encoding=UTF8",
-                "--auth=scram-sha-256",
-                &format!("--pwfile={}", pw_arg),
-            ],
-        )
-        .output()
-        .await;
-        let _ = tokio::fs::remove_file(&pwfile_path).await;
-
-        let out = out?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            return Err(format!("control-pg initdb failed: {} {}", stdout, stderr).into());
-        }
-
-        let pg_conf = format!(
-            "\n# WebDep Control-Plane Managed Settings\nlisten_addresses = '127.0.0.1'\nport = {}\nmax_connections = 64\nshared_buffers = 32MB\n",
-            cfg.port
-        );
-        let conf_path = pgdata_dir.join("postgresql.conf");
-        let existing = tokio::fs::read_to_string(&conf_path).await.unwrap_or_default();
-        tokio::fs::write(&conf_path, format!("{}{}", existing, pg_conf)).await?;
-
-        let hba = generate_pg_hba("local", "");
-        tokio::fs::write(pgdata_dir.join("pg_hba.conf"), hba).await?;
-        ensure_pg_permissions(&control_dir, Some(&pgdata_dir));
+        init_cluster(&bins, &cfg, &control_dir, &pgdata_dir, &[]).await?;
         info!("Initialized zero-config control PostgreSQL cluster at {} (port {})", pgdata_dir.display(), cfg.port);
     }
 
