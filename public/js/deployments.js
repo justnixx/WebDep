@@ -477,38 +477,81 @@ async function deployProject(projectId, sha = null) {
 }
 
 // Deployment Details Modal
+const isDeploymentActive = (d) => ['running', 'pending', 'in_progress'].includes(d.status);
+/** Goes up each time the dialog opens, so an earlier deployment's late answer is dropped. */
+let detailsTurn = 0;
+
+function renderDeploymentMeta(d) {
+  const status = d.status || '';
+  const statusLabel = status.charAt(0).toUpperCase() + status.slice(1).toLowerCase().replace(/_/g, ' ');
+  const badgeClass = { success: 'badge-success', failed: 'badge-danger' }[status] || 'badge-warning';
+  const stage = isDeploymentActive(d) && d.stage ? ` (${d.stage.replace(/_/g, ' ')})` : '';
+  const seconds = d.started_at ? Math.max(0, Math.round(((d.finished_at || Date.now()) - d.started_at) / 1000)) : null;
+  return `
+    <div class="dep-details-meta-row">
+      <div><strong>Status:</strong> <span class="badge ${badgeClass}">${escapeHtml(statusLabel + stage)}</span></div>
+      <div><strong>Commit:</strong> ${d.sha ? `<span class="sha-pill">${shortSha(d.sha)}</span>` : '--'}</div>
+      <div><strong>Started:</strong> ${formatDate(d.started_at)}</div>
+      <div><strong>Duration:</strong> ${seconds === null ? '--' : `${seconds}s`}</div>
+    </div>
+    ${d.error ? `<div class="dep-details-error">${escapeHtml(d.error)}</div>` : ''}
+  `;
+}
+
+/** Adds the lines that aren't shown yet, and follows them unless the user scrolled up to read. */
+function appendDeploymentLogs(logsDiv, logs, lastId) {
+  const fresh = logs.filter((l) => l.id > lastId);
+  if (!fresh.length) return lastId;
+  const following = lastId === 0 || logsDiv.scrollHeight - logsDiv.scrollTop - logsDiv.clientHeight < 40;
+  if (lastId === 0) logsDiv.innerHTML = '';
+  logsDiv.insertAdjacentHTML('beforeend', fresh.map((l) => formatLogLine(l)).join(''));
+  if (following) logsDiv.scrollTop = logsDiv.scrollHeight;
+  return fresh[fresh.length - 1].id;
+}
+
+/** Shows a deployment's details and log, and keeps both current until it has finished. */
 async function openDeploymentDetails(depId) {
+  const turn = ++detailsTurn;
   const title = document.getElementById('dep-details-title');
   const meta = document.getElementById('dep-details-meta');
   const logsDiv = document.getElementById('dep-details-logs');
+  const note = (text) => { logsDiv.innerHTML = `<span style="color:var(--text-dim)">${escapeHtml(text)}</span>`; };
 
   title.textContent = `Deployment #${depId} Details`;
-  meta.innerHTML = '<span style="color:var(--text-dim)">Loading deployment record</span>';
-  logsDiv.innerHTML = '<span style="color:var(--text-dim)">Fetching logs</span>';
+  setHtmlIfChanged(meta, '<span style="color:var(--text-dim)">Loading deployment record</span>');
+  note('Fetching logs');
   openModal('modal-dep-details');
 
-  try {
-    const data = await api(`/api/deployments/${depId}`);
-    const depStatusLabel = data.status ? data.status.charAt(0).toUpperCase() + data.status.slice(1).toLowerCase().replace(/_/g, ' ') : '';
-    meta.innerHTML = `
-      <div class="dep-details-meta-row">
-        <div><strong>Status:</strong> <span class="badge ${data.status === 'success' ? 'badge-success' : data.status === 'failed' ? 'badge-danger' : 'badge-warning'}">${escapeHtml(depStatusLabel)}</span></div>
-        <div><strong>Commit:</strong> ${data.sha ? `<span class="sha-pill">${shortSha(data.sha)}</span>` : '--'}</div>
-        <div><strong>Started:</strong> ${formatDate(data.started_at)}</div>
-        <div><strong>Duration:</strong> ${data.finished_at && data.started_at ? Math.round((data.finished_at - data.started_at) / 1000) + 's' : '--'}</div>
-      </div>
-      ${data.error_message ? `<div class="dep-details-error">${escapeHtml(data.error_message)}</div>` : ''}
-    `;
+  let lastId = 0;
+  let loaded = false;
+  let wasActive = false;
+  const isOpen = () => turn === detailsTurn && document.getElementById('modal-dep-details').classList.contains('active');
 
-    if (!data.logs || !data.logs.length) {
-      logsDiv.innerHTML = '<span style="color:var(--text-dim)">No log output recorded for this deployment.</span>';
-    } else {
-      logsDiv.innerHTML = data.logs.map((l) => formatLogLine(l)).join('');
-      logsDiv.scrollTop = logsDiv.scrollHeight;
+  const refresh = async () => {
+    let active = true;
+    try {
+      const { deployment, logs } = await api(`/api/deployments/${depId}`, { noCache: true });
+      if (turn !== detailsTurn) return;
+      loaded = true;
+      active = isDeploymentActive(deployment);
+      setHtmlIfChanged(meta, renderDeploymentMeta(deployment));
+      lastId = appendDeploymentLogs(logsDiv, logs || [], lastId);
+      if (!lastId) note(active ? 'Waiting for the first log line' : 'No log output recorded for this deployment.');
+    } catch (err) {
+      if (turn !== detailsTurn) return;
+      // A missed update is tried again; only a first load that fails is shown.
+      if (!loaded) {
+        setHtmlIfChanged(meta, `<span style="color:var(--danger);">${escapeHtml(err.message)}</span>`);
+        note('The log could not be loaded.');
+        return;
+      }
     }
-  } catch (err) {
-    meta.innerHTML = `<span style="color:var(--danger);">${escapeHtml(err.message)}</span>`;
-  }
+    // Once more after it finished: its last lines may be saved just after its status.
+    const again = active || wasActive;
+    wasActive = active;
+    if (again) setTimeout(() => { if (isOpen()) void refresh(); }, 1500);
+  };
+  await refresh();
 }
 
 // Window bindings

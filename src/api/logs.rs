@@ -81,6 +81,9 @@ pub(crate) async fn logs_sse_handler(
         require_current_user(&state, &headers).await?
     };
     let backlog_limit = q.backlog.unwrap_or(200).min(1000);
+    // Listen before reading the saved lines, so none written in between is missed. The page drops
+    // the ones it gets twice by their id.
+    let log_rx = state.logs.subscribe();
     let initial_logs = match q.project {
         Some(pid) => {
             state
@@ -107,7 +110,6 @@ pub(crate) async fn logs_sse_handler(
         None
     };
 
-    let log_rx = state.logs.subscribe();
     let rev_rx = state.auth.subscribe_revocations();
     let rev_state = state.clone();
     let rev_user = actor;

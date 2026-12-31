@@ -195,7 +195,11 @@ async function loadLogsView() {
   try {
     const history = await api(`/api/logs?limit=300&project=${p.id}&channel=app`);
     if (Array.isArray(history)) {
-      state.logLines = history.filter((x) => x.project_id === p.id && x.channel === 'app');
+      const saved = history.filter((x) => x.project_id === p.id && x.channel === 'app');
+      const savedIds = new Set(saved.map((x) => x.id));
+      // Keep what the live stream brought while the history was loading.
+      const live = state.logLines.filter((x) => x.project_id === p.id && !savedIds.has(x.id));
+      state.logLines = [...saved, ...live];
     }
   } catch (_) {}
   renderTerminalLogs();
