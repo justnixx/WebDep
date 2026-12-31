@@ -100,9 +100,9 @@ pub async fn run_if_requested(data_dir: &Path) {
     recover_interrupted_swap(&control);
 
     let request_file = control.join(REQUEST_FILE);
-    let Ok(text) = std::fs::read_to_string(&request_file) else { return };
+    let Ok(text) = tokio::fs::read_to_string(&request_file).await else { return };
     // Removed first: a move that breaks the start must not be tried again and again.
-    if let Err(e) = std::fs::remove_file(&request_file) {
+    if let Err(e) = tokio::fs::remove_file(&request_file).await {
         warn!("Not moving the panel's database: can't remove {}: {e}", request_file.display());
         return;
     }
@@ -140,7 +140,7 @@ pub async fn run_if_requested(data_dir: &Path) {
         error!("Couldn't move the panel's database to PostgreSQL {to}. {}", outcome.message);
     }
     if let Ok(text) = serde_json::to_string_pretty(&outcome) {
-        let _ = std::fs::write(control.join(RESULT_FILE), text);
+        let _ = tokio::fs::write(control.join(RESULT_FILE), text).await;
     }
 }
 
@@ -235,15 +235,15 @@ async fn checksum_option(old: &PgBinaries, new_major: u32, cfg: &ControlPgConfig
 /// Copies the data to `new`'s version, swaps the folders and checks the result. Returns where the
 /// old data is kept. On an error the old data is back in `pgdata`.
 async fn move_data(control: &Path, old: &PgBinaries, new: &PgBinaries, from: u32) -> Result<PathBuf, String> {
-    let control = &std::fs::canonicalize(control).map_err(|e| e.to_string())?;
+    let control = &tokio::fs::canonicalize(control).await.map_err(|e| e.to_string())?;
     let (pgdata, fresh) = (control.join("pgdata"), control.join(NEW_DIR));
-    let raw = std::fs::read_to_string(control.join("conn.json")).map_err(|e| format!("Can't read conn.json: {e}"))?;
+    let raw = tokio::fs::read_to_string(control.join("conn.json")).await.map_err(|e| format!("Can't read conn.json: {e}"))?;
     let cfg: ControlPgConfig = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     if !tool(new, "pg_upgrade").is_file() {
         return Err("pg_upgrade isn't installed with the new version.".to_string());
     }
     if fresh.exists() {
-        std::fs::remove_dir_all(&fresh).map_err(|e| format!("Can't remove an unfinished copy: {e}"))?;
+        tokio::fs::remove_dir_all(&fresh).await.map_err(|e| format!("Can't remove an unfinished copy: {e}"))?;
     }
     let needed = crate::monitor::get_path_disk_size_fresh(&pgdata) + SPARE_BYTES;
     if let Some(free) = crate::backups::free_space_bytes(control).filter(|free| *free < needed) {
@@ -255,7 +255,7 @@ async fn move_data(control: &Path, old: &PgBinaries, new: &PgBinaries, from: u32
     stop(old, &cfg, &pgdata).await?;
 
     if let Err(e) = copy_data(control, old, new, &cfg).await {
-        let _ = std::fs::remove_dir_all(&fresh);
+        let _ = tokio::fs::remove_dir_all(&fresh).await;
         return Err(e);
     }
 
@@ -263,8 +263,8 @@ async fn move_data(control: &Path, old: &PgBinaries, new: &PgBinaries, from: u32
     if kept.exists() {
         kept = control.join(format!("{OLD_PREFIX}{from}-{}", crate::db::now() / 1000));
     }
-    std::fs::rename(&pgdata, &kept).map_err(|e| format!("Can't rename the data folder: {e}"))?;
-    if let Err(e) = std::fs::rename(&fresh, &pgdata) {
+    tokio::fs::rename(&pgdata, &kept).await.map_err(|e| format!("Can't rename the data folder: {e}"))?;
+    if let Err(e) = tokio::fs::rename(&fresh, &pgdata).await {
         return Err(put_back(&pgdata, &kept, format!("Can't rename the new data folder: {e}")));
     }
 
@@ -307,7 +307,7 @@ async fn copy_data(control: &Path, old: &PgBinaries, new: &PgBinaries, cfg: &Con
     let (from_dir, to_dir) = (to_clean_path_str(&pgdata), to_clean_path_str(&fresh));
     let checksums = checksum_option(old, new_major, cfg, control, &from_dir).await?;
 
-    std::fs::create_dir_all(&fresh).map_err(|e| e.to_string())?;
+    tokio::fs::create_dir_all(&fresh).await.map_err(|e| e.to_string())?;
     let options: Vec<&str> = checksums.into_iter().collect();
     pg_control::init_cluster(new, cfg, control, &fresh, &options).await?;
 
@@ -326,7 +326,7 @@ async fn copy_data(control: &Path, old: &PgBinaries, new: &PgBinaries, cfg: &Con
     run(&tool(new, "pg_upgrade"), &args, cfg, control, Duration::from_secs(4 * 3600)).await?;
     // pg_upgrade leaves a script that deletes the old data. Nobody should run it by accident.
     for script in ["delete_old_cluster.sh", "delete_old_cluster.bat"] {
-        let _ = std::fs::remove_file(control.join(script));
+        let _ = tokio::fs::remove_file(control.join(script)).await;
     }
     ensure_pg_permissions(control, Some(&fresh));
     Ok(())
