@@ -9,6 +9,7 @@ import { api, toast } from './api.js';
 import { initCredentialSelect, credentialForCreate, saveCredentialChoice, selectCredentialForRepo } from './git_connections.js';
 import { showGamePicker, hideGamePicker, suggestedPortBase, selectedGame } from './game_picker.js';
 import { gameTypeFor } from './games.js';
+import { fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort } from './create_form.js';
 
 export function setServiceSourceMode(mode) {
   const hiddenInput = document.getElementById('service-source-mode');
@@ -35,8 +36,6 @@ export function setServiceSourceMode(mode) {
     if (branchGroup) branchGroup.style.display = 'none';
     if (infoBox) infoBox.style.display = 'block';
     if (gridRow) gridRow.style.gridTemplateColumns = '1fr';
-    const repoInput = document.getElementById('service-repo');
-    if (repoInput) repoInput.value = '';
   } else {
     if (repoGroup) repoGroup.style.display = 'block';
     if (branchGroup) branchGroup.style.display = 'block';
@@ -90,19 +89,13 @@ export function openAddServiceModal() {
   if (dirEl) dirEl.value = '';
   const repoEl = document.getElementById('service-repo');
   if (repoEl) repoEl.value = '';
-  const branchEl = document.getElementById('service-branch');
-  if (branchEl) {
-    branchEl.value = 'main';
-    branchEl.dataset.touched = '';
-  }
+  resetBranchField('service');
   const instEl = document.getElementById('service-install-cmd');
   if (instEl) instEl.value = '';
   const startEl = document.getElementById('service-start-cmd');
   if (startEl) startEl.value = '';
 
-  const getPort = window.getNextAvailablePort || ((p) => p);
-  const portInput = document.getElementById('service-port');
-  if (portInput) portInput.value = getPort(8000);
+  resetPortField('service-port');
   const domainInput = document.getElementById('service-domain');
   if (domainInput) domainInput.value = '';
   const accessInput = document.getElementById('service-access-mode');
@@ -115,10 +108,9 @@ export function openAddServiceModal() {
   }
 
   applyServicePreset('lavalink');
-  if (window.populateTargetNodeSelect) {
-    window.populateTargetNodeSelect('service-node-id', 'service-node-group', null, false);
-  }
-  void window.refreshSuggestedPort?.('service-port', 'service-node-id', 8000);
+  Promise.resolve(window.populateTargetNodeSelect?.('service-node-id', 'service-node-group', null, false))
+    .catch((err) => console.warn('Could not load target nodes:', err))
+    .finally(() => void refreshSuggestedPort('service-port', 'service-node-id', suggestedPortBase()));
   void initCredentialSelect('service-git-credential');
   openModal('modal-service');
 }
@@ -136,6 +128,15 @@ export function openAddGameModal() {
   if (saveBtn) saveBtn.textContent = 'Create Game Server';
 }
 
+/** Names the presets fill in; any other name was typed and stays. */
+const PRESET_NAMES = ['', 'Lavalink', 'Node.js Service', 'Python Service', 'Queue Worker'];
+
+function fillPresetName(nameInput, name) {
+  if (!nameInput || !PRESET_NAMES.includes(nameInput.value)) return;
+  nameInput.value = name;
+  nameInput.dispatchEvent(new Event('input'));
+}
+
 export function applyServicePreset(preset) {
   const hiddenPreset = document.getElementById('service-preset-type');
   if (hiddenPreset) hiddenPreset.value = preset;
@@ -147,60 +148,42 @@ export function applyServicePreset(preset) {
   const nameInput = document.getElementById('service-name');
   const installInput = document.getElementById('service-install-cmd');
   const startInput = document.getElementById('service-start-cmd');
-  const portInput = document.getElementById('service-port');
-  const isEditing = Boolean(document.getElementById('service-form-id')?.value);
-  const currentPort = portInput ? portInput.value : '';
-  const getPort = window.getNextAvailablePort || ((p) => p);
 
   if (preset === 'game') {
     showGamePicker();
     return;
   }
+  // A name the game catalog filled in goes with the game.
+  if (nameInput && selectedGame() && nameInput.value === selectedGame().name) nameInput.value = '';
   hideGamePicker();
 
   switch (preset) {
     case 'lavalink':
       setServiceSourceMode('manual');
-      if (nameInput) {
-        nameInput.value = 'Lavalink';
-        nameInput.dispatchEvent(new Event('input'));
-      }
+      fillPresetName(nameInput, 'Lavalink');
       if (installInput) installInput.value = '';
       if (startInput) startInput.value = 'java -jar Lavalink.jar';
-      if (portInput) portInput.value = (isEditing && currentPort) ? currentPort : getPort(1112);
       break;
     case 'node-service':
     case 'discord-node':
       setServiceSourceMode('git');
-      if (nameInput) {
-        nameInput.value = 'Node.js Service';
-        nameInput.dispatchEvent(new Event('input'));
-      }
+      fillPresetName(nameInput, 'Node.js Service');
       if (installInput) installInput.value = 'npm ci';
       if (startInput) startInput.value = 'node index.js';
-      if (portInput) portInput.value = (isEditing && currentPort) ? currentPort : getPort(8000);
       break;
     case 'python-service':
     case 'discord-py':
     case 'telegram-py':
       setServiceSourceMode('git');
-      if (nameInput) {
-        nameInput.value = 'Python Service';
-        nameInput.dispatchEvent(new Event('input'));
-      }
+      fillPresetName(nameInput, 'Python Service');
       if (installInput) installInput.value = 'pip install -r requirements.txt --break-system-packages --ignore-installed';
       if (startInput) startInput.value = 'python3 -u main.py';
-      if (portInput) portInput.value = (isEditing && currentPort) ? currentPort : getPort(8000);
       break;
     case 'worker-py':
       setServiceSourceMode('manual');
-      if (nameInput) {
-        nameInput.value = 'Queue Worker';
-        nameInput.dispatchEvent(new Event('input'));
-      }
+      fillPresetName(nameInput, 'Queue Worker');
       if (installInput) installInput.value = 'pip install -r requirements.txt --break-system-packages --ignore-installed';
       if (startInput) startInput.value = 'python3 -u worker.py';
-      if (portInput) portInput.value = (isEditing && currentPort) ? currentPort : getPort(8000);
       break;
     case 'custom':
       if (nameInput && ['Lavalink', 'Node.js Service', 'Python Service', 'Queue Worker'].includes(nameInput.value)) {
@@ -209,7 +192,6 @@ export function applyServicePreset(preset) {
       }
       if (installInput) installInput.value = '';
       if (startInput) startInput.value = '';
-      if (portInput) portInput.value = (isEditing && currentPort) ? currentPort : getPort(8000);
       break;
   }
 }
@@ -236,8 +218,7 @@ export function openEditServiceModal(id) {
   if (nameEl) nameEl.value = p.name || '';
   const slugEl = document.getElementById('service-slug');
   if (slugEl) slugEl.value = p.slug || '';
-  const branchEl = document.getElementById('service-branch');
-  if (branchEl) branchEl.value = p.branch || 'main';
+  resetBranchField('service', p.branch || 'main');
   const repoEl = document.getElementById('service-repo');
   if (repoEl) repoEl.value = p.repo_url === 'local' ? '' : (p.repo_url || '');
   const dirEl = document.getElementById('service-deploy-dir');
@@ -250,9 +231,8 @@ export function openEditServiceModal(id) {
   const isLocal = !p.repo_url || p.repo_url === 'local';
   setServiceSourceMode(isLocal ? 'manual' : 'git');
 
-  const getPort = window.getNextAvailablePort || ((prt) => prt);
   const portInput = document.getElementById('service-port');
-  if (portInput) portInput.value = p.port || getPort(8000);
+  if (portInput) portInput.value = p.port || '';
   const domainInput = document.getElementById('service-domain');
   if (domainInput) domainInput.value = (p.domains && p.domains[0]) || '';
   const accessInput = document.getElementById('service-access-mode');
@@ -280,7 +260,9 @@ export function openEditServiceModal(id) {
 document.querySelectorAll('#service-preset-buttons .preset-chip').forEach((chip) => {
   chip.addEventListener('click', () => {
     const preset = chip.getAttribute('data-service-preset');
-    if (preset) applyServicePreset(preset);
+    if (!preset) return;
+    applyServicePreset(preset);
+    if (!document.getElementById('service-form-id')?.value) void refreshSuggestedPort('service-port', 'service-node-id', suggestedPortBase());
   });
 });
 
@@ -319,6 +301,7 @@ document.getElementById('service-browse-github-repos-btn')?.addEventListener('cl
           selectCredentialForRepo('service-git-credential', selected.credential_id);
           const brEl = document.getElementById('service-branch');
           if (brEl && brEl.dataset.touched !== '1') brEl.value = selected.default_branch || 'main';
+          void lookUpBranches('service');
           const nameEl = document.getElementById('service-name');
           if (nameEl && !nameEl.value) {
             const shortName = selected.full_name.split('/')[1] || selected.full_name;
@@ -331,10 +314,6 @@ document.getElementById('service-browse-github-repos-btn')?.addEventListener('cl
   } catch (err) {
     toast(`Could not load repos: ${err.message}`, 'warning');
   }
-});
-
-document.getElementById('service-branch')?.addEventListener('input', (ev) => {
-  ev.target.dataset.touched = '1';
 });
 
 document.getElementById('save-service-submit-btn')?.addEventListener('click', async (e) => {
@@ -376,14 +355,13 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
   const repoVal = document.getElementById('service-repo')?.value.trim() || '';
   const isManual = sourceMode === 'manual' || !repoVal;
 
-  const getPort = window.getNextAvailablePort || ((p) => p);
   const portVal = document.getElementById('service-port')?.value.trim();
   const domainVal = document.getElementById('service-domain')?.value.trim();
   const accessMode = document.getElementById('service-access-mode')?.value || 'local';
   const allowedIps = document.getElementById('service-allowed-ips')?.value.trim() || '';
   const selectedNodeVal = document.getElementById('service-node-id')?.value;
 
-  const svcPort = portVal ? Number(portVal) : await window.fetchSuggestedPort?.(Number(selectedNodeVal || 0), 8000);
+  const svcPort = portVal ? Number(portVal) : await fetchSuggestedPort(Number(selectedNodeVal || 0), 8000);
   if (!svcPort) return;
 
   const payload = {
@@ -425,6 +403,7 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
     } else {
       const res = await api('/api/projects', { method: 'POST', body: payload });
       targetId = res.project ? res.project.id : res.id;
+      noteChangedPort(payload.port, (res.project || res).port);
       toast(`${projectType === 'game' ? 'Game server' : 'Service'} "${payload.name}" created.`, 'success');
       state.selectedProjectId = targetId;
     }
@@ -464,5 +443,5 @@ window.openEditServiceModal = openEditServiceModal;
 
 
 document.getElementById('service-node-id')?.addEventListener('change', () => {
-  if (!document.getElementById('service-form-id')?.value) void window.refreshSuggestedPort?.('service-port', 'service-node-id', suggestedPortBase());
+  if (!document.getElementById('service-form-id')?.value) void refreshSuggestedPort('service-port', 'service-node-id', suggestedPortBase());
 });

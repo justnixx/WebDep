@@ -165,6 +165,7 @@ pub fn create_router(state: AppState) -> Router {
             "/api/git-credentials",
             get(git_credentials::list_my_credentials_handler).post(git_credentials::create_credential_handler),
         )
+        .route("/api/git/branches", post(git_credentials::repo_branches_handler))
         .route("/api/git-credentials/:id", delete(git_credentials::delete_credential_handler))
         .route(
             "/api/projects/:id/git-access",

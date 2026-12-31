@@ -472,7 +472,7 @@ impl Databases {
         let port = match local_node {
             Some(nid) if crate::cluster::ports::has_pool(&self.db, nid).await => match input.port.filter(|p| *p > 0) {
                 Some(req) => {
-                    crate::cluster::ports::check_assignable(&self.db, nid, req, None).await?;
+                    crate::cluster::ports::check_new(&self.db, nid, req).await?;
                     req
                 }
                 None => crate::cluster::ports::suggest_port(&self.db, nid, first_port).await?.port,

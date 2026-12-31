@@ -164,7 +164,7 @@ pub async fn allocate_global_unique_port(
     }
 
     if let Some(req) = requested {
-        if req > 0 && req < 65535 && !used.contains(&req) && std::net::TcpListener::bind(("127.0.0.1", req)).is_ok() {
+        if req > 0 && req < 65535 && !used.contains(&req) && crate::runtime::Runtime::is_port_free(req) {
             return Ok(req);
         }
     }
@@ -174,7 +174,7 @@ pub async fn allocate_global_unique_port(
         if used.contains(&port) {
             continue;
         }
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        if crate::runtime::Runtime::is_port_free(port) {
             return Ok(port);
         }
     }
@@ -183,7 +183,7 @@ pub async fn allocate_global_unique_port(
         if used.contains(&port) {
             continue;
         }
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        if crate::runtime::Runtime::is_port_free(port) {
             return Ok(port);
         }
     }

@@ -20,7 +20,7 @@ function initWaterPipelineDOM(container, containerId, stages = PIPELINE_STAGES) 
         <div class="water-stage-unit" data-unit-idx="${idx}">
           <div class="water-node-vial" data-vial-idx="${idx}">
             <div class="water-vial-bg"></div>
-            <div class="water-vial-liquid" style="height: 0%;">
+            <div class="water-vial-liquid">
               <div class="water-wave-surface"></div>
             </div>
             <div class="water-vial-content">
@@ -41,7 +41,7 @@ function initWaterPipelineDOM(container, containerId, stages = PIPELINE_STAGES) 
           ${idx < stages.length - 1 ? `
             <div class="water-pipe-segment" data-pipe-idx="${idx}">
               <div class="water-pipe-glass">
-                <div class="water-pipe-liquid" style="width: 0%;">
+                <div class="water-pipe-liquid">
                   <div class="water-pipe-meniscus"></div>
                 </div>
               </div>
@@ -144,7 +144,6 @@ function updateWaterDOM(pipeline) {
         if (pipeLiquid) {
           if (nodes._lastPipeFrac !== 0) {
             pipeLiquid.style.transform = 'scaleX(0)';
-            pipeLiquid.style.width = '0%';
             nodes._lastPipeFrac = 0;
           }
           setClass(pipeLiquid, 'water-pipe-liquid empty', '_lastPipeClass');
@@ -162,7 +161,6 @@ function updateWaterDOM(pipeline) {
         if (pipeLiquid) {
           if (nodes._lastPipeFrac !== 1) {
             pipeLiquid.style.transform = 'scaleX(1)';
-            pipeLiquid.style.width = '100%';
             nodes._lastPipeFrac = 1;
           }
           setClass(pipeLiquid, 'water-pipe-liquid filled', '_lastPipeClass');
@@ -178,7 +176,6 @@ function updateWaterDOM(pipeline) {
               const roundedPFrac = Math.round((pipeWidth / 100) * 1000) / 1000;
               if (nodes._lastPipeFrac !== roundedPFrac) {
                 pipeLiquid.style.transform = `scaleX(${roundedPFrac})`;
-                pipeLiquid.style.width = `${(roundedPFrac * 100).toFixed(1)}%`;
                 nodes._lastPipeFrac = roundedPFrac;
               }
               setClass(pipeLiquid, 'water-pipe-liquid draining', '_lastPipeClass');
@@ -196,7 +193,6 @@ function updateWaterDOM(pipeline) {
             if (pipeLiquid) {
               if (nodes._lastPipeFrac !== 0) {
                 pipeLiquid.style.transform = 'scaleX(0)';
-                pipeLiquid.style.width = '0%';
                 nodes._lastPipeFrac = 0;
               }
               setClass(pipeLiquid, 'water-pipe-liquid empty', '_lastPipeClass');
@@ -252,8 +248,7 @@ function updateWaterDOM(pipeline) {
         setDisplay(num, 'block', '_lastNumDisplay');
         setDisplay(check, 'none', '_lastCheckDisplay');
         setDisplay(cross, 'none', '_lastCrossDisplay');
-        const activeSub = vialHeight >= 99 ? `${s.label}` : 'Filling';
-        setText(sub, activeSub, '_lastSubText');
+        setText(sub, 'In progress', '_lastSubText');
         setClass(sub, 'water-node-sub active', '_lastSubClass');
         setClass(name, 'water-node-name active', '_lastNameClass');
       } else {
@@ -284,7 +279,6 @@ function updateWaterDOM(pipeline) {
         const roundedPFrac = Math.round((pipeWidth / 100) * 1000) / 1000;
         if (nodes._lastPipeFrac !== roundedPFrac) {
           pipeLiquid.style.transform = `scaleX(${roundedPFrac})`;
-          pipeLiquid.style.width = `${(roundedPFrac * 100).toFixed(1)}%`;
           nodes._lastPipeFrac = roundedPFrac;
         }
       }
@@ -294,7 +288,6 @@ function updateWaterDOM(pipeline) {
       const roundedVFrac = Math.round((vialHeight / 100) * 1000) / 1000;
       if (nodes._lastVialFrac !== roundedVFrac) {
         liquid.style.transform = `scaleY(${roundedVFrac})`;
-        liquid.style.height = `${(roundedVFrac * 100).toFixed(1)}%`;
         nodes._lastVialFrac = roundedVFrac;
       }
     }
@@ -359,8 +352,14 @@ function updateWaterDOM(pipeline) {
   }
 }
 
-/** How fast the pipeline fills at most, in stages per second. */
+/** How fast the pipeline fills, in stages per second. */
 const FILL_SPEED = 0.55;
+/** Far behind (several stages finished at once), it speeds up to be there in about this long. */
+const CATCH_UP_SECONDS = 0.8;
+
+function fillSpeed(distance) {
+  return Math.max(FILL_SPEED, Math.abs(distance) / CATCH_UP_SECONDS);
+}
 
 /**
  * How far each deployment (or app without one) had filled when last drawn. The tracks are shared:
@@ -378,7 +377,7 @@ function rememberFill(pipeline) {
 
 /** Moves `from` toward `to` by the time that passed, as if the animation had kept playing. */
 export function advanceFill(from, to, elapsedMs) {
-  const step = (Math.max(0, elapsedMs) / 1000) * FILL_SPEED;
+  const step = (Math.max(0, elapsedMs) / 1000) * fillSpeed(to - from);
   return from <= to ? Math.min(to, from + step) : Math.max(to, from - step);
 }
 
@@ -417,7 +416,7 @@ function startWaterLoop(pipeline) {
     const dt = Math.min(Math.max(elapsedMs / 1000, 0.001), 0.05);
     const diff = pipeline.targetProgress - pipeline.currentProgress;
 
-    const maxSpeed = FILL_SPEED * dt;
+    const maxSpeed = fillSpeed(diff) * dt;
     const factor = 1 - Math.exp(-dt * 4.2);
     const speed = Math.max(0.12 * dt, Math.min(maxSpeed, Math.abs(diff) * factor));
 
@@ -510,11 +509,25 @@ function renderPipelineStages(containerId, currentStage, currentStatus, depId = 
 
   if (currentStatus === 'idle' && !pipeline.isLooping) pipeline.currentProgress = 0;
   updateWaterDOM(pipeline);
+  if (owner) lastDrawn.set(owner, [currentStage, currentStatus, depId, stages]);
   if (Math.abs(pipeline.targetProgress - pipeline.currentProgress) > 0.0008) {
     startWaterLoop(pipeline);
   } else {
     rememberFill(pipeline);
   }
+}
+
+/** What each app's pipeline showed last. */
+const lastDrawn = new Map();
+
+/**
+ * Shows an app's own last pipeline while its page loads, so a shared track never flashes the app
+ * that was open before.
+ */
+function recallPipeline(containerId, owner, stages = PIPELINE_STAGES) {
+  if (!owner || waterPipelines[containerId]?.owner === owner) return;
+  const [stage, status, depId, drawnStages] = lastDrawn.get(owner) || ['idle', 'idle', null, stages];
+  renderPipelineStages(containerId, stage, status, depId, drawnStages, owner);
 }
 
 /** Empties a track the moment Deploy is clicked, before the new deployment has a number. */
@@ -544,5 +557,6 @@ export {
   waterPipelines,
   renderPipelineStages,
   resetWaterPipeline,
+  recallPipeline,
 };
 

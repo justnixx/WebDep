@@ -385,7 +385,22 @@ pub(crate) async fn suggest_port_handler(
         None => state.cluster.default_local_node_id().await.ok_or_else(|| bad("No node is available."))?,
     };
     let node = load_node(&state, node_id).await?;
-    let s = ports::suggest_port(&state.db, node.id, q.base.unwrap_or(3000)).await.map_err(bad)?;
+    let base = q.base.unwrap_or(3000);
+    let mut s = ports::suggest_port(&state.db, node.id, base).await.map_err(bad)?;
+    // Only another node itself knows which ports its programs use: ask it, and go on to the next
+    // port when it says this one is taken. A node that doesn't answer keeps the suggestion.
+    if state.cluster.should_proxy_to_node(Some(node.id)).await.ok().flatten().is_some() {
+        let mut busy = Vec::new();
+        for _ in 0..10 {
+            let params = serde_json::json!({ "preferredPort": s.port, "usedPorts": [] });
+            let answer = state.cluster.call_node(node.id, "node.allocate_free_port", params, std::time::Duration::from_secs(4)).await;
+            match answer.ok().and_then(|v| v["port"].as_u64()) {
+                Some(free) if free != u64::from(s.port) => busy.push(s.port),
+                _ => break,
+            }
+            s = ports::suggest_port_except(&state.db, node.id, base, &busy).await.map_err(bad)?;
+        }
+    }
     Ok(Json(serde_json::json!({ "port": s.port, "source": s.source, "skippedBusy": s.skipped_busy, "nodeName": node.name })))
 }
 

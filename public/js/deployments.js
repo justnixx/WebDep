@@ -33,7 +33,7 @@ export * from './releases.js';
 export * from './backups.js';
 export * from './env_vars.js';
 
-import { waterPipelines, renderPipelineStages, resetWaterPipeline } from './pipeline_engine.js';
+import { waterPipelines, renderPipelineStages, resetWaterPipeline, recallPipeline } from './pipeline_engine.js';
 import { loadAppUsageCards } from './app_usage.js';
 
 // ============================================================================
@@ -281,6 +281,8 @@ async function loadDeploymentsView() {
       ? 'Live resource usage, service lifecycle pipeline, and last 5 deployment records'
       : 'Live resource usage, deployment pipeline, and last 5 deployment records';
   }
+
+  if (p) recallPipeline('main-pipeline-track', `project:${p.id}`);
 
   // Load 4 app usage cards (CPU, RAM, Network Inbound/Outbound graph, Disk) concurrently
   void loadAppUsageCards(p);

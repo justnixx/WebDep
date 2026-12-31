@@ -239,7 +239,7 @@ pub(crate) async fn create_project_handler(
     let allocated_port = if let Some(nid) = pool_node {
         match p.port.filter(|&pt| pt > 0) {
             Some(req) => {
-                crate::cluster::ports::check_assignable(&state.db, nid, req, None)
+                crate::cluster::ports::check_new(&state.db, nid, req)
                     .await
                     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
                 req

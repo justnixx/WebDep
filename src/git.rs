@@ -508,6 +508,44 @@ impl Git {
         list
     }
 
+    /// The repository's default branch and all its branches (default first), read over HTTP(S).
+    pub async fn remote_branches(repo_url: &str, token: Option<&str>) -> Result<(Option<String>, Vec<String>), String> {
+        let url = Self::remote_url(repo_url);
+        Self::validate_git_url(&url)?;
+        let lower = url.to_ascii_lowercase();
+        if !lower.starts_with("https://") && !lower.starts_with("http://") {
+            return Err("Branches can only be looked up for https:// repositories".to_string());
+        }
+        let mut cmd = Self::git_cmd(token);
+        cmd.args(["ls-remote", "--symref", "--", &url, "HEAD", "refs/heads/*"]);
+        let mut cmd = tokio::process::Command::from(cmd);
+        cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
+        let out = tokio::time::timeout(std::time::Duration::from_secs(12), cmd.output())
+            .await
+            .map_err(|_| "The repository took too long to answer".to_string())?
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            let err = Self::sanitize_err(&String::from_utf8_lossy(&out.stderr), token);
+            return Err(Self::friendly_err(&err, token));
+        }
+        Ok(Self::parse_branches(&String::from_utf8_lossy(&out.stdout)))
+    }
+
+    fn parse_branches(ls_remote: &str) -> (Option<String>, Vec<String>) {
+        let mut default = None;
+        let mut branches = Vec::new();
+        for line in ls_remote.lines() {
+            let Some((left, name)) = line.split_once('\t') else { continue };
+            if let Some(target) = left.strip_prefix("ref: refs/heads/").filter(|_| name == "HEAD") {
+                default = Some(target.to_string());
+            } else if let Some(branch) = name.strip_prefix("refs/heads/") {
+                branches.push(branch.to_string());
+            }
+        }
+        branches.sort_by_key(|b| (Some(b) != default.as_ref(), b.clone()));
+        (default, branches)
+    }
+
     pub fn ls_remote(repo_url: &str, branch: &str, token: Option<&str>) -> Result<String, String> {
         Self::validate_git_url(repo_url)?;
         let clean_branch = Self::validate_git_ref(branch)?;
@@ -551,6 +589,22 @@ impl Git {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_branch_is_read_from_the_repository() {
+        let out = "ref: refs/heads/master\tHEAD\naaa\tHEAD\nbbb\trefs/heads/dev\naaa\trefs/heads/master\nccc\trefs/heads/feat/x\n";
+        let (default, branches) = Git::parse_branches(out);
+        assert_eq!(default.as_deref(), Some("master"));
+        assert_eq!(branches, ["master", "dev", "feat/x"]);
+        assert_eq!(Git::parse_branches(""), (None, Vec::new()), "an empty repository has no branches");
+    }
+
+    #[tokio::test]
+    async fn branches_are_never_read_from_this_server() {
+        for url in ["/etc", "file:///srv/app", "ssh://host/x.git", "ext::sh -c id"] {
+            assert!(Git::remote_branches(url, None).await.is_err(), "{url}");
+        }
+    }
 
     #[test]
     fn tokens_never_reach_urls_argv_or_errors() {

@@ -2922,7 +2922,7 @@ pub fn allocate_free_port_on_node(preferred: Option<u16>, used_ports: &[u16]) ->
     let blocked: HashSet<u16> = used_ports.iter().copied().collect();
     if let Some(pref) = preferred {
         if pref >= 1024 && !blocked.contains(&pref)
-            && std::net::TcpListener::bind(("127.0.0.1", pref)).is_ok() {
+            && Runtime::is_port_free(pref) {
                 return Ok(pref);
             }
     }
@@ -2930,7 +2930,7 @@ pub fn allocate_free_port_on_node(preferred: Option<u16>, used_ports: &[u16]) ->
         if blocked.contains(&port) {
             continue;
         }
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        if Runtime::is_port_free(port) {
             return Ok(port);
         }
     }

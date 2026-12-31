@@ -14,6 +14,7 @@ use serde::Serialize;
 use sqlx::Row;
 
 use crate::db::DbPool;
+use crate::runtime::Runtime;
 
 pub const MIN_POOL_PORT: u16 = 1024;
 /// Largest range accepted in one go (keeps the table and firewall sync small).
@@ -441,18 +442,19 @@ pub struct PortSuggestion {
     pub skipped_busy: Vec<u16>,
 }
 
-/// True when nothing on this machine is listening on `port`.
-async fn nothing_listening(port: u16) -> bool {
-    tokio::net::TcpListener::bind(("0.0.0.0", port)).await.is_ok()
-}
-
 /// Picks the port for a new app or database on a node, checking one by one: from the node's open
 /// ports when it has a list (lowest first, skipping ports any app or database holds), otherwise the
 /// first free port from `base`. On this machine a port something already listens on is skipped too.
 pub async fn suggest_port(db: &DbPool, node_id: i64, base: u16) -> Result<PortSuggestion, String> {
+    suggest_port_except(db, node_id, base, &[]).await
+}
+
+/// Same as `suggest_port`, passing over `busy`: ports another node reported as taken there.
+pub async fn suggest_port_except(db: &DbPool, node_id: i64, base: u16, busy: &[u16]) -> Result<PortSuggestion, String> {
     let local = is_local(db, node_id).await;
-    let used = used_anywhere(db).await.map_err(|e| e.to_string())?;
-    let mut skipped_busy = Vec::new();
+    let mut used = used_anywhere(db).await.map_err(|e| e.to_string())?;
+    used.extend(busy);
+    let mut skipped_busy = busy.to_vec();
     if has_pool(db, node_id).await {
         let open: Vec<i32> = sqlx::query_scalar("SELECT port FROM node_ports WHERE node_id = $1 AND is_open ORDER BY port")
             .bind(node_id)
@@ -463,7 +465,7 @@ pub async fn suggest_port(db: &DbPool, node_id: i64, base: u16) -> Result<PortSu
             if used.contains(&port) {
                 continue;
             }
-            if local && !nothing_listening(port).await {
+            if local && !Runtime::is_port_free(port) {
                 skipped_busy.push(port);
                 continue;
             }
@@ -474,7 +476,7 @@ pub async fn suggest_port(db: &DbPool, node_id: i64, base: u16) -> Result<PortSu
     let mut port = base.max(MIN_POOL_PORT);
     while port < u16::MAX {
         if !used.contains(&port) {
-            if !local || nothing_listening(port).await {
+            if !local || Runtime::is_port_free(port) {
                 return Ok(PortSuggestion { port, source: "free", skipped_busy });
             }
             skipped_busy.push(port);
@@ -488,6 +490,15 @@ pub async fn suggest_port(db: &DbPool, node_id: i64, base: u16) -> Result<PortSu
 /// `allow_project` lets an app keep a port it already holds.
 pub async fn check_assignable(db: &DbPool, node_id: i64, port: u16, allow_project: Option<i64>) -> Result<(), String> {
     check_assignable_for(db, node_id, port, allow_project.map_or(Owner::Nobody, Owner::Project)).await
+}
+
+/// `check_assignable` for something new: on this machine no other program may use the port either.
+pub async fn check_new(db: &DbPool, node_id: i64, port: u16) -> Result<(), String> {
+    check_assignable(db, node_id, port, None).await?;
+    if is_local(db, node_id).await && !Runtime::is_port_free(port) {
+        return Err(format!("Port {port} is already used by another program on this machine. Choose another port."));
+    }
+    Ok(())
 }
 
 /// Same as `check_assignable`, for an app or a database that may keep its own port.
@@ -753,6 +764,19 @@ mod tests {
         set_open(&db, node_id, &[9302, 9303], false).await.unwrap();
         let err = suggest_port(&db, node_id, 3000).await.unwrap_err();
         assert!(err.starts_with(NO_FREE_PORT), "{err}");
+    }
+
+    #[tokio::test]
+    async fn ports_used_on_one_address_or_over_udp_are_not_free() {
+        let local = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        assert!(!Runtime::is_port_free(local.local_addr().unwrap().port()), "listening on 127.0.0.1 only");
+        let every = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        assert!(!Runtime::is_port_free(every.local_addr().unwrap().port()), "listening on all addresses");
+        let udp = std::net::UdpSocket::bind(("0.0.0.0", 0)).unwrap();
+        assert!(!Runtime::is_port_free(udp.local_addr().unwrap().port()), "used over UDP");
+        let port = local.local_addr().unwrap().port();
+        drop(local);
+        assert!(Runtime::is_port_free(port), "free again once the program is gone");
     }
 
     #[tokio::test]
