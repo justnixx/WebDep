@@ -78,7 +78,7 @@ pub struct DumpInfo {
 pub async fn create_dump_for(conn: &DbConn, dest: &Path) -> Result<DumpInfo, String> {
     match crate::databases::Engine::from_db(&conn.engine) {
         crate::databases::Engine::Postgres => {
-            let bins = PgBinaries::detect()?;
+            let bins = PgBinaries::newest_tools()?;
             create_dump(&bins, conn, dest).await
         }
         _ => crate::databases::dumps::create(conn, dest).await,
@@ -89,7 +89,7 @@ pub async fn create_dump_for(conn: &DbConn, dest: &Path) -> Result<DumpInfo, Str
 pub async fn restore_dump_for(conn: &DbConn, file: &Path, expected_sha256: &str) -> Result<(), String> {
     match crate::databases::Engine::from_db(&conn.engine) {
         crate::databases::Engine::Postgres => {
-            let bins = PgBinaries::detect()?;
+            let bins = PgBinaries::newest_tools()?;
             restore_dump(&bins, conn, file, expected_sha256).await
         }
         _ => crate::databases::dumps::restore(conn, file, expected_sha256).await,
@@ -164,6 +164,37 @@ AND nspname NOT LIKE 'pg\\_temp\\_%' AND nspname NOT LIKE 'pg\\_toast\\_temp\\_%
 EXECUTE format('DROP SCHEMA %I CASCADE', s); END LOOP; \
 CREATE SCHEMA public; END $wipe$;\n";
 
+/// Copies the SQL from `pg_restore` to `psql`, leaving out the one setting that servers older than
+/// PostgreSQL 17 don't know. `pg_restore` 17 and newer always writes it, and the unknown setting
+/// would undo the whole restore. Only the settings at the top are looked at, never the data.
+async fn copy_dump_sql<R, W>(from: &mut R, to: &mut W) -> std::io::Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncBufReadExt;
+    let mut from = tokio::io::BufReader::new(from);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if from.read_until(b'\n', &mut line).await? == 0 {
+            return Ok(());
+        }
+        let text = line.trim_ascii();
+        if text == b"SET transaction_timeout = 0;" {
+            continue;
+        }
+        to.write_all(&line).await?;
+        let is_header = text.is_empty()
+            || [&b"--"[..], b"SET ", b"SELECT pg_catalog.set_config(", b"\\restrict "].iter().any(|p| text.starts_with(p));
+        if !is_header {
+            break;
+        }
+    }
+    tokio::io::copy_buf(&mut from, to).await?;
+    Ok(())
+}
+
 /// Replaces the database's contents with the dump, all or nothing.
 pub async fn restore_dump(bins: &PgBinaries, conn: &DbConn, file: &Path, expected_sha256: &str) -> Result<(), String> {
     let psql = bins.psql.clone();
@@ -215,7 +246,7 @@ pub async fn restore_dump(bins: &PgBinaries, conn: &DbConn, file: &Path, expecte
     let feed = async {
         sql_in.write_all(b"BEGIN;\n").await?;
         sql_in.write_all(WIPE_SQL.as_bytes()).await?;
-        tokio::io::copy(&mut rest_out, &mut sql_in).await?;
+        copy_dump_sql(&mut rest_out, &mut sql_in).await?;
         Ok::<_, std::io::Error>(sql_in)
     };
     let fed = feed.await;
@@ -339,6 +370,17 @@ mod tests {
         let t = tail(long.as_bytes());
         assert!(t.ends_with("the reason") && t.len() <= 500);
         assert_eq!(tail("  short  ".as_bytes()), "short");
+    }
+
+    #[tokio::test]
+    async fn restores_drop_only_the_setting_old_servers_do_not_know() {
+        let dump = b"--\n-- PostgreSQL database dump\n--\n\n\\restrict abc\n\nSET lock_timeout = 0;\nSET transaction_timeout = 0;\nSET row_security = off;\n\nCOPY public.t (v) FROM stdin;\nSET transaction_timeout = 0;\n\\.\n";
+        let mut out = Vec::new();
+        copy_dump_sql(&mut &dump[..], &mut out).await.unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.matches("transaction_timeout").count(), 1, "the row that looks like the setting stays: {text}");
+        assert!(text.contains("SET lock_timeout = 0;\nSET row_security = off;\n"));
+        assert!(text.ends_with("FROM stdin;\nSET transaction_timeout = 0;\n\\.\n"));
     }
 
     #[test]

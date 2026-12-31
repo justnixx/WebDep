@@ -871,8 +871,8 @@ async fn start_postgres_engine(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Se
     let (db_name, db_user, db_pass) = (spec.db_name.as_str(), spec.db_user.as_str(), spec.db_password.as_str());
     let (is_superuser, access_mode, allowed_ips) = (spec.is_superuser, spec.access_mode.as_str(), spec.allowed_ips.as_str());
 
-    let pg_bins = PgBinaries::detect()?;
     let data_dir = db_dir.join("data");
+    let pg_bins = PgBinaries::detect_for(&data_dir)?;
     let log_file = db_dir.join("postgresql.log");
 
     log("info", &format!("[DB #{}] Preparing isolated sandbox for '{}' on port {}...", id, db_name, port));
@@ -1085,7 +1085,8 @@ pub async fn stop_engine(engine: &str, db_dir: &Path, port: u16) {
 
 async fn stop_postgres_engine(db_dir: &Path, port: u16) {
     let data_dir = db_dir.join("data");
-    if let Ok(pg_bins) = PgBinaries::detect() {
+    // Any version can stop a server (it only signals the process), so fall back to the default one.
+    if let Ok(pg_bins) = PgBinaries::detect_for(&data_dir).or_else(|_| PgBinaries::detect()) {
         let data_str = to_clean_path_str(&data_dir);
         let mut stop_cmd = make_isolated_pg_command(&pg_bins.pg_ctl, &["-D", &data_str, "-m", "fast", "stop"], db_dir);
         stop_cmd.stdin(std::process::Stdio::null());

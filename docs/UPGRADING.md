@@ -14,6 +14,19 @@ Update every VPS together (**Admin Panel › Nodes › Update Fleet**). A worker
 version shows **Update needed**; commands it doesn't understand fail with a message telling you
 to update it instead of failing silently.
 
+## Installing a newer PostgreSQL
+
+PostgreSQL only opens data created by the same major version. WebDep reads the version of each
+database (the panel's own and the ones you created) and starts it with the matching PostgreSQL, so
+you can install a newer version next to the old one. New databases use the newest version.
+
+Keep the old version installed while any database still uses it. If it is missing, WebDep changes
+nothing and says which version to install. To see the version of the panel's own data:
+
+```bash
+cat data/control-pg/pgdata/PG_VERSION
+```
+
 ## Rolling back
 
 1. Stop WebDep.

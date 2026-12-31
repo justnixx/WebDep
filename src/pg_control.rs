@@ -184,7 +184,6 @@ pub fn prune_pre_upgrade_dumps(dir: &Path, keep: usize) {
 /// that runs and fails stops the upgrade (set `WEBDEP_SKIP_DB_BACKUP=1` to override).
 async fn backup_before_migrate(
     pool: &PgPool,
-    bins: &PgBinaries,
     cfg: &ControlPgConfig,
     data_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -197,7 +196,8 @@ async fn backup_before_migrate(
         return Ok(());
     }
     let ext = if cfg!(windows) { ".exe" } else { "" };
-    let pg_dump = bins.psql.with_file_name(format!("pg_dump{ext}"));
+    let tools = PgBinaries::newest_tools()?;
+    let pg_dump = tools.psql.with_file_name(format!("pg_dump{ext}"));
     if !pg_dump.is_file() {
         warn!("pg_dump not found next to psql; upgrading the control database without a backup");
         return Ok(());
@@ -343,24 +343,36 @@ async fn wait_for_pg_exit(port: u16, pgdata_dir: &Path, max_wait_ms: u64) {
     }
 }
 
+/// The PostgreSQL version that matches the panel's own data.
+async fn control_pg_binaries(pgdata_dir: &Path) -> Result<PgBinaries, std::io::Error> {
+    let not_found = |message: String| std::io::Error::new(std::io::ErrorKind::NotFound, message);
+    let default = PgBinaries::detect().map_err(|e| {
+        not_found(format!(
+            "{e}. WebDep now stores its data in PostgreSQL. Install it by re-running the installer \
+             (curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- --dir <your WebDep folder>), \
+             or set DATABASE_URL to an existing PostgreSQL server."
+        ))
+    })?;
+    match PgBinaries::detect_for(pgdata_dir) {
+        Ok(bins) => Ok(bins),
+        // The right version was uninstalled while its server kept running: the panel can still use
+        // that server, but it won't start again once stopped.
+        Err(e) if read_pg_pid(pgdata_dir).is_some_and(is_process_alive) => {
+            warn!("The panel's database is running, but it won't start again after a reboot. {e}");
+            Ok(default)
+        }
+        Err(e) => Err(not_found(format!("The panel's database can't start. {e}"))),
+    }
+}
+
 pub async fn ensure_local_pg_with_port(
     data_dir: &Path,
     forced_port: Option<u16>,
 ) -> Result<(PgPool, Option<ControlPgHandle>), Box<dyn std::error::Error + Send + Sync>> {
-    let bins = PgBinaries::detect().map_err(|e| {
-        std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!(
-                "{}. WebDep now stores its data in PostgreSQL. Install it by re-running the installer \
-                 (curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- --dir <your WebDep folder>), \
-                 or set DATABASE_URL to an existing PostgreSQL server.",
-                e
-            ),
-        )
-    })?;
-
     let control_dir = data_dir.join("control-pg");
     let pgdata_dir = control_dir.join("pgdata");
+    let bins = control_pg_binaries(&pgdata_dir).await?;
+
     let conn_json_path = control_dir.join("conn.json");
     let log_file = control_dir.join("postgresql.log");
     tokio::fs::create_dir_all(&control_dir).await?;
@@ -460,7 +472,7 @@ pub async fn ensure_local_pg_with_port(
         .connect_with(app_opts)
         .await?;
 
-    backup_before_migrate(&pool, &bins, &cfg, data_dir).await?;
+    backup_before_migrate(&pool, &cfg, data_dir).await?;
     run_migrations(&pool).await?;
 
     let handle = ControlPgHandle {

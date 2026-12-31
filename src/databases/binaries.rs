@@ -9,86 +9,111 @@ pub struct PgBinaries {
 }
 
 impl PgBinaries {
+    /// The installation used to create new databases: `PG_BIN_DIR` when set, else the newest one.
+    /// For a data folder that already exists use [`PgBinaries::detect_for`].
     pub fn detect() -> Result<Self, String> {
-        // 1. Check explicit environment override
-        if let Ok(dir_str) = std::env::var("PG_BIN_DIR") {
-            let dir = PathBuf::from(dir_str);
-            if let Some(bins) = Self::from_dir(&dir) {
-                return Ok(bins);
+        Self::installed().into_iter().next().ok_or_else(|| {
+            "PostgreSQL binaries (pg_ctl, initdb) were not found on this system. Please install PostgreSQL (e.g. 'sudo apt install -y postgresql postgresql-contrib' on Ubuntu/Debian) or set the PG_BIN_DIR environment variable.".to_string()
+        })
+    }
+
+    /// The installation that can open `data_dir`. PostgreSQL only starts on data created by the
+    /// same major version, so installing a newer one must not change what runs existing data.
+    /// A folder without data yet gets [`PgBinaries::detect`].
+    pub fn detect_for(data_dir: &Path) -> Result<Self, String> {
+        let Some(major) = data_major_version(data_dir)? else {
+            return Self::detect();
+        };
+        Self::pick_for_major(Self::installed(), major)
+    }
+
+    fn pick_for_major(installed: Vec<Self>, major: u32) -> Result<Self, String> {
+        let mut found: Vec<u32> = Vec::new();
+        for bins in installed {
+            match bins.major_version() {
+                Some(v) if v == major => return Ok(bins),
+                Some(v) if !found.contains(&v) => found.push(v),
+                _ => {}
             }
         }
+        let have = if found.is_empty() {
+            "no PostgreSQL server is installed".to_string()
+        } else {
+            let list: Vec<String> = found.iter().map(u32::to_string).collect();
+            format!("only version {} is installed", list.join(", "))
+        };
+        Err(format!(
+            "This data was created by PostgreSQL {major}, but {have}. The data is safe and was not changed. \
+             Install PostgreSQL {major} again next to the other version (on Ubuntu/Debian: sudo apt install postgresql-{major}), \
+             or set PG_BIN_DIR to the folder that holds its pg_ctl."
+        ))
+    }
 
-        // 2. Windows standard paths
+    /// The newest installed client tools. `pg_dump` can read servers of its own version or older,
+    /// and `pg_restore` can read backups made by its own version or older, so the newest always fits.
+    pub fn newest_tools() -> Result<Self, String> {
+        let first = Self::detect()?;
+        let newest = Self::installed()
+            .into_iter()
+            .filter(|b| b.psql.is_file())
+            .filter_map(|b| b.major_version().map(|v| (v, b)))
+            // The first of equal versions wins, so PG_BIN_DIR keeps its priority.
+            .reduce(|best, next| if next.0 > best.0 { next } else { best });
+        Ok(newest.map_or(first, |(_, b)| b))
+    }
+
+    /// Major version of these binaries (`pg_ctl --version`).
+    pub fn major_version(&self) -> Option<u32> {
+        let mut cmd = std::process::Command::new(&self.pg_ctl);
+        cmd.arg("--version").stdin(std::process::Stdio::null());
         #[cfg(windows)]
         {
-            let base_dirs = [
-                PathBuf::from(r"C:\Program Files\PostgreSQL"),
-                PathBuf::from(r"C:\Program Files (x86)\PostgreSQL"),
-            ];
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let out = cmd.output().ok()?;
+        parse_major_version(&String::from_utf8_lossy(&out.stdout))
+    }
 
-            for base in &base_dirs {
-                if let Ok(entries) = std::fs::read_dir(base) {
-                    let mut versions: Vec<PathBuf> = entries
-                        .flatten()
-                        .map(|e| e.path())
-                        .filter(|p| p.is_dir())
-                        .collect();
-                    versions.sort_by(|a, b| b.cmp(a));
-
-                    for ver_dir in versions {
-                        let bin_dir = ver_dir.join("bin");
-                        if let Some(bins) = Self::from_dir(&bin_dir) {
-                            return Ok(bins);
-                        }
-                    }
-                }
+    /// Every installation on this server, in order of preference: `PG_BIN_DIR`, the standard
+    /// folders (newest first), then `PATH`.
+    fn installed() -> Vec<Self> {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Ok(dir) = std::env::var("PG_BIN_DIR") {
+            if !dir.trim().is_empty() {
+                dirs.push(PathBuf::from(dir.trim()));
             }
         }
 
-        // 3. Linux / Unix standard paths
+        #[cfg(windows)]
+        for base in [r"C:\Program Files\PostgreSQL", r"C:\Program Files (x86)\PostgreSQL"] {
+            if let Ok(entries) = std::fs::read_dir(base) {
+                let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+                versions.sort_by(|a, b| b.cmp(a));
+                dirs.extend(versions.into_iter().map(|v| v.join("bin")));
+            }
+        }
+
         #[cfg(unix)]
         {
-            let unix_dirs = [
-                "/usr/lib/postgresql/18/bin",
-                "/usr/lib/postgresql/17/bin",
-                "/usr/lib/postgresql/16/bin",
-                "/usr/lib/postgresql/15/bin",
-                "/usr/lib/postgresql/14/bin",
-                "/usr/lib/postgresql/13/bin",
-                "/usr/lib/postgresql/12/bin",
-                "/usr/pgsql-18/bin",
-                "/usr/pgsql-17/bin",
-                "/usr/pgsql-16/bin",
-                "/usr/pgsql-15/bin",
-                "/usr/pgsql-14/bin",
-                "/opt/homebrew/opt/postgresql@16/bin",
-                "/opt/homebrew/opt/postgresql@15/bin",
-                "/opt/homebrew/bin",
-                "/usr/local/pgsql/bin",
-                "/usr/local/bin",
-                "/usr/bin",
-            ];
-
-            for d in &unix_dirs {
-                let path = PathBuf::from(d);
-                if let Some(bins) = Self::from_dir(&path) {
-                    return Ok(bins);
-                }
+            const VERSIONS: std::ops::RangeInclusive<u32> = 12..=30;
+            dirs.extend(VERSIONS.rev().map(|v| PathBuf::from(format!("/usr/lib/postgresql/{v}/bin"))));
+            dirs.extend(VERSIONS.rev().map(|v| PathBuf::from(format!("/usr/pgsql-{v}/bin"))));
+            for brew in ["/opt/homebrew", "/usr/local"] {
+                dirs.extend(VERSIONS.rev().map(|v| PathBuf::from(format!("{brew}/opt/postgresql@{v}/bin"))));
             }
+            dirs.extend(["/opt/homebrew/bin", "/usr/local/pgsql/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
         }
 
-        // 4. Try PATH lookup
-        if let Ok(path_var) = std::env::var("PATH") {
-            let separator = if cfg!(windows) { ';' } else { ':' };
-            for part in path_var.split(separator) {
-                let dir = PathBuf::from(part.trim());
-                if let Some(bins) = Self::from_dir(&dir) {
-                    return Ok(bins);
-                }
-            }
+        if let Some(path_var) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&path_var));
         }
 
-        Err("PostgreSQL binaries (pg_ctl, initdb) were not found on this system. Please install PostgreSQL (e.g. 'sudo apt install -y postgresql postgresql-contrib' on Ubuntu/Debian) or set the PG_BIN_DIR environment variable.".to_string())
+        let mut seen = std::collections::HashSet::new();
+        dirs.into_iter()
+            .filter(|d| seen.insert(d.clone()))
+            .filter_map(|d| Self::from_dir(&d))
+            .collect()
     }
 
     pub fn from_dir(dir: &Path) -> Option<Self> {
@@ -106,6 +131,31 @@ impl PgBinaries {
         } else {
             None
         }
+    }
+}
+
+/// First number of a version text such as `pg_ctl (PostgreSQL) 16.4 (Ubuntu ...)`.
+fn parse_major_version(text: &str) -> Option<u32> {
+    let version = text.split_whitespace().find(|w| w.starts_with(|c: char| c.is_ascii_digit()))?;
+    let digits: String = version.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// Major version that created a data folder, or `None` when it holds no data yet. A version file
+/// that is there but can't be read is an error: guessing could start the wrong server.
+fn data_major_version(data_dir: &Path) -> Result<Option<u32>, String> {
+    let file = data_dir.join("PG_VERSION");
+    match std::fs::read_to_string(&file) {
+        Ok(text) => parse_major_version(&text)
+            .map(Some)
+            .ok_or_else(|| format!("{} doesn't hold a PostgreSQL version", file.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // The panel can run as a user that can't read the folder; `None` keeps the old behaviour.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            tracing::warn!("Can't read {}: {e}. Using the default PostgreSQL version.", file.display());
+            Ok(None)
+        }
+        Err(e) => Err(format!("Can't read {}: {e}", file.display())),
     }
 }
 
@@ -279,6 +329,50 @@ pub fn ensure_parent_traverse_permissions(_path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_major_versions() {
+        assert_eq!(parse_major_version("pg_ctl (PostgreSQL) 16.4 (Ubuntu 16.4-1.pgdg24.04+1)"), Some(16));
+        assert_eq!(parse_major_version("pg_ctl (PostgreSQL) 18beta1"), Some(18));
+        assert_eq!(parse_major_version("18\n"), Some(18));
+        assert_eq!(parse_major_version("not a version"), None);
+    }
+
+    #[cfg(unix)]
+    fn fake_install(root: &Path, major: u32) -> PgBinaries {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = root.join(major.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["pg_ctl", "initdb", "psql"] {
+            let file = dir.join(name);
+            std::fs::write(&file, format!("#!/bin/sh\necho '{name} (PostgreSQL) {major}.1'\n")).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        PgBinaries::from_dir(&dir).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn existing_data_keeps_its_own_postgres_version() {
+        let root = std::env::temp_dir().join(format!("webdep-pg-versions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (v18, v16) = (fake_install(&root, 18), fake_install(&root, 16));
+        let both = || vec![v18.clone(), v16.clone()];
+
+        assert_eq!(PgBinaries::pick_for_major(both(), 16).unwrap().pg_ctl, v16.pg_ctl);
+        assert_eq!(PgBinaries::pick_for_major(both(), 18).unwrap().pg_ctl, v18.pg_ctl);
+        let err = PgBinaries::pick_for_major(vec![v18.clone()], 16).unwrap_err();
+        assert!(err.contains("created by PostgreSQL 16") && err.contains("only version 18") && err.contains("postgresql-16"), "{err}");
+
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        assert_eq!(data_major_version(&data).unwrap(), None, "no data yet");
+        std::fs::write(data.join("PG_VERSION"), "16\n").unwrap();
+        assert_eq!(data_major_version(&data).unwrap(), Some(16));
+        std::fs::write(data.join("PG_VERSION"), "").unwrap();
+        assert!(data_major_version(&data).is_err(), "an unreadable version is not treated as new data");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn normalize_lexical_path_strips_curdir_and_resolves_parentdir() {
