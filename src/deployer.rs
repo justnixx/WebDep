@@ -425,6 +425,15 @@ impl Deployer {
             (Some(message), "failed") => ("cancelled", Some(message.as_str())),
             _ => (status, error),
         };
+        // Before the deployment counts as finished, so its release is never seen as usable.
+        if status != "success" {
+            let _ = sqlx::query(
+                "UPDATE releases SET status = 'failed' WHERE deployment_id = $1 AND status != 'succeeded'",
+            )
+            .bind(dep_id)
+            .execute(&self.db)
+            .await;
+        }
         let _ = sqlx::query(
             "UPDATE deployments SET status = $1, error = $2, finished_at = $3 WHERE id = $4",
         )
@@ -434,15 +443,6 @@ impl Deployer {
         .bind(dep_id)
         .execute(&self.db)
         .await;
-
-        if status != "success" {
-            let _ = sqlx::query(
-                "UPDATE releases SET status = 'failed' WHERE deployment_id = $1 AND status != 'succeeded'",
-            )
-            .bind(dep_id)
-            .execute(&self.db)
-            .await;
-        }
 
         let (project_id, prev_stage, kind, actor, target_name) = sqlx::query_as::<_, (i64, String, String, String, Option<String>)>(
             "SELECT d.project_id, d.stage, d.kind, d.actor, p.name \
