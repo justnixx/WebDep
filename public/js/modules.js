@@ -70,6 +70,8 @@ export async function loadModulesView(force = false) {
     }
   } catch (err) {
     console.warn('Failed loading VPS modules:', err);
+    const wrap = document.getElementById('modules-matrix-container');
+    if (wrap && !modulesData) setHtmlIfChanged(wrap, `<div class="load-error">Could not load the modules: ${escapeHtml(err.message)}</div>`);
   }
 }
 

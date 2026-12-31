@@ -4,6 +4,7 @@
  */
 
 import { icon } from './icons.js';
+import { appStack } from './app_stack.js';
 import { engineMeta } from './db_engines.js';
 import { loadAccountsView, syncSidebarMode, guardView } from './accounts.js';
 import { databaseScope } from './permissions.js';
@@ -554,7 +555,7 @@ function renderWebsiteWorkspaceHeader() {
   const effectivePid = p.app_pid || p.status?.pid || resItem?.pid;
   const diskStr = p.diskFormatted || p.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted || '';
 
-  const bannerSig = `${p.id}:${p.name}:${p.slug}:${p.app_status}:${isOnline ? 1 : 0}:${isMaintenance ? 1 : 0}:${effectivePid || ''}:${p.port}:${p.branch}:${p.deployed_sha}:${(p.domains || []).join(',')}:${p.project_kind}:${p.project_type}:${p.access_mode || ''}:${p.repo_url || ''}:${diskStr}`;
+  const bannerSig = `${p.id}:${p.name}:${p.slug}:${p.app_status}:${isOnline ? 1 : 0}:${isMaintenance ? 1 : 0}:${effectivePid || ''}:${p.port}:${p.branch}:${p.deployed_sha}:${(p.domains || []).join(',')}:${p.project_kind}:${p.project_type}:${p.start_cmd || ''}:${p.build_cmd || ''}:${p.access_mode || ''}:${p.repo_url || ''}:${diskStr}`;
   if (state.lastWsBannerSig !== bannerSig) {
     state.lastWsBannerSig = bannerSig;
 
@@ -562,22 +563,13 @@ function renderWebsiteWorkspaceHeader() {
     if (links) {
       const sha = p.deployed_sha ? shortSha(p.deployed_sha) : 'Not deployed';
       if (isService) {
-        let typeLabel = `${icon('server', { size: 14 })} Backend Service`;
         const pt = (p.project_type || '').toLowerCase();
-        const sc = (p.start_cmd || '').toLowerCase();
+        const stack = appStack(p);
+        let typeLabel = `${icon(stack.icon, { size: 14 })} ${stack.name}`;
         if (isGameServer(p)) {
           const game = gameForType(p.project_type);
           typeLabel = `${gameMarkHtml(game, 14)} ${escapeHtml(game ? game.name : 'Game Server')}`;
         }
-        else if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java')) typeLabel = `${icon('java', { size: 14 })} Java Audio Server`;
-        else if (pt.includes('python') || sc.includes('python') || sc.includes('.py')) typeLabel = `${icon('python', { size: 14 })} Python Daemon`;
-        else if (pt.includes('rust') || sc.includes('cargo') || sc.includes('.rs')) typeLabel = `${icon('rust', { size: 14 })} Rust Daemon`;
-        else if (pt.includes('go') || sc.includes('go run') || sc.includes('.go')) typeLabel = `${icon('go', { size: 14 })} Go Daemon`;
-        else if (pt.includes('node') || sc.includes('node') || sc.includes('npm')) typeLabel = `${icon('nodejs', { size: 14 })} Node.js Worker`;
-        else if (pt.includes('php') || sc.includes('php')) typeLabel = `${icon('php', { size: 14 })} PHP Service`;
-        else if (pt.includes('ruby') || sc.includes('ruby') || sc.includes('rails')) typeLabel = `${icon('ruby', { size: 14 })} Ruby Daemon`;
-        else if (pt.includes('docker') || sc.includes('docker')) typeLabel = `${icon('docker', { size: 14 })} Docker Container`;
-        else if (pt.includes('worker')) typeLabel = `${icon('cpu', { size: 14 })} Queue Worker`;
 
         const isLocal = !p.repo_url || p.repo_url === 'local' || pt.includes('lavalink');
         const serviceDomainLink = (p.domains && p.domains.length > 0)
@@ -801,7 +793,28 @@ window.addEventListener('resize', () => {
 }, { passive: true });
 
 
+/**
+ * Leaves the pages of an app or database that no longer exists. Called after the list was loaded: a
+ * list from the cache may simply be too old to know it, so that one is loaded again first.
+ */
+function leaveMissingEntity(kind, listIsFresh) {
+  if (!state.user || !WEBSITE_WORKSPACE_TABS.has(state.currentView) || state.selectedEntityKind !== kind) return;
+  const isDb = kind === 'database';
+  const id = isDb ? state.selectedDatabaseId : state.selectedProjectId;
+  if (!id || (isDb ? getSelectedDatabase() : getSelectedProject())) return;
+  if (!listIsFresh) {
+    void (isDb ? window.loadDatabases : window.loadProjects)?.(true);
+    return;
+  }
+  if (isDb) state.selectedDatabaseId = null;
+  else state.selectedProjectId = null;
+  toast(`This ${isDb ? 'database' : 'app'} no longer exists, or you don't have access to it.`, 'warning');
+  navigateTo(isDb ? 'databases' : 'projects');
+}
+window.leaveMissingEntity = leaveMissingEntity;
+
 function renderCurrentView() {
+  leaveMissingEntity(state.selectedEntityKind, false);
   state.currentView = guardView(state.currentView);
   // The Settings tab shows the app's editors inline; anywhere else they are pop-ups again.
   if (state.currentView !== 'app-settings') restoreEmbeddedModals();

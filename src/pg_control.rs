@@ -58,6 +58,20 @@ fn build_migrator() -> sqlx::migrate::Migrator {
                 lf(include_str!("../migrations/0004_device_sessions.sql")),
                 false,
             ),
+            Migration::new(
+                5,
+                Cow::Borrowed("parallel_deploys"),
+                MigrationType::Simple,
+                lf(include_str!("../migrations/0005_parallel_deploys.sql")),
+                false,
+            ),
+            Migration::new(
+                6,
+                Cow::Borrowed("backup_schedules"),
+                MigrationType::Simple,
+                lf(include_str!("../migrations/0006_backup_schedules.sql")),
+                false,
+            ),
         ]),
         // A database already migrated by a newer WebDep keeps working when an older build is
         // started on it (rollback): unknown newer migrations are tolerated, not fatal.
@@ -184,7 +198,6 @@ pub fn prune_pre_upgrade_dumps(dir: &Path, keep: usize) {
 /// that runs and fails stops the upgrade (set `WEBDEP_SKIP_DB_BACKUP=1` to override).
 async fn backup_before_migrate(
     pool: &PgPool,
-    bins: &PgBinaries,
     cfg: &ControlPgConfig,
     data_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -197,7 +210,8 @@ async fn backup_before_migrate(
         return Ok(());
     }
     let ext = if cfg!(windows) { ".exe" } else { "" };
-    let pg_dump = bins.psql.with_file_name(format!("pg_dump{ext}"));
+    let tools = PgBinaries::newest_tools()?;
+    let pg_dump = tools.psql.with_file_name(format!("pg_dump{ext}"));
     if !pg_dump.is_file() {
         warn!("pg_dump not found next to psql; upgrading the control database without a backup");
         return Ok(());
@@ -254,11 +268,65 @@ pub async fn ensure_control_pg_pool(
         }
     }
 
+    crate::pg_upgrade::run_if_requested(data_dir).await;
     ensure_local_pg_with_port(data_dir, None).await
 }
 
+/// Creates an empty cluster in `pgdata_dir` with the panel's user, password and settings.
+/// `options` are passed on to `initdb`.
+pub(crate) async fn init_cluster(
+    bins: &PgBinaries,
+    cfg: &ControlPgConfig,
+    control_dir: &Path,
+    pgdata_dir: &Path,
+    options: &[&str],
+) -> Result<(), String> {
+    let pwfile_path = control_dir.join(".init_pw");
+    tokio::fs::write(&pwfile_path, format!("{}\n", cfg.password)).await.map_err(|e| e.to_string())?;
+    ensure_pg_permissions(control_dir, Some(pgdata_dir));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Owner-only: ensure_pg_permissions above already chowned it to the user initdb runs as.
+        let _ = tokio::fs::set_permissions(&pwfile_path, std::fs::Permissions::from_mode(0o600)).await;
+    }
+
+    let data_arg = to_clean_path_str(pgdata_dir);
+    let pwfile_arg = format!("--pwfile={}", to_clean_path_str(&pwfile_path));
+    let mut args = vec!["-D", &data_arg, "-U", &cfg.user, "--encoding=UTF8", "--auth=scram-sha-256", &pwfile_arg];
+    args.extend(options);
+    let out = make_pg_server_command(&bins.initdb, &args).output().await;
+    let _ = tokio::fs::remove_file(&pwfile_path).await;
+    let out = out.map_err(|e| format!("control-pg initdb couldn't run: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        return Err(format!("control-pg initdb failed: {stdout} {stderr}"));
+    }
+
+    let pg_conf = format!(
+        "\n# WebDep Control-Plane Managed Settings\nlisten_addresses = '127.0.0.1'\nport = {}\nmax_connections = 64\nshared_buffers = 32MB\n",
+        cfg.port
+    );
+    let conf_path = pgdata_dir.join("postgresql.conf");
+    let existing = tokio::fs::read_to_string(&conf_path).await.unwrap_or_default();
+    tokio::fs::write(&conf_path, format!("{existing}{pg_conf}")).await.map_err(|e| e.to_string())?;
+    tokio::fs::write(pgdata_dir.join("pg_hba.conf"), generate_pg_hba("local", "")).await.map_err(|e| e.to_string())?;
+    ensure_pg_permissions(control_dir, Some(pgdata_dir));
+    Ok(())
+}
+
+/// A small pool on the panel's own database.
+pub(crate) async fn connect(cfg: &ControlPgConfig) -> Result<PgPool, sqlx::Error> {
+    PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect_with(make_pg_connect_options("127.0.0.1", cfg.port, &cfg.user, &cfg.password, &cfg.database))
+        .await
+}
+
 /// Starts the control cluster unless a healthy server is already listening on `port`.
-async fn start_control_pg_if_needed(
+pub(crate) async fn start_control_pg_if_needed(
     bins: &PgBinaries,
     port: u16,
     control_dir: &Path,
@@ -310,7 +378,7 @@ async fn start_control_pg_if_needed(
 }
 
 /// Creates the application database if needed, through the `postgres` maintenance database.
-async fn ensure_app_database(cfg: &ControlPgConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub(crate) async fn ensure_app_database(cfg: &ControlPgConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let admin_opts = make_pg_connect_options("127.0.0.1", cfg.port, &cfg.user, &cfg.password, "postgres");
     let admin_pool = PgPoolOptions::new()
         .max_connections(2)
@@ -343,24 +411,36 @@ async fn wait_for_pg_exit(port: u16, pgdata_dir: &Path, max_wait_ms: u64) {
     }
 }
 
+/// The PostgreSQL version that matches the panel's own data.
+async fn control_pg_binaries(pgdata_dir: &Path) -> Result<PgBinaries, std::io::Error> {
+    let not_found = |message: String| std::io::Error::new(std::io::ErrorKind::NotFound, message);
+    let default = PgBinaries::detect().map_err(|e| {
+        not_found(format!(
+            "{e}. WebDep now stores its data in PostgreSQL. Install it by re-running the installer \
+             (curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- --dir <your WebDep folder>), \
+             or set DATABASE_URL to an existing PostgreSQL server."
+        ))
+    })?;
+    match PgBinaries::detect_for(pgdata_dir) {
+        Ok(bins) => Ok(bins),
+        // The right version was uninstalled while its server kept running: the panel can still use
+        // that server, but it won't start again once stopped.
+        Err(e) if read_pg_pid(pgdata_dir).is_some_and(is_process_alive) => {
+            warn!("The panel's database is running, but it won't start again after a reboot. {e}");
+            Ok(default)
+        }
+        Err(e) => Err(not_found(format!("The panel's database can't start. {e}"))),
+    }
+}
+
 pub async fn ensure_local_pg_with_port(
     data_dir: &Path,
     forced_port: Option<u16>,
 ) -> Result<(PgPool, Option<ControlPgHandle>), Box<dyn std::error::Error + Send + Sync>> {
-    let bins = PgBinaries::detect().map_err(|e| {
-        std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!(
-                "{}. WebDep now stores its data in PostgreSQL. Install it by re-running the installer \
-                 (curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- --dir <your WebDep folder>), \
-                 or set DATABASE_URL to an existing PostgreSQL server.",
-                e
-            ),
-        )
-    })?;
-
     let control_dir = data_dir.join("control-pg");
     let pgdata_dir = control_dir.join("pgdata");
+    let bins = control_pg_binaries(&pgdata_dir).await?;
+
     let conn_json_path = control_dir.join("conn.json");
     let log_file = control_dir.join("postgresql.log");
     tokio::fs::create_dir_all(&control_dir).await?;
@@ -392,53 +472,18 @@ pub async fn ensure_local_pg_with_port(
 
     let pgdata_initialized = pgdata_dir.join("PG_VERSION").is_file();
     if !pgdata_initialized {
+        // Data from before a version move is still here: an empty panel would look like lost data.
+        if let Some(old) = crate::pg_upgrade::newest_old_copy(&control_dir) {
+            return Err(format!(
+                "The panel's data folder {} has no database, but an earlier one is safe in {}. Not starting with an empty panel. \
+                 Rename that folder to pgdata and start WebDep again.",
+                pgdata_dir.display(),
+                old.display()
+            )
+            .into());
+        }
         tokio::fs::create_dir_all(&pgdata_dir).await?;
-        let pwfile_path = control_dir.join(".init_pw");
-        tokio::fs::write(&pwfile_path, format!("{}\n", cfg.password)).await?;
-        ensure_pg_permissions(&control_dir, Some(&pgdata_dir));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            // Owner-only: ensure_pg_permissions above already chowned it to the user initdb runs as.
-            let _ = tokio::fs::set_permissions(&pwfile_path, std::fs::Permissions::from_mode(0o600)).await;
-        }
-
-        let data_arg = to_clean_path_str(&pgdata_dir);
-        let pw_arg = to_clean_path_str(&pwfile_path);
-        let out = make_pg_server_command(
-            &bins.initdb,
-            &[
-                "-D",
-                &data_arg,
-                "-U",
-                &cfg.user,
-                "--encoding=UTF8",
-                "--auth=scram-sha-256",
-                &format!("--pwfile={}", pw_arg),
-            ],
-        )
-        .output()
-        .await;
-        let _ = tokio::fs::remove_file(&pwfile_path).await;
-
-        let out = out?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            return Err(format!("control-pg initdb failed: {} {}", stdout, stderr).into());
-        }
-
-        let pg_conf = format!(
-            "\n# WebDep Control-Plane Managed Settings\nlisten_addresses = '127.0.0.1'\nport = {}\nmax_connections = 64\nshared_buffers = 32MB\n",
-            cfg.port
-        );
-        let conf_path = pgdata_dir.join("postgresql.conf");
-        let existing = tokio::fs::read_to_string(&conf_path).await.unwrap_or_default();
-        tokio::fs::write(&conf_path, format!("{}{}", existing, pg_conf)).await?;
-
-        let hba = generate_pg_hba("local", "");
-        tokio::fs::write(pgdata_dir.join("pg_hba.conf"), hba).await?;
-        ensure_pg_permissions(&control_dir, Some(&pgdata_dir));
+        init_cluster(&bins, &cfg, &control_dir, &pgdata_dir, &[]).await?;
         info!("Initialized zero-config control PostgreSQL cluster at {} (port {})", pgdata_dir.display(), cfg.port);
     }
 
@@ -460,7 +505,7 @@ pub async fn ensure_local_pg_with_port(
         .connect_with(app_opts)
         .await?;
 
-    backup_before_migrate(&pool, &bins, &cfg, data_dir).await?;
+    backup_before_migrate(&pool, &cfg, data_dir).await?;
     run_migrations(&pool).await?;
 
     let handle = ControlPgHandle {

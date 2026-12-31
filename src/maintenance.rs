@@ -137,7 +137,7 @@ pub async fn backup_now(data_dir: &Path, kind: &str) -> Result<BackupFile, Strin
     let conn_path = data_dir.join("control-pg").join("conn.json");
     let raw = tokio::fs::read_to_string(&conn_path).await.map_err(|e| format!("Can't read {}: {e}", conn_path.display()))?;
     let cfg: crate::pg_control::ControlPgConfig = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    let bins = crate::databases::binaries::PgBinaries::detect()?;
+    let bins = crate::databases::binaries::PgBinaries::newest_tools()?;
     let ext = if cfg!(windows) { ".exe" } else { "" };
     let pg_dump = bins.psql.with_file_name(format!("pg_dump{ext}"));
     if !pg_dump.is_file() {

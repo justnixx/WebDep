@@ -21,7 +21,7 @@ import { loadProjects, renderProjectsList, openAddWebsiteModal } from './js/webs
 import { renderServicesList, renderGamesList } from './js/services.js';
 import { navigateTo, renderCurrentView, renderWebsiteWorkspaceHeader } from './js/workspace.js';
 import { loadDatabases, renderDatabasesList } from './js/databases.js';
-import { loadDeploymentsView, loadReleasesView, loadBackupsView, loadRollbacksView, waterPipelines } from './js/deployments.js';
+import { loadDeploymentsView, loadReleasesView, loadBackupsView, loadRollbacksView } from './js/deployments.js';
 import { loadMonitorView } from './js/settings.js';
 
 // Explorer & Logs Subsystems (Initialize listeners & exports)
@@ -36,6 +36,9 @@ import './js/sidebar.js';
 import './js/table_cards.js';
 import './js/accounts.js';
 import './js/git_connections.js';
+import { addPresetIcons } from './js/app_stack.js';
+
+addPresetIcons();
 
 // ============================================================================
 // Global Polling & Live Updates (Low Resource & Page Visibility Aware)
@@ -86,10 +89,7 @@ async function pollTick() {
       renderWebsiteWorkspaceHeader();
       await loadRollbacksView();
     } else if (state.currentView === 'databases') {
-      const anyLooping = Object.values(waterPipelines).some((p) => p && p.isLooping);
-      if (!anyLooping) {
-        renderDatabasesList();
-      }
+      renderDatabasesList();
     } else if (WEBSITE_WORKSPACE_TABS.has(state.currentView)) {
       renderWebsiteWorkspaceHeader();
     }

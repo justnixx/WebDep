@@ -7,6 +7,7 @@ import { icon } from './icons.js';
 import {
   state,
   getSelectedProject,
+  claimForProject,
   getSelectedDatabase,
   DB_PIPELINE_STAGES,
   paginateAndRender,
@@ -16,6 +17,7 @@ import {
   formatRelativeTime,
   setHtmlIfChanged,
   openModal,
+  showConfirmDialog,
   hasCachedApi,
   isPublicIp,
   renderPublicIpPill,
@@ -33,7 +35,7 @@ export * from './releases.js';
 export * from './backups.js';
 export * from './env_vars.js';
 
-import { waterPipelines, renderPipelineStages, resetWaterPipeline } from './pipeline_engine.js';
+import { waterPipelines, renderPipelineStages, resetWaterPipeline, recallPipeline } from './pipeline_engine.js';
 import { loadAppUsageCards } from './app_usage.js';
 
 // ============================================================================
@@ -52,11 +54,13 @@ async function loadGithubView() {
   // Load Commits
   const tbody = document.getElementById('github-commits-table');
   const commitsPath = `/api/projects/${p.id}/commits`;
-  if (!hasCachedApi(commitsPath)) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 24px;">Loading commits from mirror</td></tr>';
-  }
+  const loading = '<tr><td colspan="6" style="text-align: center; padding: 24px;">Loading commits from mirror</td></tr>';
+  const isOpen = claimForProject(tbody, p, loading);
+  syncFetchButton();
+  if (!hasCachedApi(commitsPath)) tbody.innerHTML = loading;
   try {
     const commits = await api(commitsPath, { noCache: true });
+    if (!isOpen()) return;
     if (!commits.length) {
       tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 24px;">No commits found. Click "Fetch Updates" above to sync with GitHub.</td></tr>';
       const bar = document.getElementById('github-commits-pagination');
@@ -89,6 +93,7 @@ async function loadGithubView() {
       }).join('');
     });
   } catch (err) {
+    if (!isOpen()) return;
     tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger); padding: 24px;">${escapeHtml(err.message)}</td></tr>`;
   }
 }
@@ -99,12 +104,20 @@ document.getElementById('github-fetch-btn')?.addEventListener('click', async () 
   await fetchProjectUpdates(p.id);
 });
 
+/** Apps whose commits are being fetched. Only their own button is busy. */
+const fetchingApps = new Set();
+
+function syncFetchButton() {
+  const btn = document.getElementById('github-fetch-btn');
+  if (!btn) return;
+  const busy = fetchingApps.has(state.selectedProjectId);
+  btn.disabled = busy;
+  btn.classList.toggle('loading', busy);
+}
+
 async function fetchProjectUpdates(projectId) {
-  const fetchBtn = document.getElementById('github-fetch-btn');
-  if (fetchBtn) {
-    fetchBtn.disabled = true;
-    fetchBtn.classList.add('loading');
-  }
+  fetchingApps.add(projectId);
+  syncFetchButton();
   toast('Fetching latest commits from GitHub', 'info');
   try {
     const res = await api(`/api/projects/${projectId}/fetch`, { method: 'POST', timeoutMs: 30000 });
@@ -123,10 +136,8 @@ async function fetchProjectUpdates(projectId) {
   } catch (err) {
     toast(`Fetch failed: ${err.message}`, 'error');
   } finally {
-    if (fetchBtn) {
-      fetchBtn.disabled = false;
-      fetchBtn.classList.remove('loading');
-    }
+    fetchingApps.delete(projectId);
+    syncFetchButton();
   }
 }
 
@@ -182,7 +193,7 @@ async function loadDatabaseOverviewSection(db) {
   } else {
     if (badge) { badge.textContent = 'Stopped'; badge.className = 'badge badge-danger'; }
   }
-  renderPipelineStages('main-pipeline-track', stage, stageStatus, null, DB_PIPELINE_STAGES);
+  renderPipelineStages('main-pipeline-track', stage, stageStatus, null, DB_PIPELINE_STAGES, `db:${db.id}`);
   if (isRunning) {
     const subs = document.getElementById('main-pipeline-track')?.querySelectorAll('.water-node-sub');
     if (subs && subs.length > 0) subs[subs.length - 1].textContent = 'Online';
@@ -234,8 +245,8 @@ async function loadDatabaseOverviewSection(db) {
         </div>
       </div>
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--bg-alt); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 8px 12px;">
-        <div style="min-width: 0; flex: 1;">
-          <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 2px;">PostgreSQL CLI Command &bull; Data Dir: <code>${escapeHtml(dataDir)}</code></div>
+        <div style="min-width: 0; flex: 1 1 260px;">
+          <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 2px;">PostgreSQL CLI Command &bull; Data Dir: <code style="overflow-wrap: anywhere;">${escapeHtml(dataDir)}</code></div>
           <code style="font-size: 12px; color: var(--text-main); word-break: break-all;">${escapeHtml(psqlCmd)}</code>
         </div>
         <div style="display: flex; gap: 6px; flex-shrink: 0;">
@@ -264,8 +275,11 @@ async function loadDeploymentsView() {
   if (dbDetailsCard) dbDetailsCard.style.display = 'none';
 
   const p = getSelectedProject();
-  const query = p ? `?project=${p.id}&limit=5` : '?limit=50';
+  const query = p ? `?project=${p.id}&limit=50` : '?limit=50';
   const tbody = document.getElementById('deployments-table-body');
+  const drawPipeline = (stage, status, depId = null) => {
+    renderPipelineStages('main-pipeline-track', stage, status, depId, undefined, p ? `project:${p.id}` : null);
+  };
 
   const isService = p && p.project_kind === 'service';
   const depTitle = document.getElementById('deployments-view-title');
@@ -275,15 +289,18 @@ async function loadDeploymentsView() {
   }
   if (depDesc) {
     depDesc.textContent = isService
-      ? 'Live resource usage, service lifecycle pipeline, and last 5 deployment records'
-      : 'Live resource usage, deployment pipeline, and last 5 deployment records';
+      ? 'Live resource usage, service lifecycle pipeline, and recent deployment records'
+      : 'Live resource usage, deployment pipeline, and recent deployment records';
   }
+
+  if (p) recallPipeline('main-pipeline-track', `project:${p.id}`);
 
   // Load 4 app usage cards (CPU, RAM, Network Inbound/Outbound graph, Disk) concurrently
   void loadAppUsageCards(p);
 
   try {
     const deployments = await api(`/api/deployments${query}`, { noCache: true });
+    if (p && getSelectedProject()?.id !== p.id) return; // another app was opened meanwhile
 
     const active = deployments.find((d) => d.status === 'running' || d.status === 'pending' || d.status === 'in_progress');
     state.activeDeployment = active || null;
@@ -297,7 +314,8 @@ async function loadDeploymentsView() {
         badge.textContent = `${kindLabel} (${stageLabel})`;
         badge.className = 'badge badge-warning';
       }
-      renderPipelineStages('main-pipeline-track', active.stage, active.status, active.id);
+      drawPipeline(active.stage, active.status, active.id);
+      showCancelButton(active);
 
       // Auto-poll while deployment is in flight so the UI updates live in real-time
       if (deploymentPollTimer) clearTimeout(deploymentPollTimer);
@@ -307,6 +325,7 @@ async function loadDeploymentsView() {
         }
       }, 1500);
     } else {
+      showCancelButton(null);
       if (deploymentPollTimer) {
         clearTimeout(deploymentPollTimer);
         deploymentPollTimer = null;
@@ -325,46 +344,52 @@ async function loadDeploymentsView() {
               badge.textContent = 'Finalizing deployment';
               badge.className = 'badge badge-warning';
             }
-            renderPipelineStages('main-pipeline-track', 'health_checking', 'success', latest.id);
+            drawPipeline('health_checking', 'success', latest.id);
           } else {
             if (badge) {
               badge.textContent = 'Deployed (live)';
               badge.className = 'badge badge-success';
             }
-            renderPipelineStages('main-pipeline-track', 'health_checking', 'success', latest.id);
+            drawPipeline('health_checking', 'success', latest.id);
           }
+        } else if (latest.status === 'cancelled') {
+          if (badge) {
+            badge.textContent = 'Cancelled';
+            badge.className = 'badge badge-neutral';
+          }
+          drawPipeline(latest.stage, 'cancelled', latest.id);
         } else if (latest.status === 'failed') {
           if (badge) {
             const stageLabel = latest.stage ? latest.stage.replace(/_/g, ' ').toLowerCase() : 'error';
             badge.textContent = `Failed (${stageLabel})`;
             badge.className = 'badge badge-danger';
           }
-          renderPipelineStages('main-pipeline-track', latest.stage, 'failed', latest.id);
+          drawPipeline(latest.stage, 'failed', latest.id);
         } else {
           if (badge) {
             badge.textContent = 'Idle';
             badge.className = 'badge badge-neutral';
           }
-          renderPipelineStages('main-pipeline-track', 'idle', 'idle');
+          drawPipeline('idle', 'idle');
         }
       } else if (p && p.app_status === 'running') {
         if (badge) {
           badge.textContent = 'Online (live)';
           badge.className = 'badge badge-success';
         }
-        renderPipelineStages('main-pipeline-track', 'health_checking', 'success', null);
+        drawPipeline('health_checking', 'success', null);
       } else {
         if (badge) {
           badge.textContent = 'Idle';
           badge.className = 'badge badge-neutral';
         }
-        renderPipelineStages('main-pipeline-track', 'idle', 'idle');
+        drawPipeline('idle', 'idle');
       }
     }
 
     const countBadge = document.getElementById('deployments-count-badge');
     if (countBadge) {
-      countBadge.textContent = `${deployments.length} / 5 kept`;
+      countBadge.textContent = `${deployments.length} kept`;
     }
 
     if (!deployments.length) {
@@ -401,6 +426,41 @@ async function loadDeploymentsView() {
   }
 }
 
+/** Deployments someone asked to cancel, until they have ended. */
+const cancelling = new Set();
+// Once the new version goes live it can't be stopped any more.
+const canCancel = (d) => isDeploymentActive(d) && !['deploying', 'health_checking'].includes(d.stage) && hasPower('deploy');
+
+/** The Cancel button next to the pipeline's status. */
+function showCancelButton(d) {
+  const btn = document.getElementById('pipeline-cancel-btn');
+  if (!btn) return;
+  btn.hidden = !d || !canCancel(d);
+  if (btn.hidden) return;
+  btn.disabled = cancelling.has(d.id);
+  btn.textContent = btn.disabled ? 'Cancelling' : 'Cancel';
+  btn.onclick = () => void cancelDeployment(d.id);
+}
+
+async function cancelDeployment(depId) {
+  const ok = await showConfirmDialog({
+    title: `Stop deployment #${depId}`,
+    message: 'The build stops and the app keeps the version it runs now.',
+    confirmText: 'Stop deployment',
+    danger: true,
+  });
+  if (!ok) return;
+  cancelling.add(depId);
+  try {
+    await api(`/api/deployments/${depId}/cancel`, { method: 'POST' });
+    toast(`Deployment #${depId} is being cancelled.`, 'info');
+  } catch (err) {
+    toast(err.message, 'error');
+    cancelling.delete(depId);
+  }
+  if (state.currentView === 'deployments') await loadDeploymentsView();
+}
+
 function renderDeploymentRow(d, isOverview = false) {
   let badgeClass = 'badge-neutral';
   const isRunning = d.status === 'running' || d.status === 'pending' || d.status === 'in_progress';
@@ -427,7 +487,8 @@ function renderDeploymentRow(d, isOverview = false) {
       <td><span class="badge ${badgeClass}">${escapeHtml(statusLabel)}</span></td>
       <td><span style="font-size:12px; color:var(--text-muted);">${formatRelativeTime(d.started_at)}</span></td>
       <td>
-        ${hasPower('logs') ? `<button class="btn btn-secondary btn-sm" onclick="openDeploymentDetails(${d.id})">Logs</button>` : '<span style="color:var(--text-dim); font-size:11.5px;">--</span>'}
+        ${hasPower('logs') ? `<button class="btn btn-secondary btn-sm" onclick="openDeploymentDetails(${d.id})">Logs</button>` : (canCancel(d) ? '' : '<span style="color:var(--text-dim); font-size:11.5px;">--</span>')}
+        ${canCancel(d) ? `<button class="btn btn-danger btn-sm" onclick="cancelDeployment(${d.id})" ${cancelling.has(d.id) ? 'disabled' : ''}>${cancelling.has(d.id) ? 'Cancelling' : 'Cancel'}</button>` : ''}
       </td>
     </tr>
   `;
@@ -435,7 +496,10 @@ function renderDeploymentRow(d, isOverview = false) {
 
 // Deploy button trigger
 async function deployProject(projectId, sha = null) {
-  const p = state.projects.find((x) => x.id === projectId) || getSelectedProject();
+  // Never fall back to another app when this one isn't in the list yet: that deployed the wrong app.
+  const p = projectId
+    ? state.projects.find((x) => x.id === Number(projectId)) || { id: Number(projectId), name: `app #${projectId}` }
+    : getSelectedProject();
   if (!p) return;
 
   const btns = document.querySelectorAll(`button[onclick*="deployProject(${p.id})"]`);
@@ -443,7 +507,7 @@ async function deployProject(projectId, sha = null) {
     setButtonBusy(b, 'Deploying');
   });
 
-  resetWaterPipeline('main-pipeline-track');
+  resetWaterPipeline('main-pipeline-track', `project:${p.id}`);
   const badge = document.getElementById('pipeline-status-badge');
   if (badge) {
     badge.textContent = 'Starting deployment';
@@ -469,38 +533,81 @@ async function deployProject(projectId, sha = null) {
 }
 
 // Deployment Details Modal
+const isDeploymentActive = (d) => ['running', 'pending', 'in_progress'].includes(d.status);
+/** Goes up each time the dialog opens, so an earlier deployment's late answer is dropped. */
+let detailsTurn = 0;
+
+function renderDeploymentMeta(d) {
+  const status = d.status || '';
+  const statusLabel = status.charAt(0).toUpperCase() + status.slice(1).toLowerCase().replace(/_/g, ' ');
+  const badgeClass = { success: 'badge-success', failed: 'badge-danger' }[status] || 'badge-warning';
+  const stage = isDeploymentActive(d) && d.stage ? ` (${d.stage.replace(/_/g, ' ')})` : '';
+  const seconds = d.started_at ? Math.max(0, Math.round(((d.finished_at || Date.now()) - d.started_at) / 1000)) : null;
+  return `
+    <div class="dep-details-meta-row">
+      <div><strong>Status:</strong> <span class="badge ${badgeClass}">${escapeHtml(statusLabel + stage)}</span></div>
+      <div><strong>Commit:</strong> ${d.sha ? `<span class="sha-pill">${shortSha(d.sha)}</span>` : '--'}</div>
+      <div><strong>Started:</strong> ${formatDate(d.started_at)}</div>
+      <div><strong>Duration:</strong> ${seconds === null ? '--' : `${seconds}s`}</div>
+    </div>
+    ${d.error ? `<div class="dep-details-error">${escapeHtml(d.error)}</div>` : ''}
+  `;
+}
+
+/** Adds the lines that aren't shown yet, and follows them unless the user scrolled up to read. */
+function appendDeploymentLogs(logsDiv, logs, lastId) {
+  const fresh = logs.filter((l) => l.id > lastId);
+  if (!fresh.length) return lastId;
+  const following = lastId === 0 || logsDiv.scrollHeight - logsDiv.scrollTop - logsDiv.clientHeight < 40;
+  if (lastId === 0) logsDiv.innerHTML = '';
+  logsDiv.insertAdjacentHTML('beforeend', fresh.map((l) => formatLogLine(l)).join(''));
+  if (following) logsDiv.scrollTop = logsDiv.scrollHeight;
+  return fresh[fresh.length - 1].id;
+}
+
+/** Shows a deployment's details and log, and keeps both current until it has finished. */
 async function openDeploymentDetails(depId) {
+  const turn = ++detailsTurn;
   const title = document.getElementById('dep-details-title');
   const meta = document.getElementById('dep-details-meta');
   const logsDiv = document.getElementById('dep-details-logs');
+  const note = (text) => { logsDiv.innerHTML = `<span style="color:var(--text-dim)">${escapeHtml(text)}</span>`; };
 
   title.textContent = `Deployment #${depId} Details`;
-  meta.innerHTML = '<span style="color:var(--text-dim)">Loading deployment record</span>';
-  logsDiv.innerHTML = '<span style="color:var(--text-dim)">Fetching logs</span>';
+  setHtmlIfChanged(meta, '<span style="color:var(--text-dim)">Loading deployment record</span>');
+  note('Fetching logs');
   openModal('modal-dep-details');
 
-  try {
-    const data = await api(`/api/deployments/${depId}`);
-    const depStatusLabel = data.status ? data.status.charAt(0).toUpperCase() + data.status.slice(1).toLowerCase().replace(/_/g, ' ') : '';
-    meta.innerHTML = `
-      <div class="dep-details-meta-row">
-        <div><strong>Status:</strong> <span class="badge ${data.status === 'success' ? 'badge-success' : data.status === 'failed' ? 'badge-danger' : 'badge-warning'}">${escapeHtml(depStatusLabel)}</span></div>
-        <div><strong>Commit:</strong> ${data.sha ? `<span class="sha-pill">${shortSha(data.sha)}</span>` : '--'}</div>
-        <div><strong>Started:</strong> ${formatDate(data.started_at)}</div>
-        <div><strong>Duration:</strong> ${data.finished_at && data.started_at ? Math.round((data.finished_at - data.started_at) / 1000) + 's' : '--'}</div>
-      </div>
-      ${data.error_message ? `<div class="dep-details-error">${escapeHtml(data.error_message)}</div>` : ''}
-    `;
+  let lastId = 0;
+  let loaded = false;
+  let wasActive = false;
+  const isOpen = () => turn === detailsTurn && document.getElementById('modal-dep-details').classList.contains('active');
 
-    if (!data.logs || !data.logs.length) {
-      logsDiv.innerHTML = '<span style="color:var(--text-dim)">No log output recorded for this deployment.</span>';
-    } else {
-      logsDiv.innerHTML = data.logs.map((l) => formatLogLine(l)).join('');
-      logsDiv.scrollTop = logsDiv.scrollHeight;
+  const refresh = async () => {
+    let active = true;
+    try {
+      const { deployment, logs } = await api(`/api/deployments/${depId}`, { noCache: true });
+      if (turn !== detailsTurn) return;
+      loaded = true;
+      active = isDeploymentActive(deployment);
+      setHtmlIfChanged(meta, renderDeploymentMeta(deployment));
+      lastId = appendDeploymentLogs(logsDiv, logs || [], lastId);
+      if (!lastId) note(active ? 'Waiting for the first log line' : 'No log output recorded for this deployment.');
+    } catch (err) {
+      if (turn !== detailsTurn) return;
+      // A missed update is tried again; only a first load that fails is shown.
+      if (!loaded) {
+        setHtmlIfChanged(meta, `<span style="color:var(--danger);">${escapeHtml(err.message)}</span>`);
+        note('The log could not be loaded.');
+        return;
+      }
     }
-  } catch (err) {
-    meta.innerHTML = `<span style="color:var(--danger);">${escapeHtml(err.message)}</span>`;
-  }
+    // Once more after it finished: its last lines may be saved just after its status.
+    const again = active || wasActive;
+    wasActive = active;
+    if (again) setTimeout(() => { if (isOpen()) void refresh(); }, 1500);
+  };
+  await refresh();
 }
 
 // Window bindings
@@ -509,6 +616,7 @@ window.fetchProjectUpdates = fetchProjectUpdates;
 window.loadDeploymentsView = loadDeploymentsView;
 window.renderDeploymentRow = renderDeploymentRow;
 window.deployProject = deployProject;
+window.cancelDeployment = cancelDeployment;
 window.openDeploymentDetails = openDeploymentDetails;
 
 export {

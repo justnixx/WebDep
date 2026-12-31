@@ -4,6 +4,7 @@
  */
 
 import { icon } from './icons.js';
+import { appStack } from './app_stack.js';
 import { state, escapeHtml, formatRelativeTime, setHtmlIfChanged, matchesNodeFilter, appNodeBadgeHtml, isGameServer } from './state.js';
 import { gameForType, gameIconName, gameMarkHtml } from './games.js';
 import { loadProjects } from './websites.js';
@@ -197,43 +198,11 @@ function renderServiceCards(list) {
     const statusBadgeClass = isBuilding ? 'badge-warning' : (isOnline ? 'badge-success' : 'badge-danger');
 
     const pt = (p.project_type || '').toLowerCase();
-    const sc = (p.start_cmd || '').toLowerCase();
-    let typeIconName = 'terminal';
-    let typeName = 'Backend Service';
-    let iconColor = 'var(--text-main)';
-
-    if (isGameServer(p)) {
-      const game = gameForType(p.project_type);
-      typeIconName = gameIconName(game);
-      typeName = game ? game.name : 'Game Server';
-    } else if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java')) {
-      typeIconName = 'java';
-      typeName = 'Java Daemon';
-    } else if (pt.includes('python') || sc.includes('python') || sc.includes('.py')) {
-      typeIconName = 'python';
-      typeName = 'Python Daemon';
-    } else if (pt.includes('rust') || sc.includes('cargo') || sc.includes('.rs')) {
-      typeIconName = 'rust';
-      typeName = 'Rust Daemon';
-    } else if (pt.includes('go') || sc.includes('go run') || sc.includes('.go')) {
-      typeIconName = 'go';
-      typeName = 'Go Daemon';
-    } else if (pt.includes('node') || sc.includes('node') || sc.includes('npm') || sc.includes('yarn') || sc.includes('pnpm') || sc.includes('bun')) {
-      typeIconName = 'nodejs';
-      typeName = 'Node.js Daemon';
-    } else if (pt.includes('php') || sc.includes('php')) {
-      typeIconName = 'php';
-      typeName = 'PHP Daemon';
-    } else if (pt.includes('ruby') || sc.includes('ruby') || sc.includes('rails') || sc.includes('puma')) {
-      typeIconName = 'ruby';
-      typeName = 'Ruby Daemon';
-    } else if (pt.includes('docker') || sc.includes('docker')) {
-      typeIconName = 'docker';
-      typeName = 'Docker Container';
-    } else if (pt.includes('worker')) {
-      typeIconName = 'cpu';
-      typeName = 'Queue Worker';
-    }
+    const iconColor = 'var(--text-main)';
+    const game = isGameServer(p) ? gameForType(p.project_type) : null;
+    const { icon: typeIconName, name: typeName } = isGameServer(p)
+      ? { icon: gameIconName(game), name: game ? game.name : 'Game Server' }
+      : appStack(p);
 
     const isLocal = !p.repo_url || p.repo_url === 'local' || pt.includes('lavalink');
     const shaText = p.deployed_sha ? shortSha(p.deployed_sha) : (p.deployedSha ? shortSha(p.deployedSha) : (isLocal ? 'Manual' : 'Auto'));

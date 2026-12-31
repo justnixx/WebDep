@@ -54,6 +54,14 @@ function setHtmlIfChanged(el, html) {
   el.innerHTML = html;
 }
 
+/**
+ * Call after changing something inside a list by hand (a "Starting" button, a status badge), so the
+ * next setHtmlIfChanged draws it again even when its content equals the last draw.
+ */
+function forgetRenderedHtml(el) {
+  for (let node = el; node; node = node.parentElement) delete node._lastHtml;
+}
+
 function paginateAndRender(items, pageKey, paginationElId, renderPageFn) {
   const list = Array.isArray(items) ? items : [];
   const total = list.length;
@@ -392,6 +400,7 @@ const AUDIT_ACTION_META = {
   'deploy.success': { label: 'Deploy Succeeded', cls: 'badge-success' },
   'deploy.failed': { label: 'Deploy Failed', cls: 'badge-danger' },
   'deploy.fail': { label: 'Deploy Failed', cls: 'badge-danger' },
+  'deploy.cancel': { label: 'Deploy Cancelled', cls: 'badge-warning' },
   'rollback.fail': { label: 'Rollback Failed', cls: 'badge-danger' },
   'rollback.trigger': { label: 'Rollback Started', cls: 'badge-warning' },
   'rollback.start': { label: 'Rollback Started', cls: 'badge-warning' },
@@ -425,6 +434,8 @@ const AUDIT_ACTION_META = {
   'env.reveal': { label: 'Secret Revealed', cls: 'badge-warning' },
   'env.delete': { label: 'Env Variable Deleted', cls: 'badge-danger' },
   'env.remove': { label: 'Env Variable Deleted', cls: 'badge-danger' },
+  'backup.schedule': { label: 'Backup Schedule', cls: 'badge-info' },
+  'db.backup.schedule': { label: 'Backup Schedule', cls: 'badge-info' },
   'backup.create': { label: 'Snapshot Created', cls: 'badge-info' },
   'backup.restore': { label: 'Backup Restored', cls: 'badge-warning' },
   'backup.delete': { label: 'Backup Deleted', cls: 'badge-danger' },
@@ -767,14 +778,29 @@ function restoreButtonIdle(btn, fallbackHtml = '') {
   delete btn.dataset.idleHtml;
 }
 
+/**
+ * The app whose pages are open, or null when it isn't in the list. Never another app instead: what
+ * is saved on the page would go to that one.
+ */
 function getSelectedProject() {
-  const list = state.projects || [];
-  return list.find((p) => p.id === state.selectedProjectId) || list[0] || null;
+  return (state.projects || []).find((p) => p.id === state.selectedProjectId) || null;
 }
 
+/**
+ * Empties a list that still shows another app's rows, whose buttons would act on that one. Returns
+ * a check for whether the app is still the open one once its own data has arrived.
+ */
+function claimForProject(el, project, loadingHtml) {
+  if (el && el.dataset.projectId !== String(project.id)) {
+    el.dataset.projectId = String(project.id);
+    el.innerHTML = loadingHtml;
+  }
+  return () => state.selectedEntityKind !== 'database' && state.selectedProjectId === project.id;
+}
+
+/** The database whose pages are open, or null when it isn't in the list. */
 function getSelectedDatabase() {
-  const list = state.databases || [];
-  return list.find((d) => d.id === state.selectedDatabaseId) || list[0] || null;
+  return (state.databases || []).find((d) => d.id === state.selectedDatabaseId) || null;
 }
 
 function getFilesEntityContext() {
@@ -935,6 +961,7 @@ export {
   PAGE_SIZE,
   state,
   setHtmlIfChanged,
+  forgetRenderedHtml,
   matchesNodeFilter,
   getNodeDisplayName,
   nodeLabel,
@@ -984,6 +1011,7 @@ export {
   setBtnLoading,
   setButtonBusy,
   restoreButtonIdle,
+  claimForProject,
   getSelectedProject,
   getSelectedDatabase,
   getFilesEntityContext,

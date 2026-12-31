@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use crate::db::DbPool;
 use crate::monitor::invalidate_path_disk_cache;
 
-/// Maximum number of deployment records kept per project.
-pub const MAX_DEPLOYMENT_RECORDS: usize = 5;
+/// Deployments kept per project in the tests below.
+#[cfg(test)]
+const MAX_DEPLOYMENT_RECORDS: usize = 5;
 
 #[cfg(windows)]
 fn unlink_reparse_or_symlink(path: &Path) -> bool {
@@ -147,15 +148,11 @@ async fn remove_unreferenced_release_rows(
         }
         candidate_dirs.push(PathBuf::from(&rel_dir));
         let _ = sqlx::query(
-            "UPDATE backups SET release_id = NULL WHERE release_id = $1 AND kind = 'manual'",
+            "UPDATE backups SET release_id = NULL WHERE release_id = $1",
         )
         .bind(rel_id)
         .execute(db)
         .await;
-        let _ = sqlx::query("DELETE FROM backups WHERE release_id = $1")
-            .bind(rel_id)
-            .execute(db)
-            .await;
         let _ = sqlx::query("DELETE FROM releases WHERE id = $1")
             .bind(rel_id)
             .execute(db)
@@ -166,7 +163,7 @@ async fn remove_unreferenced_release_rows(
 }
 
 /// Retain at most `keep` newest deployments for `project_id`, removing excess DB records
-/// (deployments, deployment logs, non-live releases, auto snapshot backups) and freeing
+/// (deployments, deployment logs, non-live releases) and freeing
 /// unreferenced `rel-*` release directories on disk.
 pub async fn prune_project_deployments(db: &DbPool, project_id: i64, keep: usize) -> usize {
     let mut candidate_dirs: Vec<PathBuf> = Vec::new();
@@ -485,19 +482,9 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-            sqlx::query(
-                "INSERT INTO backups(project_id, release_id, kind, path, size_bytes, note, created_at) VALUES($1, $2, 'snapshot', $3, 256, 'auto', $4)",
-            )
-            .bind(project_id)
-            .bind(rel_id)
-            .bind(rel_path.to_string_lossy().to_string())
-            .bind(1000 + i)
-            .execute(&db)
-            .await
-            .unwrap();
             if i == 1 {
                 sqlx::query(
-                    "INSERT INTO backups(project_id, release_id, kind, path, size_bytes, note, created_at) VALUES($1, $2, 'manual', 'manual.tar.gz', 100, 'keep', $3)",
+                    "INSERT INTO backups(project_id, release_id, kind, path, size_bytes, note, created_at) VALUES($1, $2, 'full-snapshot', 'mine.tar.gz', 100, 'keep', $3)",
                 )
                 .bind(project_id)
                 .bind(rel_id)
@@ -531,7 +518,7 @@ mod tests {
         .unwrap();
         assert_eq!(kept_ids, dep_ids[2..].to_vec());
 
-        // Logs & non-manual backups for pruned deployments (1 & 2) removed; manual backup preserved with NULL release_id
+        // Logs of the pruned deployments (1 & 2) are gone; a backup stays when its release goes
         let log_count_pruned: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM logs WHERE deployment_id IN ($1, $2)",
         )
@@ -543,23 +530,13 @@ mod tests {
         assert_eq!(log_count_pruned, 0);
 
         let manual_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM backups WHERE project_id = $1 AND kind = 'manual' AND release_id IS NULL",
+            "SELECT COUNT(*) FROM backups WHERE project_id = $1 AND note = 'keep' AND release_id IS NULL",
         )
         .bind(project_id)
         .fetch_one(&db)
         .await
         .unwrap();
         assert_eq!(manual_count, 1);
-
-        let auto_backup_pruned: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM backups WHERE project_id = $1 AND kind = 'snapshot' AND path LIKE $2",
-        )
-        .bind(project_id)
-        .bind(format!("%rel-{}", dep_ids[0]))
-        .fetch_one(&db)
-        .await
-        .unwrap();
-        assert_eq!(auto_backup_pruned, 0);
 
         // Old release dirs deleted; newer 5 intact; persistent container DB intact!
         assert!(!releases_dir.join(format!("rel-{}", dep_ids[0])).exists());
@@ -658,6 +635,7 @@ mod tests {
     async fn test_create_deployment_immediately_prunes_oldest_on_sixth_start() {
         let root = test_temp_dir("create-dep-cap");
         let db = isolated_pool().await;
+        sqlx::query("UPDATE settings SET value = '5' WHERE key = 'default_retention'").execute(&db).await.unwrap();
         let deploy_dir = root.join("apps").join("myapp");
         let releases_dir = deploy_dir.join("releases");
         fs::create_dir_all(&releases_dir).unwrap();

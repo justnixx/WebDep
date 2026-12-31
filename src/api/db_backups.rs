@@ -16,7 +16,7 @@ use super::databases::get_authorized_database;
 use super::limits::BACKUP_LIMIT_TAG;
 
 /// A database owner or anyone with the backups power may use these.
-const POWERS: &[&str] = &["backups", "databases_manage"];
+pub(crate) const POWERS: &[&str] = &["backups", "databases_manage"];
 
 #[derive(Serialize)]
 struct DbBackupItem {
@@ -122,9 +122,6 @@ pub(crate) async fn create_db_backup_handler(
     payload: Option<Json<CreateDbBackupPayload>>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let (actor, db) = get_authorized_database(&state, &headers, POWERS, id).await?;
-    ensure_running(&db)?;
-    let conn = conn_for(&state, &db).await?;
-
     let limit = crate::app_limits::get(&state.db, crate::app_limits::Kind::Database, id)
         .await
         .ok()
@@ -144,21 +141,48 @@ pub(crate) async fn create_db_backup_handler(
         .filter(|s: &String| !s.is_empty())
         .unwrap_or_else(|| "Manual backup".to_string());
 
+    let (backup_id, _) = start_dump(&state, &actor.username, &db, &note, false).await?;
+    Ok(Json(serde_json::json!({ "backupId": backup_id, "status": "running" })))
+}
+
+/// A backup made by the database's schedule.
+pub(crate) async fn start_scheduled_backup(state: &AppState, id: i64) -> ApiResult<(i64, tokio::task::JoinHandle<()>)> {
+    let db = state
+        .databases
+        .get(id)
+        .await
+        .map_err(internal)?
+        .ok_or((StatusCode::NOT_FOUND, "Database not found".to_string()))?;
+    start_dump(state, super::backup_schedules::ACTOR, &db, "Scheduled backup", true).await
+}
+
+/// Starts a backup and returns at once. The returned task ends when the backup does.
+async fn start_dump(
+    state: &AppState,
+    actor: &str,
+    db: &crate::databases::ManagedDatabase,
+    note: &str,
+    scheduled: bool,
+) -> ApiResult<(i64, tokio::task::JoinHandle<()>)> {
+    ensure_running(db)?;
+    let conn = conn_for(state, db).await?;
+    let id = db.id;
     let backup_id: i64 = sqlx::query_scalar(
-        "INSERT INTO database_backups(database_id, created_at, status, note, created_by) VALUES($1, $2, 'running', $3, $4) RETURNING id",
+        "INSERT INTO database_backups(database_id, created_at, status, note, created_by, scheduled) VALUES($1, $2, 'running', $3, $4, $5) RETURNING id",
     )
     .bind(id)
     .bind(crate::db::now())
-    .bind(&note)
-    .bind(&actor.username)
+    .bind(note)
+    .bind(actor)
+    .bind(scheduled)
     .fetch_one(&state.db)
     .await
     .map_err(internal)?;
 
     let data_dir = state.cluster.data_dir().to_path_buf();
     let dest = crate::db_backups::dump_path(&data_dir, id, backup_id);
-    let (state2, actor_name, db_name) = (state.clone(), actor.username.clone(), database_tag(db.id));
-    tokio::spawn(async move {
+    let (state2, actor_name, db_name) = (state.clone(), actor.to_string(), database_tag(db.id));
+    let task = tokio::spawn(async move {
         let outcome = crate::db_backups::create_dump_for(&conn, &dest).await;
         match outcome {
             Ok(info) => {
@@ -187,7 +211,7 @@ pub(crate) async fn create_db_backup_handler(
             }
         }
     });
-    Ok(Json(serde_json::json!({ "backupId": backup_id, "status": "running" })))
+    Ok((backup_id, task))
 }
 
 #[derive(Deserialize)]
@@ -285,7 +309,13 @@ pub(crate) async fn delete_db_backup_handler(
     headers: HeaderMap,
     AxPath((id, backup_id)): AxPath<(i64, i64)>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let (actor, db) = get_authorized_database(&state, &headers, POWERS, id).await?;
+    let (actor, _db) = get_authorized_database(&state, &headers, POWERS, id).await?;
+    remove_backup(&state, &actor.username, id, backup_id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Deletes one backup with its file. Refused while it is locked or being made.
+pub(crate) async fn remove_backup(state: &AppState, actor: &str, id: i64, backup_id: i64) -> ApiResult<()> {
     let row = sqlx::query("SELECT status, locked, archive_path FROM database_backups WHERE id = $1 AND database_id = $2")
         .bind(backup_id)
         .bind(id)
@@ -312,8 +342,8 @@ pub(crate) async fn delete_db_backup_handler(
         .execute(&state.db)
         .await
         .map_err(internal)?;
-    log_audit(&state, &actor.username, "db.backup.delete", Some(&database_tag(db.id)), Some(&format!("Deleted backup #{backup_id}"))).await;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    log_audit(state, actor, "db.backup.delete", Some(&database_tag(id)), Some(&format!("Deleted backup #{backup_id}"))).await;
+    Ok(())
 }
 
 /// Streams a finished dump to the browser.

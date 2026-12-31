@@ -6,6 +6,7 @@
 import {
   state,
   getSelectedProject,
+  claimForProject,
   paginateAndRender,
   escapeHtml,
   formatDate,
@@ -27,9 +28,11 @@ async function loadReleasesView() {
   const p = getSelectedProject();
   const tbody = document.getElementById('releases-table-body');
   if (!p) return;
+  const isOpen = claimForProject(tbody, p, '<tr><td colspan="9" style="text-align: center; padding: 24px;">Loading releases</td></tr>');
 
   try {
     const releases = await api(`/api/projects/${p.id}/releases`, { noCache: true });
+    if (!isOpen()) return;
     if (!releases.length) {
       tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; padding: 24px;">No releases created yet.</td></tr>';
       const bar = document.getElementById('releases-pagination');
@@ -49,7 +52,7 @@ async function loadReleasesView() {
             <td>${formatDate(r.deployed_at || r.created_at)}</td>
             <td><span class="badge ${r.build_status === 'success' ? 'badge-success' : 'badge-neutral'}">${escapeHtml(r.build_status ? r.build_status.charAt(0).toUpperCase() + r.build_status.slice(1) : '')}</span></td>
             <td><span class="badge ${r.health_status === 'ok' ? 'badge-success' : 'badge-neutral'}">${escapeHtml(r.health_status ? r.health_status.charAt(0).toUpperCase() + r.health_status.slice(1) : '')}</span></td>
-            <td>${isLive ? '<span class="badge badge-success">Live</span>' : '<span class="badge badge-neutral">Retained</span>'}</td>
+            <td>${releaseBadge(r)}</td>
             <td>
               <div style="display: flex; gap: 6px;">
                 ${hasPower('deploy') && !isLive && r.status === 'succeeded' ? `<button class="btn btn-primary btn-sm" onclick="rollbackToRelease(${p.id}, ${r.id})">Rollback</button>` : ''}
@@ -62,8 +65,16 @@ async function loadReleasesView() {
       }).join(''));
     });
   } catch (err) {
+    if (!isOpen()) return;
     tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--danger); padding: 24px;">${escapeHtml(err.message)}</td></tr>`;
   }
+}
+
+function releaseBadge(r) {
+  if (r.live) return '<span class="badge badge-success">Live</span>';
+  if (r.status === 'succeeded') return '<span class="badge badge-neutral">Retained</span>';
+  if (r.status === 'failed') return '<span class="badge badge-danger" title="It never went live, so you can\'t roll back to it">Not deployed</span>';
+  return '<span class="badge badge-warning">In progress</span>';
 }
 
 async function loadRollbacksView() {
@@ -72,9 +83,12 @@ async function loadRollbacksView() {
 
   const liveInfo = document.getElementById('rollback-live-info');
   const tbody = document.getElementById('rollbacks-table-body');
+  if (liveInfo && tbody && tbody.dataset.projectId !== String(p.id)) liveInfo.textContent = '';
+  const isOpen = claimForProject(tbody, p, '<tr><td colspan="7" style="text-align: center; padding: 24px;">Loading releases</td></tr>');
 
   try {
     const releases = await api(`/api/projects/${p.id}/releases`, { noCache: true });
+    if (!isOpen()) return;
     const live = releases.find((r) => r.live);
 
     if (live) {
@@ -108,6 +122,7 @@ async function loadRollbacksView() {
       `).join(''));
     });
   } catch (err) {
+    if (!isOpen()) return;
     tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--danger); padding: 24px;">${escapeHtml(err.message)}</td></tr>`;
   }
 }
@@ -151,10 +166,10 @@ async function deleteRelease(projectId, releaseId) {
 }
 
 function openCreateReleaseModal() {
-  let p = getSelectedProject();
-  if (!p && state.projects && state.projects.length > 0) {
-    p = state.projects[0];
-    state.selectedProjectId = p.id;
+  const p = getSelectedProject();
+  if (!p && state.projects?.length) {
+    toast('Open the website or service you want a release of first.', 'warning');
+    return;
   }
   if (!p) {
     toast('Please create a website first before creating a release.', 'warning');

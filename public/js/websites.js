@@ -3,7 +3,9 @@
  * Hosted websites list, configuration detector, port allocator, and website modal workflows
  */
 
+import { fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort } from './create_form.js';
 import { icon } from './icons.js';
+import { appStack } from './app_stack.js';
 import {
   state,
   getSelectedProject,
@@ -23,7 +25,7 @@ import {
   appNodeBadgeHtml,
   isGameServer,
 } from './state.js';
-import { api, toast } from './api.js';
+import { api, toast, isPanelReachable } from './api.js';
 import { cleanDomainList } from './settings.js';
 import { toggleDatabaseAccessIpFields } from './databases_modal.js';
 import { readLimitFields, resetLimitFields, setLimitFieldsVisible } from './limits_fields.js';
@@ -74,8 +76,10 @@ async function loadProjects(force = false) {
     if (typeof renderWebsiteWorkspaceHeader === 'function') {
       renderWebsiteWorkspaceHeader();
     }
+    window.leaveMissingEntity?.('project', force);
   } catch (err) {
-    toast(`Failed to load projects: ${err.message}`, 'error');
+    // The pill in the header already says when the whole panel is down.
+    if (isPanelReachable()) toast(`Failed to load projects: ${err.message}`, 'error');
   }
 }
 
@@ -160,37 +164,8 @@ function renderProjectsList() {
       accessBadge = `<span class="badge badge-warning" style="font-size: 10px;">${icon('globe', { size: 10 })} Public</span>`;
     }
 
-    const pt = (p.project_type || '').toLowerCase();
-    const sc = (p.start_cmd || '').toLowerCase();
     const iconColor = 'var(--text-main)';
-    // Prefer the template the site was created with; fall back to sniffing the start command.
-    const TYPE_LABELS = {
-      node: ['nodejs', 'Node.js App'],
-      express: ['nodejs', 'Express App'],
-      nextjs: ['typescript', 'Next.js App'],
-      vite: ['typescript', 'Vite / React App'],
-      python: ['python', 'Python Web'],
-      java: ['java', 'Java App'],
-      go: ['go', 'Go Web App'],
-      rust: ['rust', 'Rust Web App'],
-      php: ['php', 'PHP Site'],
-      ruby: ['ruby', 'Ruby Web App'],
-      docker: ['docker', 'Docker Container'],
-    };
-    const fromCommand = () => {
-      if (sc.includes('python') || sc.includes('.py') || sc.includes('gunicorn') || sc.includes('uvicorn')) return ['python', 'Python Web'];
-      if (sc.includes('java') || sc.includes('.jar')) return ['java', 'Java App'];
-      if (sc.includes('go run') || /(^|\s)\.\/[\w-]+$/.test(sc)) return ['go', 'Go Web App'];
-      if (sc.includes('cargo')) return ['rust', 'Rust Web App'];
-      if (sc.includes('php')) return ['php', 'PHP Site'];
-      if (sc.includes('ruby') || sc.includes('rails')) return ['ruby', 'Ruby Web App'];
-      if (sc.includes('docker')) return ['docker', 'Docker Container'];
-      if (/\b(node|npm|yarn|pnpm|bun)\b/.test(sc)) return ['nodejs', 'Node.js App'];
-      return null;
-    };
-    const detected = (pt !== 'custom' && TYPE_LABELS[pt]) || fromCommand();
-    const typeIconName = detected ? detected[0] : 'globe';
-    const typeName = pt === 'custom' ? 'Custom App' : (detected ? detected[1] : 'Website Application');
+    const { icon: typeIconName, name: typeName } = appStack(p);
 
     const subTitle = typeName;
 
@@ -332,11 +307,8 @@ function openAddWebsiteModal() {
   document.getElementById('website-form')?.closest('.modal-container')?.classList.toggle('is-editing', false);
   const form = document.getElementById('website-form');
   if (form) form.reset();
-  const branchInput = document.getElementById('website-branch');
-  if (branchInput) {
-    branchInput.value = 'main';
-    branchInput.dataset.touched = '';
-  }
+  resetBranchField('website');
+  resetPortField('website-port');
   const idInput = document.getElementById('website-form-id');
   if (idInput) idInput.value = '';
   resetLimitFields('website');
@@ -366,9 +338,6 @@ function openAddWebsiteModal() {
   // Apply default preset (node)
   applyPreset('node');
 
-  const portInput = document.getElementById('website-port');
-  if (portInput) portInput.value = getNextAvailablePort(3000);
-
   populateTargetNodeSelect('website-node-id', 'website-node-group', null, false)
     .catch((err) => console.warn('Could not load target nodes:', err))
     .finally(() => void refreshSuggestedPort('website-port', 'website-node-id', 3000));
@@ -394,9 +363,9 @@ async function openEditWebsiteModal(projectId) {
   document.getElementById('website-slug').readOnly = true;
   document.getElementById('website-repo').value = p.repo_url || '';
   void initCredentialSelect('website-git-credential', p.id);
-  document.getElementById('website-branch').value = p.branch || 'main';
+  resetBranchField('website', p.branch || 'main');
   document.getElementById('website-domains').value = (p.domains || []).join(', ');
-  document.getElementById('website-port').value = p.port || getNextAvailablePort(3000);
+  document.getElementById('website-port').value = p.port || '';
   const accessInput = document.getElementById('website-access-mode');
   if (accessInput) accessInput.value = p.access_mode || 'local';
   const ipsInput = document.getElementById('website-allowed-ips');
@@ -417,7 +386,6 @@ async function openEditWebsiteModal(projectId) {
   document.getElementById('website-build-cmd').value = p.build_cmd || '';
   document.getElementById('website-start-cmd').value = p.start_cmd || '';
   document.getElementById('website-auto-deploy').checked = Boolean(p.auto_deploy);
-  document.getElementById('website-auto-backup').checked = Boolean(p.auto_backup);
 
   const detectBtn = document.getElementById('website-detect-btn');
   if (detectBtn) detectBtn.style.display = 'inline-flex';
@@ -453,59 +421,6 @@ async function detectProjectConfiguration() {
 }
 window.detectProjectConfiguration = detectProjectConfiguration;
 
-function getNextAvailablePort(basePort = 3000) {
-  const used = new Set();
-  // Reserve system & platform daemon ports
-  [22, 80, 443, 4600].forEach((p) => used.add(p));
-
-  // Collect ports from all websites & backend services
-  (state.projects || []).forEach((p) => {
-    if (p.port) used.add(Number(p.port));
-  });
-
-  // Collect ports from all databases
-  (state.databases || []).forEach((d) => {
-    if (d.port) used.add(Number(d.port));
-  });
-
-  let port = Math.max(1024, Number(basePort) || 3000);
-  while (used.has(port) && port < 65535) {
-    port++;
-  }
-  return port;
-}
-window.getNextAvailablePort = getNextAvailablePort;
-
-/**
- * Asks the server for the port a new app or database should use: the node's open ports one by one,
- * skipping used ones and ones something already listens on. Returns the port, or null after
- * telling the user that no port is available.
- */
-export async function fetchSuggestedPort(nodeId, base = 3000) {
-  const q = new URLSearchParams({ base: String(base) });
-  if (nodeId) q.set('nodeId', String(nodeId));
-  try {
-    const res = await api(`/api/ports/suggest?${q}`, { noCache: true });
-    return Number(res.port) || null;
-  } catch (err) {
-    if (!window.handleNoFreePort?.(err)) toast(`No port available: ${err.message}`, 'error');
-    return null;
-  }
-}
-
-/** Puts the server's port suggestion into a create form's port field (new apps only). */
-export async function refreshSuggestedPort(portInputId, nodeSelectId, base) {
-  const input = document.getElementById(portInputId);
-  if (!input) return;
-  const nodeId = nodeSelectId ? Number(document.getElementById(nodeSelectId)?.value || 0) : 0;
-  const port = await fetchSuggestedPort(nodeId, base);
-  if (port) {
-    input.value = String(port);
-    input.title = 'Chosen automatically from the open ports of the node';
-  }
-}
-window.refreshSuggestedPort = refreshSuggestedPort;
-window.fetchSuggestedPort = fetchSuggestedPort;
 document.getElementById('website-node-id')?.addEventListener('change', () => {
   if (!document.getElementById('website-form-id')?.value) void refreshSuggestedPort('website-port', 'website-node-id', 3000);
 });
@@ -516,12 +431,9 @@ function applyPreset(type) {
     c.classList.toggle('active', c.getAttribute('data-type') === type);
   });
 
-  const isEditing = Boolean(document.getElementById('website-form-id')?.value);
-  const assignedPort = isEditing ? (conf.port || 3000) : getNextAvailablePort(conf.port || 3000);
   // {{PORT}} is resolved to the site's port at deploy time, so it stays correct if the port changes.
   const healthUrl = conf.health_url || '';
 
-  document.getElementById('website-port').value = assignedPort || '';
   document.getElementById('website-deploy-method').value = conf.deploy_method || 'managed';
   document.getElementById('website-install-cmd').value = conf.install_cmd || '';
   document.getElementById('website-build-cmd').value = conf.build_cmd || '';
@@ -560,7 +472,9 @@ document.getElementById('browse-github-repos-btn')?.addEventListener('click', as
         const selected = repos.find((r) => r.clone_url === sel.value);
         if (selected) {
           selectCredentialForRepo('website-git-credential', selected.credential_id);
-          if (document.getElementById('website-branch').dataset.touched !== '1') document.getElementById('website-branch').value = selected.default_branch || 'main';
+          const branchEl = document.getElementById('website-branch');
+          if (branchEl.dataset.touched !== '1') branchEl.value = selected.default_branch || 'main';
+          void lookUpBranches('website');
           if (!document.getElementById('website-name').value) {
             const shortName = selected.full_name.split('/')[1] || selected.full_name;
             document.getElementById('website-name').value = shortName;
@@ -655,7 +569,6 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
     build_cmd: document.getElementById('website-build-cmd')?.value.trim() || '',
     start_cmd: startCmd,
     auto_deploy: Boolean(document.getElementById('website-auto-deploy')?.checked),
-    auto_backup: Boolean(document.getElementById('website-auto-backup')?.checked),
   };
   if (!id && selectedNodeVal) {
     payload.node_id = Number(selectedNodeVal);
@@ -683,6 +596,7 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
     } else {
       const res = await api('/api/projects', { method: 'POST', body: payload });
       toast(`Website "${payload.name}" created.`, 'success');
+      noteChangedPort(payload.port, (res.project || res).port);
       state.selectedProjectId = res.project ? res.project.id : res.id;
     }
     closeModal('modal-website');
@@ -752,6 +666,5 @@ export {
   openAddWebsiteModal,
   openEditWebsiteModal,
   detectProjectConfiguration,
-  getNextAvailablePort,
   deleteProject,
 };

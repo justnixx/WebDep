@@ -135,8 +135,10 @@ impl Runtime {
                     });
                 }
 
-                // Every 6s (every 3rd tick), also check preserved local workloads from previous panel instances
-                if tick.is_multiple_of(3) {
+                // Every 6s (every 3rd tick), also check preserved local workloads from previous panel
+                // instances. Not while the panel is still bringing apps back after its own start: one
+                // that hasn't had its turn yet would be marked stopped.
+                if tick.is_multiple_of(3) && !rt.is_resuming() {
                     let external_running: Vec<(i64, u32)> = sqlx::query_as::<_, (i64, Option<i64>)>(
                         "SELECT id, app_pid FROM projects
                          WHERE app_status = 'running'
@@ -275,5 +277,29 @@ mod loopback_tests {
         assert!(!super::is_loopback_host("169.254.169.254"));
         assert!(!super::is_loopback_host("10.0.0.5"));
         assert!(!super::is_loopback_host("example.com"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn status_changes_clear_cached_pages_and_resuming_ends_with_its_guard() {
+        let db = crate::pg_control::test_db::isolated_pool().await;
+        let rt = Arc::new(Runtime::new(db.clone(), crate::logs::Logs::new(db)));
+        let cache = Arc::new(crate::cache::AppCache::new());
+        rt.attach_cache(cache.clone());
+
+        let before = cache.generation();
+        rt.mark_project_stopped(1).await;
+        assert!(cache.generation() > before, "pages must not keep showing the old status");
+
+        let guard = rt.begin_resume();
+        assert!(rt.is_resuming());
+        let before = cache.generation();
+        drop(guard);
+        assert!(!rt.is_resuming());
+        assert!(cache.generation() > before);
     }
 }

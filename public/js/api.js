@@ -7,6 +7,21 @@ import { state, clientCache, inflightGets, persistCacheToSession, getCacheTtlMs,
 import { animateToastEnter, animateToastExit } from './motion_ui.js';
 
 
+let panelReachable = true;
+
+/** Keeps the pill in the header honest: green only while the panel answers. */
+function setPanelReachable(reachable) {
+  if (reachable === panelReachable) return;
+  panelReachable = reachable;
+  const dot = document.getElementById('server-status-dot');
+  dot?.classList.toggle('online', reachable);
+  dot?.classList.toggle('offline', !reachable);
+  const text = document.getElementById('server-status-text');
+  if (text) text.textContent = reachable ? 'Server Online' : 'Server Offline';
+}
+
+export const isPanelReachable = () => panelReachable;
+
 async function networkFetch(path, options = {}) {
   const headers = {
     'Accept': 'application/json',
@@ -28,6 +43,7 @@ async function networkFetch(path, options = {}) {
   const timeoutId = setTimeout(() => controller.abort(), fetchOpts.timeoutMs || 15000);
 
   let res;
+  let data;
   try {
     res = await fetch(path, {
       credentials: 'same-origin',
@@ -35,12 +51,21 @@ async function networkFetch(path, options = {}) {
       ...fetchOpts,
       headers,
     });
+    // Read inside the time limit: an answer cut off halfway must not hold up later refreshes.
+    const isJson = (res.headers.get('content-type') || '').includes('application/json');
+    data = isJson ? await res.json() : await res.text();
   } catch (err) {
-    if (err.name !== 'AbortError') throw err;
+    if (err.name !== 'AbortError') {
+      setPanelReachable(false);
+      throw new Error('The panel cannot be reached. Check your connection or the server.');
+    }
     throw new Error('The server took too long to answer. The change may still be running; reload in a moment.');
   } finally {
     clearTimeout(timeoutId);
   }
+
+  // A reverse proxy in front of a stopped panel answers in its place, without a message.
+  setPanelReachable(!([502, 503, 504].includes(res.status) && !data));
 
   if (
     res.status === 401
@@ -55,14 +80,6 @@ async function networkFetch(path, options = {}) {
       showLogin();
     }
     throw new Error('Session expired. Please log in again.');
-  }
-
-  const contentType = res.headers.get('content-type') || '';
-  let data;
-  if (contentType.includes('application/json')) {
-    data = await res.json();
-  } else {
-    data = await res.text();
   }
 
   if (!res.ok) {
