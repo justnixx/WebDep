@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
+use crate::deployer::limits::DeployClock;
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct CommitInfo {
@@ -44,6 +45,47 @@ pub fn snapshot_local_files(app_dir: &Path, destination_dir: &Path) -> Result<()
     }
     // The app's own code may have put symlinks in app/: never follow them (see fs_safe).
     crate::fs_safe::copy_tree(app_dir, destination_dir, true)
+}
+
+/// Like `Command::output`, but ends the command (and the programs it started) when the deployment
+/// runs out of time or is cancelled.
+fn output_until(cmd: &mut Command, clock: Option<&DeployClock>) -> std::io::Result<std::process::Output> {
+    use std::io::Read;
+    let Some(clock) = clock else { return cmd.output() };
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    fn reader(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let (out, err) = (reader(child.stdout.take()), reader(child.stderr.take()));
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if let Err(why) = clock.check() {
+            #[cfg(unix)]
+            if let Ok(group) = libc::pid_t::try_from(child.id()) {
+                // SAFETY: the child leads its own group and has not been waited for yet.
+                unsafe { libc::kill(-group, libc::SIGKILL) };
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::other(why));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    Ok(std::process::Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
 }
 
 impl Git {
@@ -288,7 +330,7 @@ impl Git {
         Ok(())
     }
 
-    pub fn fetch(repo_dir: &Path, branch: &str, token: Option<&str>) -> Result<(), String> {
+    fn fetch(repo_dir: &Path, branch: &str, token: Option<&str>, clock: Option<&DeployClock>) -> Result<(), String> {
         Self::ensure_trusted_clone(repo_dir);
         let clean_branch = Self::validate_git_ref(branch)?;
         let target_branch = if clean_branch.is_empty() { "main" } else { &clean_branch };
@@ -297,18 +339,16 @@ impl Git {
             target_branch, target_branch
         );
 
-        let out = Self::git_cmd(token)
+        let out = output_until(Self::git_cmd(token)
             .current_dir(repo_dir)
-            .args(["fetch", "--prune", "--force", "origin", &refspec])
-            .output()
+            .args(["fetch", "--prune", "--force", "origin", &refspec]), clock)
             .map_err(|e| format!("Failed to run git fetch: {}", e))?;
 
         if !out.status.success() {
             // Fallback: fetch all remote branches (handles repos whose default branch differs or when branch is a tag/SHA)
-            let fallback = Self::git_cmd(token)
+            let fallback = output_until(Self::git_cmd(token)
                 .current_dir(repo_dir)
-                .args(["fetch", "--prune", "--force", "origin"])
-                .output()
+                .args(["fetch", "--prune", "--force", "origin"]), clock)
                 .map_err(|e| format!("Failed to run git fetch: {}", e))?;
 
             if !fallback.status.success() {
@@ -335,6 +375,17 @@ impl Git {
     /// Clones `repo_url` into `target_dir`, or fetches it when already cloned. `token` is the
     /// app's linked GitHub token (src/git_credentials.rs); `None` pulls anonymously.
     pub fn clone_or_fetch(repo_url: &str, target_dir: &Path, branch: &str, token: Option<&str>) -> Result<(), String> {
+        Self::clone_or_fetch_until(repo_url, target_dir, branch, token, None)
+    }
+
+    /// `clone_or_fetch` that gives up when the deployment does.
+    pub fn clone_or_fetch_until(
+        repo_url: &str,
+        target_dir: &Path,
+        branch: &str,
+        token: Option<&str>,
+        clock: Option<&DeployClock>,
+    ) -> Result<(), String> {
         Self::validate_git_url(repo_url)?;
         let clean_branch = Self::validate_git_ref(branch)?;
         let url = Self::remote_url(repo_url);
@@ -345,7 +396,7 @@ impl Git {
                 .current_dir(target_dir)
                 .args(["remote", "set-url", "origin", &url])
                 .output();
-            return Self::fetch(target_dir, &clean_branch, token).map_err(|e| Self::friendly_err(&e, token));
+            return Self::fetch(target_dir, &clean_branch, token, clock).map_err(|e| Self::friendly_err(&e, token));
         }
 
         // Clean any partial non-git directory before cloning
@@ -364,8 +415,7 @@ impl Git {
             if with_branch && !clean_branch.is_empty() {
                 cmd.args(["--branch", &clean_branch]);
             }
-            cmd.args(["--", &url, target])
-                .output()
+            output_until(cmd.args(["--", &url, target]), clock)
                 .map_err(|e| format!("Failed to run git clone: {}", e))
         };
 
@@ -508,6 +558,44 @@ impl Git {
         list
     }
 
+    /// The repository's default branch and all its branches (default first), read over HTTP(S).
+    pub async fn remote_branches(repo_url: &str, token: Option<&str>) -> Result<(Option<String>, Vec<String>), String> {
+        let url = Self::remote_url(repo_url);
+        Self::validate_git_url(&url)?;
+        let lower = url.to_ascii_lowercase();
+        if !lower.starts_with("https://") && !lower.starts_with("http://") {
+            return Err("Branches can only be looked up for https:// repositories".to_string());
+        }
+        let mut cmd = Self::git_cmd(token);
+        cmd.args(["ls-remote", "--symref", "--", &url, "HEAD", "refs/heads/*"]);
+        let mut cmd = tokio::process::Command::from(cmd);
+        cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
+        let out = tokio::time::timeout(std::time::Duration::from_secs(12), cmd.output())
+            .await
+            .map_err(|_| "The repository took too long to answer".to_string())?
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            let err = Self::sanitize_err(&String::from_utf8_lossy(&out.stderr), token);
+            return Err(Self::friendly_err(&err, token));
+        }
+        Ok(Self::parse_branches(&String::from_utf8_lossy(&out.stdout)))
+    }
+
+    fn parse_branches(ls_remote: &str) -> (Option<String>, Vec<String>) {
+        let mut default = None;
+        let mut branches = Vec::new();
+        for line in ls_remote.lines() {
+            let Some((left, name)) = line.split_once('\t') else { continue };
+            if let Some(target) = left.strip_prefix("ref: refs/heads/").filter(|_| name == "HEAD") {
+                default = Some(target.to_string());
+            } else if let Some(branch) = name.strip_prefix("refs/heads/") {
+                branches.push(branch.to_string());
+            }
+        }
+        branches.sort_by_key(|b| (Some(b) != default.as_ref(), b.clone()));
+        (default, branches)
+    }
+
     pub fn ls_remote(repo_url: &str, branch: &str, token: Option<&str>) -> Result<String, String> {
         Self::validate_git_url(repo_url)?;
         let clean_branch = Self::validate_git_ref(branch)?;
@@ -551,6 +639,41 @@ impl Git {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hanging_git_command_ends_with_its_deployment() {
+        let start = std::time::Instant::now();
+        let limits = |deploy_timeout_s| crate::deployer::limits::DeployLimits { deploy_timeout_s, ..Default::default() };
+        let soon = DeployClock::start(limits(1), Default::default());
+        let err = output_until(Command::new("sh").args(["-c", "sleep 20"]), Some(&soon)).unwrap_err();
+        assert!(err.to_string().contains("Deploy timeout"), "{err}");
+        assert!(start.elapsed().as_secs() < 5);
+
+        let cancel = std::sync::Arc::new(crate::deployer::cancel::CancelFlag::default());
+        let later = DeployClock::start(limits(20), cancel.clone());
+        let out = output_until(Command::new("sh").args(["-c", "echo out; echo err >&2; exit 3"]), Some(&later)).unwrap();
+        assert_eq!((out.stdout.as_slice(), out.stderr.as_slice(), out.status.code()), (&b"out\n"[..], &b"err\n"[..], Some(3)));
+        cancel.cancel("sam");
+        let err = output_until(Command::new("sh").args(["-c", "sleep 20"]), Some(&later)).unwrap_err();
+        assert_eq!(err.to_string(), "Cancelled by sam.");
+    }
+
+    #[test]
+    fn the_default_branch_is_read_from_the_repository() {
+        let out = "ref: refs/heads/master\tHEAD\naaa\tHEAD\nbbb\trefs/heads/dev\naaa\trefs/heads/master\nccc\trefs/heads/feat/x\n";
+        let (default, branches) = Git::parse_branches(out);
+        assert_eq!(default.as_deref(), Some("master"));
+        assert_eq!(branches, ["master", "dev", "feat/x"]);
+        assert_eq!(Git::parse_branches(""), (None, Vec::new()), "an empty repository has no branches");
+    }
+
+    #[tokio::test]
+    async fn branches_are_never_read_from_this_server() {
+        for url in ["/etc", "file:///srv/app", "ssh://host/x.git", "ext::sh -c id"] {
+            assert!(Git::remote_branches(url, None).await.is_err(), "{url}");
+        }
+    }
 
     #[test]
     fn tokens_never_reach_urls_argv_or_errors() {

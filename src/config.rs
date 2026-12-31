@@ -38,6 +38,14 @@ pub struct Config {
     pub force_secure_cookies: bool,
 }
 
+/// `DATA_DIR` as a full path. Apps are started from their own folder, where a path relative to the
+/// panel's folder points somewhere else.
+fn absolute_data_dir(setting: &str) -> PathBuf {
+    let setting = setting.trim();
+    let dir = Path::new(if setting.is_empty() { "./data" } else { setting });
+    std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
 impl Config {
     pub fn dotenv_path() -> PathBuf {
         let cwd_env = PathBuf::from(".env");
@@ -309,9 +317,7 @@ impl Config {
             .and_then(|p| p.parse().ok())
             .unwrap_or(4600);
         let host = std::env::var("HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
-        let data_dir = std::env::var("DATA_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("./data"));
+        let data_dir = absolute_data_dir(&std::env::var("DATA_DIR").unwrap_or_default());
         let session_ttl_s = std::env::var("SESSION_TTL_S")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -340,6 +346,16 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relative_data_folder_becomes_a_full_path() {
+        let here = std::env::current_dir().unwrap();
+        for setting in ["./data", "data", "", "  "] {
+            assert_eq!(absolute_data_dir(setting), here.join("data"), "{setting:?}");
+        }
+        assert_eq!(absolute_data_dir(&here.to_string_lossy()), here);
+    }
+
 
     #[test]
     fn test_bootstrap_password_strength() {

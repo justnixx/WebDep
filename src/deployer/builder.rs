@@ -1,4 +1,6 @@
 use std::fs;
+use super::build_share::{ended_by_system, BuildShare};
+use super::limits::{DeployClock, TimeLimit};
 use std::path::{Path, PathBuf};
 use crate::logs::Logs;
 
@@ -66,19 +68,68 @@ pub async fn run_shell_cmd(
     logs: &Logs,
     project_id: i64,
     dep_id: i64,
+    limit: TimeLimit,
 ) -> Result<(), String> {
     let logs_ref = logs.clone();
-    run_shell_cmd_with_logger(cmd_str, cwd, move |channel, level, line| {
+    run_shell_cmd_with_logger(cmd_str, cwd, Some(limit), move |channel, level, line| {
         logs_ref.add(Some(project_id), Some(dep_id), channel, level, line);
     })
     .await
 }
 
+/// Runs a command in the app's folder. One that takes longer than `limit` is ended together with
+/// everything it started. Builds run side by side: one that ran out of memory next to others is
+/// tried once more when there is room again.
 pub async fn run_shell_cmd_with_logger<F>(
     cmd_str: &str,
     cwd: &Path,
+    limit: Option<TimeLimit>,
     log_fn: F,
 ) -> Result<(), String>
+where
+    F: Fn(&str, &str, &str) + Send + Sync,
+{
+    let share = BuildShare::take();
+    let started = std::time::Instant::now();
+    let crowded = share.others() > 0;
+    let out_of_memory = match run_once(cmd_str, cwd, limit.clone(), &log_fn, &share).await {
+        Ok(()) => return Ok(()),
+        Err(StepError::Failed(e)) => return Err(e),
+        Err(StepError::Ended(e)) => e,
+    };
+    if !crowded && share.others() == 0 {
+        return Err(out_of_memory);
+    }
+    log_fn("system", "warn", "The server ran out of memory with several builds running. Trying this step again when there is room.");
+    let day = std::time::Duration::from_secs(86_400);
+    let left = |limit: &TimeLimit| limit.max.saturating_sub(started.elapsed());
+    let room = share.wait_for_room(limit.as_ref().map_or(day, left));
+    match &limit {
+        Some(l) => tokio::select! {
+            () = room => {}
+            message = l.cancel.cancelled() => return Err(message),
+        },
+        None => room.await,
+    }
+    let rest = limit.map(|l| TimeLimit { max: left(&l), ..l });
+    run_once(cmd_str, cwd, rest, &log_fn, &share).await.map_err(|e| match e {
+        StepError::Failed(e) | StepError::Ended(e) => e,
+    })
+}
+
+enum StepError {
+    Failed(String),
+    /// The system ended it, most likely because memory ran out.
+    Ended(String),
+}
+
+async fn run_once<F>(
+    cmd_str: &str,
+    cwd: &Path,
+    limit: Option<TimeLimit>,
+    log_fn: &F,
+    share: &BuildShare,
+) -> Result<(), StepError>
 where
     F: Fn(&str, &str, &str) + Send + Sync,
 {
@@ -219,10 +270,15 @@ where
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    // Its own process group, so that a time limit reaches the programs it started as well.
+    #[cfg(unix)]
+    cmd.process_group(0);
+    share.apply(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| StepError::Failed(e.to_string()))?;
+    let pid = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let log_ref = &log_fn;
+    let log_ref = log_fn;
 
     let out_task = async {
         if let Some(s) = stdout {
@@ -244,15 +300,36 @@ where
         }
         tail.into_iter().collect::<Vec<_>>().join("\n")
     };
-    let (_, stderr_tail, status) = tokio::join!(out_task, err_task, child.wait());
-    let status = status.map_err(|e| e.to_string())?;
+    let run = async { tokio::join!(out_task, err_task, child.wait()) };
+    let finished = match &limit {
+        Some(l) => tokio::select! {
+            ended = tokio::time::timeout(l.max, run) => ended.map_err(|_| l.message.clone()),
+            message = l.cancel.cancelled() => Err(message),
+        },
+        None => Ok(run.await),
+    };
+    let (_, stderr_tail, status) = match finished {
+        Ok(result) => result,
+        Err(message) => {
+            if let Some(pid) = pid {
+                crate::runtime::Runtime::kill_pid_tree(pid).await;
+            }
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await;
+            return Err(StepError::Failed(message));
+        }
+    };
+    let status = status.map_err(|e| StepError::Failed(e.to_string()))?;
 
     if status.success() {
         Ok(())
+    } else if ended_by_system(status) {
+        Err(StepError::Ended(
+            "The system ended this step, most likely because the server ran out of memory. Free up memory or add swap, then deploy again.".into(),
+        ))
     } else if stderr_tail.is_empty() {
-        Err(format!("command exited with {status}"))
+        Err(StepError::Failed(format!("command exited with {status}")))
     } else {
-        Err(stderr_tail)
+        Err(StepError::Failed(stderr_tail))
     }
 }
 
@@ -299,7 +376,7 @@ pub fn effective_install_cmd(dir: &Path, configured: &str) -> Option<String> {
 /// Runs an install command, with the known retries: `npm ci` falls back to `npm install`, and pip
 /// blocked by PEP 668 / Debian-managed packages retries with `--break-system-packages --ignore-installed`.
 /// The failure is logged; the returned error is the command's stderr.
-pub async fn run_install_cmd<F>(cmd: &str, dir: &Path, log_fn: F) -> Result<(), String>
+pub async fn run_install_cmd<F>(cmd: &str, dir: &Path, clock: Option<&DeployClock>, log_fn: F) -> Result<(), String>
 where
     F: Fn(&str, &str, &str) + Send + Sync + Clone,
 {
@@ -313,19 +390,21 @@ where
     }
     let cmd = &cmd;
     log_fn("build", "info", &format!("Running install: {cmd}"));
-    let mut result = run_shell_cmd_with_logger(cmd, dir, log_fn.clone()).await;
-    if let Err(e) = &result {
+    let limit = || clock.map(DeployClock::step);
+    let mut result = run_shell_cmd_with_logger(cmd, dir, limit(), log_fn.clone()).await;
+    // Another try after running out of time would only take as long again.
+    if let Some(e) = result.as_ref().err().filter(|e| clock.is_none_or(|c| c.may_retry(e))) {
         let pip_blocked = ["externally-managed-environment", "break-system-packages", "uninstall-no-record-file", "RECORD"]
             .iter()
             .any(|s| e.contains(s));
         if cmd.contains("npm ci") && dir.join("package.json").exists() {
             log_fn("build", "warn", "npm ci failed, falling back to npm install...");
-            result = run_shell_cmd_with_logger("npm install", dir, log_fn.clone()).await;
+            result = run_shell_cmd_with_logger("npm install", dir, limit(), log_fn.clone()).await;
         } else if cmd.contains("pip") && pip_blocked {
             let flags = if own_package_folder { "--break-system-packages" } else { "--break-system-packages --ignore-installed" };
             log_fn("build", "warn", &format!("Pip hit Debian system package conflict or PEP 668. Retrying with {flags}..."));
             let retry = format!("{cmd} {flags}");
-            result = run_shell_cmd_with_logger(&retry, dir, log_fn.clone()).await;
+            result = run_shell_cmd_with_logger(&retry, dir, limit(), log_fn.clone()).await;
         }
     }
     if let Err(e) = &result {
@@ -423,7 +502,7 @@ where
     // Logged on the `app` channel: that is what the app's Logs tab shows (deploy logs use `build`).
     let app_log = move |_channel: &str, level: &str, line: &str| log_fn("app", level, line);
     app_log("app", "info", "Reinstalling dependencies before start");
-    run_install_cmd(&cmd, dir, app_log).await
+    run_install_cmd(&cmd, dir, None, app_log).await
 }
 
 pub const NO_INSTALL_MSG: &str =
@@ -449,6 +528,41 @@ pub fn recorded_release_start_cmd(release_dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::with_latest_versions as latest;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_build_that_ran_out_of_memory_next_to_others_is_tried_again() {
+        use super::{run_shell_cmd_with_logger, BuildShare};
+        let dir = std::env::temp_dir().join(format!("webdep-oom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = BuildShare::take();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            drop(other);
+        });
+        let cmd = "if [ -f again ]; then exit 0; fi; touch again; kill -9 $$";
+        run_shell_cmd_with_logger(cmd, &dir, None, |_, _, _| {}).await.expect("works the second time");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_over_its_time_limit_is_ended_with_everything_it_started() {
+        use super::{run_shell_cmd_with_logger, TimeLimit};
+        let dir = std::env::temp_dir().join(format!("webdep-step-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let limit = TimeLimit { max: std::time::Duration::from_millis(700), message: "too long".into(), cancel: Default::default() };
+        let started = std::time::Instant::now();
+        // The program in the background would write the file 2 seconds later.
+        let cmd = "(sleep 2; touch survived) & sleep 30";
+        let result = run_shell_cmd_with_logger(cmd, &dir, Some(limit), |_, _, _| {}).await;
+        assert_eq!(result.unwrap_err(), "too long");
+        assert!(started.elapsed().as_secs() < 5);
+        tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+        assert!(!dir.join("survived").exists(), "a program it started kept running");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn ignore_installed_is_dropped_cleanly() {

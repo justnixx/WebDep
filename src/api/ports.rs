@@ -44,6 +44,20 @@ async fn load_node(state: &AppState, node_id: i64) -> Result<crate::cluster::Clu
         .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Node #{node_id} not found")))
 }
 
+/// Applies firewall changes in a task of their own: a large pool takes minutes, and a browser that
+/// gives up must not stop the outcome from being recorded.
+async fn apply_firewall(
+    state: &AppState,
+    node: &crate::cluster::ClusterNode,
+    allow: Vec<u16>,
+    deny: Vec<u16>,
+) -> Result<(), String> {
+    let (db, cluster, node) = (state.db.clone(), state.cluster.clone(), node.clone());
+    tokio::spawn(async move { ports::apply_on_node(&db, &cluster, &node, allow, deny).await })
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Brings the node's firewall in line with the pool for `changed` ports: open and public
 /// ports are allowed, everything else loses WebDep's allow rule. Returns a note when the
 /// change couldn't be applied yet (offline node, firewall error); the pool change stands and
@@ -53,7 +67,7 @@ async fn sync_ports(state: &AppState, node: &crate::cluster::ClusterNode, change
         return None;
     }
     let (allow, deny) = ports::firewall_targets(&state.db, node.id, &changed).await;
-    ports::apply_on_node(&state.db, &state.cluster, node, allow, deny).await.err()
+    apply_firewall(state, node, allow, deny).await.err()
 }
 
 async fn pool_response(state: &AppState, node_id: i64, firewall_note: Option<String>) -> Result<Json<serde_json::Value>, ApiError> {
@@ -206,7 +220,7 @@ pub(crate) async fn sync_node_firewall_handler(
     verify_admin(&state, &headers).await?;
     let node = load_node(&state, node_id).await?;
     let (allow, deny) = ports::firewall_plan(&state.db, node_id).await;
-    let note = ports::apply_on_node(&state.db, &state.cluster, &node, allow, deny).await.err();
+    let note = apply_firewall(&state, &node, allow, deny).await.err();
     pool_response(&state, node_id, note).await
 }
 
@@ -227,6 +241,19 @@ async fn app_node(state: &AppState, project: &crate::projects::Project) -> Resul
 pub(crate) struct AppPortPayload {
     /// Port to use; `None` picks the node's next free port.
     port: Option<u16>,
+}
+
+/// Refuses a port that anything else uses, asking the node itself when the app runs elsewhere.
+pub(crate) async fn require_free_port(state: &AppState, node_id: i64, port: u16, owner: ports::Owner) -> Result<(), ApiError> {
+    if ports::check_move(&state.db, node_id, port, owner).await.map_err(bad)? {
+        let params = serde_json::json!({ "preferredPort": port, "usedPorts": [] });
+        let answer = state.cluster.call_node(node_id, "node.allocate_free_port", params, std::time::Duration::from_secs(4)).await;
+        // A node that can't be asked right now doesn't block the change.
+        if answer.ok().and_then(|v| v["port"].as_u64()).is_some_and(|free| free != u64::from(port)) {
+            return Err(bad(ports::busy_message(port)));
+        }
+    }
+    Ok(())
 }
 
 /// Moves an app to another port on its node, then refreshes its process, firewall and Caddy
@@ -252,9 +279,7 @@ pub(crate) async fn set_app_port_handler(
             ports::check_assignable(&state.db, node.id, port, Some(id)).await.map_err(bad)?;
             port
         }
-        (Some(port), false) => crate::db::allocate_global_unique_port(&state.db, Some(port), port, Some(id), None)
-            .await
-            .map_err(bad)?,
+        (Some(port), false) => port,
         (None, true) => ports::next_free_port(&state.db, node.id, &current.into_iter().collect::<Vec<_>>())
             .await
             .map_err(internal)?
@@ -264,9 +289,7 @@ pub(crate) async fn set_app_port_handler(
     if Some(target) == current {
         return Ok(Json(prev));
     }
-    if target < ports::MIN_POOL_PORT {
-        return Err(bad(format!("Ports below {} are reserved for the system.", ports::MIN_POOL_PORT)));
-    }
+    require_free_port(&state, node.id, target, ports::Owner::Project(id)).await?;
 
     sqlx::query("UPDATE projects SET port = $1, assigned_port = CASE WHEN assigned_port IS NULL THEN NULL ELSE $1 END WHERE id = $2")
         .bind(i32::from(target))
@@ -371,7 +394,22 @@ pub(crate) async fn suggest_port_handler(
         None => state.cluster.default_local_node_id().await.ok_or_else(|| bad("No node is available."))?,
     };
     let node = load_node(&state, node_id).await?;
-    let s = ports::suggest_port(&state.db, node.id, q.base.unwrap_or(3000)).await.map_err(bad)?;
+    let base = q.base.unwrap_or(3000);
+    let mut s = ports::suggest_port(&state.db, node.id, base).await.map_err(bad)?;
+    // Only another node itself knows which ports its programs use: ask it, and go on to the next
+    // port when it says this one is taken. A node that doesn't answer keeps the suggestion.
+    if state.cluster.should_proxy_to_node(Some(node.id)).await.ok().flatten().is_some() {
+        let mut busy = Vec::new();
+        for _ in 0..10 {
+            let params = serde_json::json!({ "preferredPort": s.port, "usedPorts": [] });
+            let answer = state.cluster.call_node(node.id, "node.allocate_free_port", params, std::time::Duration::from_secs(4)).await;
+            match answer.ok().and_then(|v| v["port"].as_u64()) {
+                Some(free) if free != u64::from(s.port) => busy.push(s.port),
+                _ => break,
+            }
+            s = ports::suggest_port_except(&state.db, node.id, base, &busy).await.map_err(bad)?;
+        }
+    }
     Ok(Json(serde_json::json!({ "port": s.port, "source": s.source, "skippedBusy": s.skipped_busy, "nodeName": node.name })))
 }
 
@@ -410,7 +448,7 @@ pub(crate) async fn set_database_port_handler(
             ports::check_assignable_for(&state.db, node.id, port, ports::Owner::Database(id)).await.map_err(bad)?;
             port
         }
-        (Some(port), false) => crate::db::allocate_global_unique_port(&state.db, Some(port), port, None, Some(id)).await.map_err(bad)?,
+        (Some(port), false) => port,
         (None, true) => ports::next_free_port(&state.db, node.id, &[current])
             .await
             .map_err(internal)?
@@ -420,9 +458,7 @@ pub(crate) async fn set_database_port_handler(
     if target == current {
         return Ok(Json(serde_json::json!({ "ok": true, "port": current })));
     }
-    if target < ports::MIN_POOL_PORT {
-        return Err(bad(format!("Ports below {} are reserved for the system.", ports::MIN_POOL_PORT)));
-    }
+    require_free_port(&state, node.id, target, ports::Owner::Database(id)).await?;
     state.databases.set_port(id, target).await.map_err(internal)?;
     if pooled {
         let _ = sync_ports(&state, &node, vec![current]).await;
@@ -577,4 +613,42 @@ pub(crate) async fn set_app_ip_handler(
     log_audit_project(&state, Some(id), &actor.username, "app.ip", Some(&updated.name), Some(&format!("Now served on {shown}"))).await;
     state.cache.invalidate_all();
     Ok(Json(updated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::FutureExt;
+
+    #[tokio::test]
+    async fn firewall_outcome_is_recorded_after_the_browser_gives_up() {
+        let state = crate::api::common::tests_state_helper().await;
+        let token = state.cluster.create_enroll_token(None, Default::default(), "https://core.example.com").await.unwrap();
+        let joined = state
+            .cluster
+            .enroll_node(
+                serde_json::from_value(serde_json::json!({ "token": token.token, "name": "far" })).unwrap(),
+                "203.0.113.9",
+                "wss://core.example.com/api/cluster/node-ws",
+            )
+            .await
+            .unwrap();
+        let node = state.cluster.get_node(joined.node_id).await.unwrap().unwrap();
+
+        // Polled once and dropped, as the server does with a request whose client went away.
+        assert!(apply_firewall(&state, &node, vec![25000], vec![]).now_or_never().is_none());
+
+        for _ in 0..100 {
+            let error: Option<String> = sqlx::query_scalar("SELECT firewall_error FROM nodes WHERE id = $1")
+                .bind(node.id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap();
+            if error.is_some_and(|e| e.contains("offline")) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the outcome was not recorded");
+    }
 }

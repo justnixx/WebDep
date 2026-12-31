@@ -20,7 +20,7 @@ function initWaterPipelineDOM(container, containerId, stages = PIPELINE_STAGES) 
         <div class="water-stage-unit" data-unit-idx="${idx}">
           <div class="water-node-vial" data-vial-idx="${idx}">
             <div class="water-vial-bg"></div>
-            <div class="water-vial-liquid" style="height: 0%;">
+            <div class="water-vial-liquid">
               <div class="water-wave-surface"></div>
             </div>
             <div class="water-vial-content">
@@ -41,7 +41,7 @@ function initWaterPipelineDOM(container, containerId, stages = PIPELINE_STAGES) 
           ${idx < stages.length - 1 ? `
             <div class="water-pipe-segment" data-pipe-idx="${idx}">
               <div class="water-pipe-glass">
-                <div class="water-pipe-liquid" style="width: 0%;">
+                <div class="water-pipe-liquid">
                   <div class="water-pipe-meniscus"></div>
                 </div>
               </div>
@@ -144,7 +144,6 @@ function updateWaterDOM(pipeline) {
         if (pipeLiquid) {
           if (nodes._lastPipeFrac !== 0) {
             pipeLiquid.style.transform = 'scaleX(0)';
-            pipeLiquid.style.width = '0%';
             nodes._lastPipeFrac = 0;
           }
           setClass(pipeLiquid, 'water-pipe-liquid empty', '_lastPipeClass');
@@ -162,7 +161,6 @@ function updateWaterDOM(pipeline) {
         if (pipeLiquid) {
           if (nodes._lastPipeFrac !== 1) {
             pipeLiquid.style.transform = 'scaleX(1)';
-            pipeLiquid.style.width = '100%';
             nodes._lastPipeFrac = 1;
           }
           setClass(pipeLiquid, 'water-pipe-liquid filled', '_lastPipeClass');
@@ -178,7 +176,6 @@ function updateWaterDOM(pipeline) {
               const roundedPFrac = Math.round((pipeWidth / 100) * 1000) / 1000;
               if (nodes._lastPipeFrac !== roundedPFrac) {
                 pipeLiquid.style.transform = `scaleX(${roundedPFrac})`;
-                pipeLiquid.style.width = `${(roundedPFrac * 100).toFixed(1)}%`;
                 nodes._lastPipeFrac = roundedPFrac;
               }
               setClass(pipeLiquid, 'water-pipe-liquid draining', '_lastPipeClass');
@@ -196,7 +193,6 @@ function updateWaterDOM(pipeline) {
             if (pipeLiquid) {
               if (nodes._lastPipeFrac !== 0) {
                 pipeLiquid.style.transform = 'scaleX(0)';
-                pipeLiquid.style.width = '0%';
                 nodes._lastPipeFrac = 0;
               }
               setClass(pipeLiquid, 'water-pipe-liquid empty', '_lastPipeClass');
@@ -236,7 +232,7 @@ function updateWaterDOM(pipeline) {
         setDisplay(num, 'none', '_lastNumDisplay');
         setDisplay(check, 'none', '_lastCheckDisplay');
         setDisplay(cross, 'block', '_lastCrossDisplay');
-        setText(sub, 'Failed', '_lastSubText');
+        setText(sub, pipeline.cancelled ? 'Cancelled' : 'Failed', '_lastSubText');
         setClass(sub, 'water-node-sub failed', '_lastSubClass');
         setClass(name, 'water-node-name failed', '_lastNameClass');
       } else if ((idx < activeIdx && P >= idx + 0.6) || (isSuccess && P >= idx + 0.6)) {
@@ -252,8 +248,7 @@ function updateWaterDOM(pipeline) {
         setDisplay(num, 'block', '_lastNumDisplay');
         setDisplay(check, 'none', '_lastCheckDisplay');
         setDisplay(cross, 'none', '_lastCrossDisplay');
-        const activeSub = vialHeight >= 99 ? `${s.label}` : 'Filling';
-        setText(sub, activeSub, '_lastSubText');
+        setText(sub, 'In progress', '_lastSubText');
         setClass(sub, 'water-node-sub active', '_lastSubClass');
         setClass(name, 'water-node-name active', '_lastNameClass');
       } else {
@@ -284,7 +279,6 @@ function updateWaterDOM(pipeline) {
         const roundedPFrac = Math.round((pipeWidth / 100) * 1000) / 1000;
         if (nodes._lastPipeFrac !== roundedPFrac) {
           pipeLiquid.style.transform = `scaleX(${roundedPFrac})`;
-          pipeLiquid.style.width = `${(roundedPFrac * 100).toFixed(1)}%`;
           nodes._lastPipeFrac = roundedPFrac;
         }
       }
@@ -294,7 +288,6 @@ function updateWaterDOM(pipeline) {
       const roundedVFrac = Math.round((vialHeight / 100) * 1000) / 1000;
       if (nodes._lastVialFrac !== roundedVFrac) {
         liquid.style.transform = `scaleY(${roundedVFrac})`;
-        liquid.style.height = `${(roundedVFrac * 100).toFixed(1)}%`;
         nodes._lastVialFrac = roundedVFrac;
       }
     }
@@ -359,6 +352,47 @@ function updateWaterDOM(pipeline) {
   }
 }
 
+/** How fast the pipeline fills, in stages per second. */
+const FILL_SPEED = 0.55;
+/** Far behind (several stages finished at once), it speeds up to be there in about this long. */
+const CATCH_UP_SECONDS = 0.8;
+
+function fillSpeed(distance) {
+  return Math.max(FILL_SPEED, Math.abs(distance) / CATCH_UP_SECONDS);
+}
+
+/**
+ * How far each deployment (or app without one) had filled when last drawn. The tracks are shared:
+ * the same one shows whichever app is open, so its own position says nothing about this app.
+ */
+const fillMemory = new Map();
+const FILL_MEMORY_MAX = 100;
+
+function rememberFill(pipeline) {
+  if (!pipeline.key) return;
+  fillMemory.delete(pipeline.key);
+  fillMemory.set(pipeline.key, { progress: pipeline.currentProgress, at: Date.now() });
+  if (fillMemory.size > FILL_MEMORY_MAX) fillMemory.delete(fillMemory.keys().next().value);
+}
+
+/** Moves `from` toward `to` by the time that passed, as if the animation had kept playing. */
+export function advanceFill(from, to, elapsedMs) {
+  const step = (Math.max(0, elapsedMs) / 1000) * fillSpeed(to - from);
+  return from <= to ? Math.min(to, from + step) : Math.max(to, from - step);
+}
+
+/**
+ * Where a track starts when it begins showing something else: where that had got to, plus the time
+ * since. Seen for the first time, finished stages are shown finished and only the current one fills.
+ */
+export function initialFill({ status, activeIdx, target, remembered, now }) {
+  if (status === 'idle') return 0;
+  const running = status !== 'success' && status !== 'failed';
+  const fallback = running ? Math.max(0, activeIdx) : target;
+  if (!remembered || remembered.progress > target) return fallback;
+  return Math.max(running ? fallback : 0, advanceFill(remembered.progress, target, now - remembered.at));
+}
+
 function startWaterLoop(pipeline) {
   if (pipeline.isLooping) return;
   pipeline.isLooping = true;
@@ -367,16 +401,22 @@ function startWaterLoop(pipeline) {
 
   function step(now) {
     const container = document.getElementById(pipeline.containerId);
-    if (!container) {
+    // Also stop when the track was handed to another pipeline: two loops would fight over it.
+    if (!container || waterPipelines[pipeline.containerId] !== pipeline) {
       pipeline.isLooping = false;
       return;
     }
 
-    const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.05);
+    const elapsedMs = now - lastTime;
     lastTime = now;
+    if (elapsedMs > 500) {
+      // The browser pauses drawing while its tab is in the background: catch up.
+      pipeline.currentProgress = advanceFill(pipeline.currentProgress, pipeline.targetProgress, elapsedMs);
+    }
+    const dt = Math.min(Math.max(elapsedMs / 1000, 0.001), 0.05);
     const diff = pipeline.targetProgress - pipeline.currentProgress;
 
-    const maxSpeed = 0.55 * dt;
+    const maxSpeed = fillSpeed(diff) * dt;
     const factor = 1 - Math.exp(-dt * 4.2);
     const speed = Math.max(0.12 * dt, Math.min(maxSpeed, Math.abs(diff) * factor));
 
@@ -386,10 +426,12 @@ function startWaterLoop(pipeline) {
       } else {
         pipeline.currentProgress = Math.max(pipeline.targetProgress, pipeline.currentProgress - speed);
       }
+      rememberFill(pipeline);
       updateWaterDOM(pipeline);
       requestAnimationFrame(step);
     } else {
       pipeline.currentProgress = pipeline.targetProgress;
+      rememberFill(pipeline);
       updateWaterDOM(pipeline);
       pipeline.isLooping = false;
     }
@@ -398,85 +440,102 @@ function startWaterLoop(pipeline) {
   requestAnimationFrame(step);
 }
 
-function renderPipelineStages(containerId, currentStage, currentStatus, depId = null, stages = PIPELINE_STAGES) {
+/**
+ * Draws a pipeline. `depId` is the deployment it shows, `owner` the app or database it belongs to
+ * ("project:3"); together they tell when a shared track switches to something else.
+ */
+function renderPipelineStages(containerId, currentStage, shownStatus, depId = null, stages = PIPELINE_STAGES, owner = null) {
+  // A cancelled deployment stops where it was, like a failed one, under its own name.
+  const cancelled = shownStatus === 'cancelled';
+  const currentStatus = cancelled ? 'failed' : shownStatus;
   const container = document.getElementById(containerId);
   if (!container) return;
 
-  const maxP = stages.length;
-
-  const createPipelineObj = () => ({
-    containerId,
-    stages,
-    currentProgress: (currentStatus === 'success' ? maxP : 0.0),
-    targetProgress: (currentStatus === 'success' ? maxP : 0.0),
-    status: currentStatus,
-    activeStageIdx: -1,
-    failedStageIdx: -1,
-    lastDeploymentId: depId,
-    isLooping: false,
-    stageNodes: null,
-  });
-
-  const existingWrapper = container.querySelector('.water-pipeline-wrapper');
-  if (!existingWrapper || waterPipelines[containerId]?.stages !== stages) {
-    initWaterPipelineDOM(container, containerId, stages);
-    waterPipelines[containerId] = createPipelineObj();
-  }
-
   let pipeline = waterPipelines[containerId];
-  if (!pipeline) {
-    pipeline = createPipelineObj();
+  if (!pipeline || !container.querySelector('.water-pipeline-wrapper') || pipeline.stages !== stages) {
+    initWaterPipelineDOM(container, containerId, stages);
+    pipeline = {
+      containerId,
+      stages,
+      currentProgress: 0,
+      targetProgress: 0,
+      status: currentStatus,
+      activeStageIdx: -1,
+      failedStageIdx: -1,
+      lastDeploymentId: null,
+      key: null,
+      owner: null,
+      awaitingDeployment: false,
+      isLooping: false,
+      stageNodes: null,
+    };
     waterPipelines[containerId] = pipeline;
   }
-  pipeline.stages = stages;
 
-  if (depId && pipeline.lastDeploymentId && pipeline.lastDeploymentId !== depId && (currentStatus === 'running' || currentStatus === 'pending')) {
-    pipeline.currentProgress = 0.0;
-    pipeline.lastDeploymentId = depId;
-  } else if (depId && !pipeline.lastDeploymentId) {
-    pipeline.lastDeploymentId = depId;
-  }
-
+  const currentIndex = Math.max(0, stages.findIndex((s) => s.id === currentStage));
   pipeline.status = currentStatus;
-  const currentIndex = stages.findIndex((s) => s.id === currentStage);
-
+  pipeline.cancelled = cancelled;
+  pipeline.failedStageIdx = -1;
   if (currentStatus === 'idle') {
-    pipeline.targetProgress = 0.0;
     pipeline.activeStageIdx = -1;
-    pipeline.failedStageIdx = -1;
-    if (!pipeline.isLooping) {
-      pipeline.currentProgress = 0.0;
-      updateWaterDOM(pipeline);
-      return;
-    }
+    pipeline.targetProgress = 0;
   } else if (currentStatus === 'failed') {
-    pipeline.failedStageIdx = currentIndex >= 0 ? currentIndex : 0;
-    pipeline.activeStageIdx = pipeline.failedStageIdx;
-    pipeline.targetProgress = pipeline.failedStageIdx + 0.6;
-    if (!pipeline.isLooping) {
-      pipeline.currentProgress = pipeline.targetProgress;
-      updateWaterDOM(pipeline);
-      return;
-    }
+    pipeline.failedStageIdx = currentIndex;
+    pipeline.activeStageIdx = currentIndex;
+    pipeline.targetProgress = currentIndex + 0.6;
   } else if (currentStatus === 'success') {
     pipeline.activeStageIdx = stages.length - 1;
-    pipeline.failedStageIdx = -1;
-    pipeline.targetProgress = maxP;
-    if (!pipeline.isLooping) {
-      pipeline.currentProgress = maxP;
-      updateWaterDOM(pipeline);
-      return;
-    }
+    pipeline.targetProgress = stages.length;
   } else {
-    pipeline.activeStageIdx = currentIndex >= 0 ? currentIndex : 0;
-    pipeline.failedStageIdx = -1;
-    pipeline.targetProgress = pipeline.activeStageIdx + 0.6;
+    pipeline.activeStageIdx = currentIndex;
+    pipeline.targetProgress = currentIndex + 0.6;
   }
 
-  startWaterLoop(pipeline);
+  const key = depId ? `dep:${depId}` : (owner || containerId);
+  if (pipeline.key !== key) {
+    // The Deploy button already started this deployment's animation: carry on from there.
+    const justStarted = pipeline.awaitingDeployment && Boolean(depId) && pipeline.owner === owner
+      && currentStatus !== 'success' && currentStatus !== 'failed';
+    if (!justStarted) {
+      pipeline.currentProgress = initialFill({
+        status: currentStatus,
+        activeIdx: pipeline.activeStageIdx,
+        target: pipeline.targetProgress,
+        remembered: fillMemory.get(key),
+        now: Date.now(),
+      });
+    }
+    pipeline.key = key;
+  }
+  pipeline.awaitingDeployment = false;
+  pipeline.owner = owner;
+  if (depId) pipeline.lastDeploymentId = depId;
+
+  if (currentStatus === 'idle' && !pipeline.isLooping) pipeline.currentProgress = 0;
+  updateWaterDOM(pipeline);
+  if (owner) lastDrawn.set(owner, [currentStage, shownStatus, depId, stages]);
+  if (Math.abs(pipeline.targetProgress - pipeline.currentProgress) > 0.0008) {
+    startWaterLoop(pipeline);
+  } else {
+    rememberFill(pipeline);
+  }
 }
 
-function resetWaterPipeline(containerId) {
+/** What each app's pipeline showed last. */
+const lastDrawn = new Map();
+
+/**
+ * Shows an app's own last pipeline while its page loads, so a shared track never flashes the app
+ * that was open before.
+ */
+function recallPipeline(containerId, owner, stages = PIPELINE_STAGES) {
+  if (!owner || waterPipelines[containerId]?.owner === owner) return;
+  const [stage, status, depId, drawnStages] = lastDrawn.get(owner) || ['idle', 'idle', null, stages];
+  renderPipelineStages(containerId, stage, status, depId, drawnStages, owner);
+}
+
+/** Empties a track the moment Deploy is clicked, before the new deployment has a number. */
+function resetWaterPipeline(containerId, owner = null) {
   const p = waterPipelines[containerId];
   if (p) {
     p.currentProgress = 0.0;
@@ -485,6 +544,9 @@ function resetWaterPipeline(containerId) {
     p.activeStageIdx = 0;
     p.failedStageIdx = -1;
     p.lastDeploymentId = null;
+    p.key = null;
+    p.owner = owner;
+    p.awaitingDeployment = true;
     updateWaterDOM(p);
     startWaterLoop(p);
   }
@@ -499,5 +561,6 @@ export {
   waterPipelines,
   renderPipelineStages,
   resetWaterPipeline,
+  recallPipeline,
 };
 

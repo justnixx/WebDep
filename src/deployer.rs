@@ -1,15 +1,18 @@
 pub mod builder;
+pub mod build_share;
+pub mod cancel;
+pub mod limits;
+pub mod queue;
 pub mod retention;
+pub mod service_update;
 pub mod worker;
 
-pub use retention::MAX_DEPLOYMENT_RECORDS;
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Row};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use tokio::sync::Semaphore;
 
 use crate::cache::AppCache;
 use crate::db::{now, DbPool};
@@ -56,18 +59,51 @@ pub struct Release {
     pub available: bool,
 }
 
+/// Why a deployment could not start.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartError {
+    /// The app is already being deployed, rolled back or restored.
+    Busy,
+    /// The deployment could not be saved.
+    NotSaved,
+}
+
+/// `active_projects` value of an app that is held without a deployment (see [`ProjectHold`]).
+const HELD: i64 = 0;
+
+/// Keeps every deployment of one app away until it is dropped.
+pub struct ProjectHold {
+    active_projects: Arc<Mutex<HashMap<i64, i64>>>,
+    project_id: i64,
+}
+
+impl Drop for ProjectHold {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.active_projects.lock() {
+            if active.get(&self.project_id) == Some(&HELD) {
+                active.remove(&self.project_id);
+            }
+        }
+    }
+}
+
 pub struct Deployer {
     db: DbPool,
     cache: Arc<AppCache>,
     logs: Logs,
     projects: Arc<Projects>,
     runtime: Arc<Runtime>,
-    /// Global FIFO concurrency limit: allows only 1 deployment/rollback at a time to protect 1 GB VPS RAM
-    queue_semaphore: Arc<Semaphore>,
-    /// Tracks active or queued deployment ID per project_id to prevent duplicate concurrent deployments for the same website
+    /// Limits how many deployments and rollbacks run at once on this server
+    queue: queue::DeployQueue,
+    /// The one deployment (running or queued) each app may have, or [`HELD`]. This is what keeps two
+    /// deployments of the same app apart when the queue runs several at once.
     active_projects: Arc<Mutex<HashMap<i64, i64>>>,
     /// Tracks deployment IDs that already have a worker task spawned
     spawned_deployments: Arc<Mutex<HashSet<i64>>>,
+    /// How to cancel each deployment that runs on this server
+    cancels: Mutex<HashMap<i64, Arc<cancel::CancelFlag>>>,
+    /// Apps with a GitHub push waiting for the current deployment to finish
+    waiting_pushes: Mutex<HashSet<i64>>,
 }
 
 const SELECT_DEPLOYMENT_FIELDS: &str = "\
@@ -110,27 +146,105 @@ impl Deployer {
         .execute(&db)
         .await;
 
+        // A service whose update was cut off gets its previous files back before it is started again.
+        let services: Vec<String> = sqlx::query_scalar("SELECT deploy_dir FROM projects WHERE project_kind = 'service'")
+            .fetch_all(&db)
+            .await
+            .unwrap_or_default();
+        let _ = tokio::task::spawn_blocking(move || {
+            for dir in services {
+                match service_update::recover(Path::new(&dir)) {
+                    Ok(true) => tracing::warn!("Put back the previous version in {dir}: its update was interrupted"),
+                    Ok(false) => {}
+                    Err(e) => tracing::error!("{dir}: {e}"),
+                }
+            }
+        })
+        .await;
+
+        let queue = queue::DeployQueue::default();
+        queue.set_limit(queue::configured_concurrency(&db).await);
+
         Self {
             db,
             cache,
             logs,
             projects,
             runtime,
-            queue_semaphore: Arc::new(Semaphore::new(1)),
+            queue,
             active_projects: Arc::new(Mutex::new(HashMap::new())),
             spawned_deployments: Arc::new(Mutex::new(HashSet::new())),
+            cancels: Mutex::new(HashMap::new()),
+            waiting_pushes: Mutex::new(HashSet::new()),
         }
+    }
+
+    fn cancel_flag(&self, dep_id: i64) -> Arc<cancel::CancelFlag> {
+        self.cancels.lock().unwrap_or_else(|e| e.into_inner()).entry(dep_id).or_default().clone()
+    }
+
+    /// Stops a deployment on this server. False when it is already going live.
+    pub fn cancel_deployment(&self, dep_id: i64, by: &str) -> bool {
+        self.cancel_flag(dep_id).cancel(by)
+    }
+
+    fn active_entry(&self, project_id: i64) -> Option<i64> {
+        self.active_projects.lock().ok().and_then(|active| active.get(&project_id).copied())
+    }
+
+    /// Reserves the app for one deployment or restore. Only one caller can win, however close
+    /// together the requests are. `None` when the app is busy.
+    pub async fn hold_project(&self, project_id: i64) -> Option<ProjectHold> {
+        let seen = self.active_entry(project_id);
+        if self.has_active_deployment(project_id).await {
+            return None;
+        }
+        let mut active = self.active_projects.lock().ok()?;
+        // Someone else took the app while the database was asked.
+        if active.get(&project_id).copied() != seen {
+            return None;
+        }
+        active.insert(project_id, HELD);
+        Some(ProjectHold { active_projects: self.active_projects.clone(), project_id })
+    }
+
+    /// True while any app is held by a restore.
+    pub fn any_held(&self) -> bool {
+        self.active_projects.lock().is_ok_and(|active| active.values().any(|id| *id == HELD))
+    }
+
+    /// Creates a deployment unless the app already has one.
+    pub async fn try_create_deployment(&self, p: &Project, kind: &str, actor: &str, trigger: &str) -> Result<i64, StartError> {
+        let _hold = self.hold_project(p.id).await.ok_or(StartError::Busy)?;
+        // A saved deployment replaces the hold with its own id.
+        match self.create_deployment(p, kind, actor, trigger).await {
+            0 => Err(StartError::NotSaved),
+            id => Ok(id),
+        }
+    }
+
+    /// Notes that a push is waiting for this app. False when one already is.
+    pub fn begin_waiting_push(&self, project_id: i64) -> bool {
+        self.waiting_pushes.lock().is_ok_and(|mut w| w.insert(project_id))
+    }
+
+    pub fn end_waiting_push(&self, project_id: i64) {
+        if let Ok(mut w) = self.waiting_pushes.lock() {
+            w.remove(&project_id);
+        }
+    }
+
+    /// Applies the saved number of deployments that may run at once.
+    pub async fn reload_concurrency(&self) {
+        self.queue.set_limit(queue::configured_concurrency(&self.db).await);
     }
 
     /// Check if a project currently has an in-flight or queued deployment/rollback
     pub async fn has_active_deployment(&self, project_id: i64) -> bool {
-        let dep_id_opt = self
-            .active_projects
-            .lock()
-            .ok()
-            .and_then(|active| active.get(&project_id).copied());
-
-        if let Some(dep_id) = dep_id_opt {
+        if let Some(dep_id) = self.active_entry(project_id) {
+            if dep_id == HELD {
+                return true;
+            }
             let status: Option<String> =
                 sqlx::query_scalar("SELECT status FROM deployments WHERE id = $1")
                     .bind(dep_id)
@@ -265,12 +379,14 @@ impl Deployer {
             crate::api::common::trim_app_audit(&self.db, p.id).await;
         }
 
-        // Keep at most the latest 5 deployment records per project and reclaim old storage
+        // Keep only the configured number of deployments per project and reclaim old storage
         // immediately as the new deployment starts.
-        retention::prune_project_deployments(&self.db, p.id, retention::MAX_DEPLOYMENT_RECORDS).await;
+        retention::prune_project_deployments(&self.db, p.id, limits::configured_keep(&self.db).await).await;
 
-        if let Ok(mut active) = self.active_projects.lock() {
-            active.insert(p.id, id);
+        if id > 0 {
+            if let Ok(mut active) = self.active_projects.lock() {
+                active.insert(p.id, id);
+            }
         }
 
         self.cache.invalidate_project(p.id);
@@ -295,11 +411,20 @@ impl Deployer {
     }
 
     pub async fn fail_deployment_step(&self, dep_id: i64, project_id: i64, channel: &str, error: &str) {
-        self.logs.add(Some(project_id), Some(dep_id), channel, "error", error);
+        // A cancelled step fails too, but that is not worth reporting as an error.
+        if self.cancel_flag(dep_id).message().is_none() {
+            self.logs.add(Some(project_id), Some(dep_id), channel, "error", error);
+        }
         self.finish_deployment(dep_id, "failed", Some(error)).await;
     }
 
     pub async fn finish_deployment(&self, dep_id: i64, status: &str, error: Option<&str>) {
+        // Whatever step it was in, a deployment that ended because someone cancelled it says so.
+        let cancelled = self.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(&dep_id).and_then(|f| f.message());
+        let (status, error) = match (&cancelled, status) {
+            (Some(message), "failed") => ("cancelled", Some(message.as_str())),
+            _ => (status, error),
+        };
         let _ = sqlx::query(
             "UPDATE deployments SET status = $1, error = $2, finished_at = $3 WHERE id = $4",
         )
@@ -341,13 +466,15 @@ impl Deployer {
 
         if status == "success" {
             self.update_stage(dep_id, "ready").await;
-        } else if prev_stage == "queued" {
+        } else if prev_stage == "queued" && status != "cancelled" {
             self.update_stage(dep_id, "failed_queue").await;
         }
 
         let is_rollback = kind == "rollback";
         let action_name = if status == "success" {
             if is_rollback { "rollback.success" } else { "deploy.success" }
+        } else if status == "cancelled" {
+            "deploy.cancel"
         } else {
             if is_rollback { "rollback.fail" } else { "deploy.fail" }
         };
@@ -355,6 +482,8 @@ impl Deployer {
         let action_title = if is_rollback { "Rollback" } else { "Deployment" };
         let detail_msg = if status == "success" {
             format!("{} #{} finished successfully", action_title, dep_id)
+        } else if status == "cancelled" {
+            format!("{} #{}: {}", action_title, dep_id, error.unwrap_or_default())
         } else {
             format!("{} #{} failed: {}", action_title, dep_id, error.unwrap_or("unknown error"))
         };
@@ -373,13 +502,16 @@ impl Deployer {
         crate::api::common::trim_app_audit(&self.db, project_id).await;
 
         if project_id > 0 {
+            if let Some(message) = &cancelled {
+                self.logs.add(Some(project_id), Some(dep_id), "deployment", "warn", message);
+            }
             let pid = project_id;
             if let Ok(mut active_map) = self.active_projects.lock() {
                 if active_map.get(&pid) == Some(&dep_id) {
                     active_map.remove(&pid);
                 }
             }
-            retention::prune_project_deployments(&self.db, pid, retention::MAX_DEPLOYMENT_RECORDS).await;
+            retention::prune_project_deployments(&self.db, pid, limits::configured_keep(&self.db).await).await;
             self.cache.invalidate_project(pid);
         } else {
             self.cache.invalidate_all();
@@ -395,9 +527,9 @@ impl Deployer {
         dep_id: i64,
         action_name: &str,
     ) -> Option<tokio::sync::OwnedSemaphorePermit> {
-        match self.queue_semaphore.clone().try_acquire_owned() {
-            Ok(p) => Some(p),
-            Err(_) => {
+        match self.queue.try_acquire() {
+            Some(p) => Some(p),
+            None => {
                 let action_title = if action_name == "rollback" { "Rollback" } else { "Deployment" };
                 self.logs.add(
                     Some(project_id),
@@ -405,13 +537,21 @@ impl Deployer {
                     action_name,
                     "info",
                     &format!(
-                        "{} #{} queued — waiting for current active deployment to finish (1-at-a-time concurrency limit)",
-                        action_title, dep_id
+                        "{} #{} queued — waiting for a running deployment to finish (this server runs {} at a time)",
+                        action_title, dep_id, self.queue.limit()
                     ),
                 );
-                match self.queue_semaphore.clone().acquire_owned().await {
-                    Ok(p) => Some(p),
-                    Err(_) => {
+                let flag = self.cancel_flag(dep_id);
+                let slot = tokio::select! {
+                    slot = self.queue.acquire() => slot,
+                    message = flag.cancelled() => {
+                        self.finish_deployment(dep_id, "failed", Some(&message)).await;
+                        return None;
+                    }
+                };
+                match slot {
+                    Some(p) => Some(p),
+                    None => {
                         self.finish_deployment(dep_id, "failed", Some("Deployment queue closed")).await;
                         None
                     }

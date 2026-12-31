@@ -37,7 +37,7 @@ pub(crate) struct MoveStatus {
 
 static MOVES: Mutex<Option<HashMap<i64, MoveStatus>>> = Mutex::new(None);
 
-fn set_status(id: i64, state: &str, step: &str, message: &str, node_id: i64) {
+pub(crate) fn set_status(id: i64, state: &str, step: &str, message: &str, node_id: i64) {
     let mut guard = MOVES.lock().unwrap_or_else(|e| e.into_inner());
     guard.get_or_insert_with(HashMap::new).insert(
         id,
@@ -47,6 +47,11 @@ fn set_status(id: i64, state: &str, step: &str, message: &str, node_id: i64) {
 
 fn get_status(id: i64) -> Option<MoveStatus> {
     MOVES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&id).cloned())
+}
+
+/// True while any database is being moved to another server.
+pub(crate) fn any_moving() -> bool {
+    MOVES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.values().any(|s| s.state == "running"))
 }
 
 fn is_moving(id: i64) -> bool {
@@ -127,6 +132,8 @@ async fn pick_port(state: &AppState, node_id: i64, node_name: &str) -> Result<u1
 
 async fn run_move(state: &AppState, actor: &crate::auth::User, rec: ManagedDatabase, target: crate::cluster::ClusterNode) -> Result<(), String> {
     let id = rec.id;
+    // Stopping and starting it here is no crash.
+    let _hold = state.databases.hold(id);
     let step = |s: &str| set_status(id, "running", s, "", target.id);
 
     // 1. Everything this needs must be in place before anything is touched.

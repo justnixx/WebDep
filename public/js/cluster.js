@@ -1447,7 +1447,8 @@ export async function loadIpsView(reloadPools = true) {
 }
 
 async function portRequest(nodeId, method, path, body) {
-  const res = await api(`/api/cluster/nodes/${nodeId}${path}`, { method, body });
+  // Firewall rules are applied one command at a time, so a large pool takes minutes.
+  const res = await api(`/api/cluster/nodes/${nodeId}${path}`, { method, body, timeoutMs: 600000 });
   ipsPools.set(Number(nodeId), res);
   if (res.firewallNote) toast(res.firewallNote, 'warning');
   await loadIpsView(false);

@@ -19,6 +19,7 @@ mod maintenance;
 mod monitor;
 mod monitor_net;
 mod pg_control;
+mod pg_upgrade;
 mod projects;
 mod runtime;
 mod static_assets;
@@ -97,6 +98,9 @@ fn parse_cli_options() -> Result<CliOptions, String> {
     }
     Ok(opts)
 }
+
+/// Apps started at the same time after the panel starts.
+const RESUME_AT_ONCE: usize = 4;
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -223,6 +227,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let cache = Arc::new(AppCache::new());
     let caddy = Arc::new(Caddy::new(&config.data_dir));
     let runtime = Arc::new(Runtime::new(db.clone(), (*logs).clone()));
+    runtime.attach_cache(cache.clone());
+    // Held until the apps that were running are back (see the resume task below).
+    let resume_guard = runtime.begin_resume();
     runtime.start_background_monitor_with_restarts(Some(projects.clone()));
     let deployer = Arc::new(
         Deployer::new(
@@ -308,7 +315,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 mem_cache.prune_expired();
                 mem_auth.purge_expired_sessions().await;
                 mem_auth.prune_in_memory();
-                crate::db::prune_old_logs(&mem_db, 20_000).await;
+                crate::db::prune_old_logs(&mem_db, &crate::db::LOG_LIMITS).await;
                 trim_process_heap();
             }
         });
@@ -337,6 +344,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let resume_db = db.clone();
         let resume_runtime = runtime.clone();
         let resume_logs = logs.clone();
+        let resume_databases = databases.clone();
+        let resume_cache = cache.clone();
         let platform_port = config.port;
         // A panel that listens only on localhost sits behind a reverse proxy on its own domain
         // (HTTPS through Caddy): opening its port would only expose the unencrypted address, so
@@ -344,6 +353,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let panel_local_only = config.host.trim().parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
             || config.host.trim().eq_ignore_ascii_case("localhost");
         tokio::spawn(async move {
+            let _resuming = resume_guard;
             resume_runtime.allow_firewall_port(80, None);
             resume_runtime.allow_firewall_port(443, None);
             if panel_local_only {
@@ -363,8 +373,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .fetch_all(&resume_db)
                 .await
                 .unwrap_or_default();
+            // Databases first: apps connect to them as they start.
+            if resume_databases.resume_after_restart(&local_node_ids).await > 0 {
+                resume_cache.invalidate_all();
+            }
+            resume_databases.watch_for_crashes(resume_cache.clone());
             if let Ok(list) = resume_projects.list().await {
-                for p in list.into_iter().filter(|p| p.node_id.is_none_or(|n| local_node_ids.contains(&n))) {
+                let mine = list.into_iter().filter(|p| p.node_id.is_none_or(|n| local_node_ids.contains(&n)));
+                let (resume_runtime, resume_projects, resume_logs) = (&resume_runtime, &resume_projects, &resume_logs);
+                // Several at once, so one slow app doesn't keep the others offline.
+                let resume_one = |p: crate::projects::Project| async move {
                     let _ = resume_runtime.ensure_container(&p).await;
                     if p.app_status == "running" {
                         // Check if the workload is ALREADY running from before the panel restart
@@ -387,7 +405,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                     "info",
                                     &format!("Reconnected to '{}' after the panel restarted; it kept running", p.name),
                                 );
-                                continue;
+                                return;
                             }
                             // Otherwise its stdout/stderr were pipes into the previous panel and are now
                             // closed: logs are lost and many servers fail on their next write (Python's
@@ -429,13 +447,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             }
                         }
                     }
-                }
+                };
+                futures_util::StreamExt::for_each_concurrent(futures_util::stream::iter(mine), RESUME_AT_ONCE, resume_one).await;
             }
         });
     }
 
-    // Enforce max-5 deployment retention cleanup across existing projects at startup.
-    crate::deployer::retention::prune_all_projects(&db, crate::deployer::MAX_DEPLOYMENT_RECORDS).await;
+    // Enforce the deployment retention cleanup across existing projects at startup.
+    let keep = crate::deployer::limits::configured_keep(&db).await;
+    crate::deployer::retention::prune_all_projects(&db, keep).await;
 
     let interrupted = crate::backups::recover_interrupted(&db, &config.data_dir).await
         + crate::db_backups::recover_interrupted(&db, &config.data_dir).await;
@@ -487,6 +507,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // Every website, service, database, node and the panel itself is checked once a minute for
         // the Uptime page (see api/uptime.rs).
         tokio::spawn(crate::api::uptime::run(state.clone()));
+        tokio::spawn(crate::api::backup_schedules::run(state.clone()));
 
         // Expired restore undo copies are cleaned up every 5 minutes.
         let state = state.clone();

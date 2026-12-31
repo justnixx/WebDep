@@ -195,10 +195,11 @@ pub(crate) async fn create_backup_handler(
     // Apps on this server are backed up as one archive, built in the background. (A request for
     // an off-node copy runs synchronously and returns the finished folder copy.)
     if !payload.off_node {
-        return create_archive_backup(&state, &actor, &p, note, kind, &payload.ignore, remote_nid).await;
+        let (backup_id, _) = create_archive_backup(&state, &actor.username, &p, note, kind, &payload.ignore, remote_nid, false).await?;
+        return Ok(Json(serde_json::json!({ "ok": true, "backupId": backup_id, "status": "running", "storageMode": "local" })));
     }
 
-    let (mut total_size, backup_path_str, release_files_dir) = if let Some(nid) = remote_nid {
+    let (mut total_size, backup_path_str) = if let Some(nid) = remote_nid {
         let raw_env = state.projects.export_raw_env(id).await.unwrap_or_default();
         let res = state
             .cluster
@@ -211,8 +212,7 @@ pub(crate) async fn create_backup_handler(
             .await?;
         let sz = res["size"].as_u64().unwrap_or(0);
         let b_path = res["backupPath"].as_str().unwrap_or("").to_string();
-        let rel_dir = res["releaseFilesDir"].as_str().unwrap_or(&b_path).to_string();
-        (sz, b_path, rel_dir)
+        (sz, b_path)
     } else {
         let base_dir = std::path::PathBuf::from(&p.deploy_dir);
         let backup_dir = base_dir.join("backups").join(format!("backup-{}", ts));
@@ -248,13 +248,7 @@ pub(crate) async fn create_backup_handler(
             }
         }
 
-        let b_str = backup_dir.to_string_lossy().to_string();
-        let rel_dir = if backup_dir.join("files").exists() {
-            backup_dir.join("files").to_string_lossy().to_string()
-        } else {
-            b_str.clone()
-        };
-        (total_size, b_str, rel_dir)
+        (total_size, backup_dir.to_string_lossy().to_string())
     };
 
     let mut storage_mode = "local".to_string();
@@ -308,30 +302,11 @@ pub(crate) async fn create_backup_handler(
         total_size = 4096;
     }
 
-    // Also register an immutable release in `releases` so it appears in Releases & Rollbacks tabs!
-    let sha = p.deployed_sha.clone().unwrap_or_else(|| format!("{:x}", ts));
-    let short_sha = sha[..7.min(sha.len())].to_string();
-
-    let rel_id_opt = insert_success_release(
-        &state.db,
-        id,
-        &sha,
-        &short_sha,
-        &format!("Snapshot: {}", note),
-        &actor.username,
-        &release_files_dir,
-        ts,
-    )
-    .await
-    .ok();
-    let rel_id = rel_id_opt.unwrap_or(0);
-
     let backup_id: i64 = sqlx::query_scalar(
-        "INSERT INTO backups(project_id, release_id, kind, path, size_bytes, note, storage_mode, core_backup_path, source_node_id, created_at) \
+        "INSERT INTO backups(project_id, kind, path, size_bytes, note, storage_mode, core_backup_path, source_node_id, created_at, created_by) \
          VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
     )
     .bind(id)
-    .bind(rel_id_opt)
     .bind(&kind)
     .bind(&backup_path_str)
     .bind(total_size as i64)
@@ -340,6 +315,7 @@ pub(crate) async fn create_backup_handler(
     .bind(&core_backup_path)
     .bind(source_node_id)
     .bind(ts)
+    .bind(&actor.username)
     .fetch_one(&state.db)
     .await
     .map_err(|e| crate::api::common::internal_err(&e))?;
@@ -352,15 +328,14 @@ pub(crate) async fn create_backup_handler(
         "backup",
         "info",
         &format!(
-            "Created {} {} backup #{} / Release #{} ({})",
-            storage_mode, kind, backup_id, rel_id, note
+            "Created {} {} backup #{} ({})",
+            storage_mode, kind, backup_id, note
         ),
     );
 
     Ok(Json(serde_json::json!({
         "ok": true,
         "backupId": backup_id,
-        "releaseId": rel_id,
         "size": total_size,
         "storageMode": storage_mode,
         "coreBackupPath": core_backup_path,
@@ -375,44 +350,7 @@ pub(crate) struct RestoreBackupPayload {
     pub target_node_id: Option<i64>,
 }
 
-/// Asks a remote node to roll `p` back to release `target_rel` as deployment `dep_id`.
-async fn rollback_on_remote_node(
-    state: &AppState,
-    nid: i64,
-    p: &Project,
-    dep_id: i64,
-    target_rel: i64,
-) -> Result<(), (StatusCode, String)> {
-    let rel_info: Option<(String, String)> = sqlx::query_as(
-        "SELECT COALESCE(release_dir, ''), COALESCE(sha, '') FROM releases WHERE id = $1 AND project_id = $2",
-    )
-    .bind(target_rel)
-    .bind(p.id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
-    let (rel_dir, rel_sha) = rel_info.unwrap_or_default();
-    let ctx = state.cluster.build_remote_context(&state.projects, p.id).await;
-    state
-        .cluster
-        .call_node(
-            nid,
-            "project.rollback",
-            serde_json::json!({
-                "project": p,
-                "deploymentId": dep_id,
-                "releaseId": target_rel,
-                "releaseDir": rel_dir,
-                "sha": rel_sha,
-                "context": ctx,
-            }),
-            std::time::Duration::from_secs(15),
-        )
-        .await?;
-    Ok(())
-}
-
+/// Restores a backup, on another server when `targetNodeId` is given.
 pub(crate) async fn restore_backup_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -464,6 +402,9 @@ pub(crate) async fn restore_backup_handler(
         if Some(target_nid) != p.node_id {
             crate::cluster::shift::verify_cross_node_shift_rbac(&state, &actor, id, target_nid).await?;
         }
+        let _hold = state.deployer.hold_project(id).await.ok_or_else(|| {
+            (StatusCode::CONFLICT, format!("A deployment or restore of '{}' is in progress. Wait for it to finish, then restore.", p.name))
+        })?;
         let (_, _, note, _mode, core_tgz) = backup_row
             .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Backup #{} not found", payload.backup_id)))?;
         let core_tgz = if core_tgz.trim().is_empty() { archive_for_cross_node } else { core_tgz };
@@ -661,23 +602,8 @@ pub(crate) async fn restore_backup_handler(
         })));
     }
 
-    let remote_node_id = state
-        .cluster
-        .should_proxy_to_node(p.node_id)
-        .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
-
     // No backup row: treat the id as a release id and roll back to it.
-    let dep_id = state.deployer.create_deployment(&p, "rollback", &actor.username, "backup-restore").await;
-    let target_rel = payload.backup_id;
-    if let Some(nid) = remote_node_id {
-        rollback_on_remote_node(&state, nid, &p, dep_id, target_rel).await?;
-    } else {
-        let deployer = state.deployer.clone();
-        tokio::spawn(async move {
-            deployer.run_rollback(id, dep_id, target_rel).await;
-        });
-    }
+    crate::api::deployments::start_rollback(&state, &p, &actor.username, "backup-restore", payload.backup_id).await?;
 
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -688,6 +614,12 @@ pub(crate) async fn delete_backup_handler(
     AxPath((id, backup_id)): AxPath<(i64, i64)>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let actor = verify_power(&state, &headers, "backups", Some(id)).await?;
+    remove_backup(&state, &actor.username, id, backup_id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Deletes one backup with its files. Refused while it is locked or being made.
+pub(crate) async fn remove_backup(state: &AppState, actor: &str, id: i64, backup_id: i64) -> Result<(), (StatusCode, String)> {
     let meta: Option<(bool, String, String)> =
         sqlx::query_as("SELECT locked, status, archive_path FROM backups WHERE id = $1 AND project_id = $2")
             .bind(backup_id)
@@ -798,30 +730,33 @@ pub(crate) async fn delete_backup_handler(
         .map(|p| p.name)
         .unwrap_or_else(|| format!("Website #{}", id));
     log_audit_project(
-        &state,
+        state,
         Some(id),
-        &actor.username,
+        actor,
         "backup.delete",
         Some(&p_name),
         Some(&format!("Deleted backup #{}", backup_id)),
     )
     .await;
     state.cache.invalidate_project(id);
-    Ok(Json(serde_json::json!({ "ok": true })))
+    Ok(())
 }
 
 
 /// Starts a backup of an app on this server and returns at once; the archive is built in the
-/// background and the backup row moves from `running` to `complete` (or `failed`).
+/// background and the backup row moves from `running` to `complete` (or `failed`). The returned
+/// task ends when the backup does.
+#[allow(clippy::too_many_arguments)]
 async fn create_archive_backup(
     state: &AppState,
-    actor: &crate::auth::User,
+    actor: &str,
     p: &Project,
     note: String,
     kind: String,
     ignore: &[String],
     remote: Option<i64>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    scheduled: bool,
+) -> Result<(i64, tokio::task::JoinHandle<()>), (StatusCode, String)> {
     const MB: u64 = 1024 * 1024;
     let ignore = if kind == "env-only" {
         vec!["*".to_string()]
@@ -863,15 +798,16 @@ async fn create_archive_backup(
 
     let source_node_id = p.node_id.or(state.cluster.default_local_node_id().await);
     let backup_id: i64 = sqlx::query_scalar(
-        "INSERT INTO backups(project_id, kind, note, status, created_by, created_at, storage_mode, source_node_id) \
-         VALUES($1, $2, $3, 'running', $4, $5, 'local', $6) RETURNING id",
+        "INSERT INTO backups(project_id, kind, note, status, created_by, created_at, storage_mode, source_node_id, scheduled) \
+         VALUES($1, $2, $3, 'running', $4, $5, 'local', $6, $7) RETURNING id",
     )
     .bind(p.id)
     .bind(&kind)
     .bind(&note)
-    .bind(&actor.username)
+    .bind(actor)
     .bind(now())
     .bind(source_node_id)
+    .bind(scheduled)
     .fetch_one(&state.db)
     .await
     .map_err(|e| crate::api::common::internal_err(&e))?;
@@ -887,10 +823,10 @@ async fn create_archive_backup(
         .await;
 
     state.cache.invalidate_project(p.id);
-    log_audit_project(state, Some(p.id), &actor.username, "backup.create", Some(&p.name), Some(&format!("Started backup #{backup_id}: {note}"))).await;
+    log_audit_project(state, Some(p.id), actor, "backup.create", Some(&p.name), Some(&format!("Started backup #{backup_id}: {note}"))).await;
 
-    let (state, p, actor_name) = (state.clone(), p.clone(), actor.username.clone());
-    tokio::spawn(async move {
+    let (state, p, actor_name) = (state.clone(), p.clone(), actor.to_string());
+    let task = tokio::spawn(async move {
         match (remote, root) {
             (Some(nid), _) => run_remote_archive_backup(state, backup_id, p, nid, ignore, kind, actor_name).await,
             (None, Some(root)) => run_archive_backup(state, backup_id, p, root, ignore, actor_name).await,
@@ -898,7 +834,22 @@ async fn create_archive_backup(
         }
     });
 
-    Ok(Json(serde_json::json!({ "ok": true, "backupId": backup_id, "status": "running", "storageMode": "local" })))
+    Ok((backup_id, task))
+}
+
+/// A backup made by the app's schedule: all of its files and its variables, on the server it runs on.
+pub(crate) async fn start_scheduled_backup(
+    state: &AppState,
+    id: i64,
+) -> Result<(i64, tokio::task::JoinHandle<()>), (StatusCode, String)> {
+    let p = state
+        .projects
+        .get(id)
+        .await
+        .map_err(|e| crate::api::common::internal_err(&e))?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "App not found".to_string()))?;
+    let remote = state.cluster.should_proxy_to_node(p.node_id).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    create_archive_backup(state, crate::api::backup_schedules::ACTOR, &p, "Scheduled backup".into(), "full-snapshot".into(), &[], remote, true).await
 }
 
 async fn run_archive_backup(
@@ -1034,9 +985,10 @@ async fn start_restore(
     if building > 0 {
         return Err((StatusCode::CONFLICT, "A backup of this app is being created. Wait for it to finish, then restore.".into()));
     }
-    if state.deployer.has_active_deployment(p.id).await {
-        return Err((StatusCode::CONFLICT, format!("A deployment of '{}' is in progress. Wait for it to finish, then restore.", p.name)));
-    }
+    // Held until the restore ends, so no deployment can start in the middle of it.
+    let hold = state.deployer.hold_project(p.id).await.ok_or_else(|| {
+        (StatusCode::CONFLICT, format!("A deployment or restore of '{}' is in progress. Wait for it to finish, then restore.", p.name))
+    })?;
     if !crate::backups::begin_restore(state.cluster.data_dir(), p.id, backup_id) {
         return Err((StatusCode::CONFLICT, "A restore of this app is already running.".into()));
     }
@@ -1051,6 +1003,7 @@ async fn start_restore(
         if let Err(e) = task.await {
             crate::backups::finish_restore(&data_dir, project_id, false, format!("The restore stopped unexpectedly: {e}"));
         }
+        drop(hold);
     });
 
     Ok(Json(serde_json::json!({ "ok": true, "status": "running", "backupId": backup_id })))

@@ -110,7 +110,9 @@ async fn resume_running_workloads_on_node(state: &AppState, node_id: i64) {
     let Ok(projects) = state.projects.list_for_node(node_id).await else {
         return;
     };
-    for p in projects.into_iter().filter(|p| p.app_status == "running") {
+    let running = projects.into_iter().filter(|p| p.app_status == "running");
+    // Several at once, so one slow app doesn't keep the others offline.
+    futures_util::StreamExt::for_each_concurrent(futures_util::stream::iter(running), 4, |p| async move {
         let ctx = state.cluster.build_remote_context(&state.projects, p.id).await;
         match state
             .cluster
@@ -143,7 +145,8 @@ async fn resume_running_workloads_on_node(state: &AppState, node_id: i64) {
                 );
             }
         }
-    }
+    })
+    .await;
 }
 
 fn redact_node_network_details(n: &mut ClusterNode) {
@@ -722,6 +725,10 @@ pub(crate) async fn node_ws_handler(
         let (mut reader, mut writer) = ws.into_split();
         let (tx, mut out_rx) = mpsc::unbounded_channel::<ClusterWsMessage>();
 
+        if !node_is_local {
+            cluster.fail_lost_deployments(node_id).await;
+            cache.invalidate_all();
+        }
         cluster.register_peer_sender(node_id, tx).await;
         let _ = cluster.send_peer_sync_to(node_id).await;
 
@@ -731,6 +738,9 @@ pub(crate) async fn node_ws_handler(
         if !node_is_local {
             tokio::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                // Databases first: apps connect to them as they start.
+                resume_state.databases.resume_on_node(node_id).await;
+                resume_state.cache.invalidate_all();
                 resume_running_workloads_on_node(&resume_state, node_id).await;
             });
         }

@@ -3,7 +3,7 @@
  * Start, stop, restart, auto-deployment redirects, and maintenance mode toggling.
  */
 
-import { state, syncOverviewResourceStatus, setButtonBusy } from './state.js';
+import { state, syncOverviewResourceStatus, setButtonBusy, forgetRenderedHtml } from './state.js';
 import { api, toast } from './api.js';
 
 function applyProjectLifecycleState(proj, status, pid = undefined) {
@@ -48,6 +48,7 @@ function setActionButtonsLoading(projectId, activeAction) {
     const isDeploy = /(?:^|\s|;)(?:window\.)?deployProject\(/.test(oc);
 
     if (isStart || isStop || isRestart || isDeploy) {
+      forgetRenderedHtml(b);
       b.disabled = true;
       if (activeAction === 'start' && isStart) {
         setButtonBusy(b, 'Starting');

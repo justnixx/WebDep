@@ -546,6 +546,7 @@ impl Runtime {
             let mut map = self.processes.lock().unwrap();
             map.insert(p.id, child);
         }
+        self.status_changed();
         Ok(pid)
     }
 
@@ -568,6 +569,7 @@ impl Runtime {
         if let Ok(mut map) = self.processes.lock() {
             map.insert(p.id, app);
         }
+        self.status_changed();
         true
     }
 
@@ -578,6 +580,7 @@ impl Runtime {
         .bind(project_id)
         .execute(&self.db)
         .await;
+        self.status_changed();
     }
 
     pub async fn stop_project(&self, p: &Project) -> Result<(), String> {

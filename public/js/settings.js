@@ -153,6 +153,7 @@ export async function loadSettingsView() {
   if (updateCard) updateCard.style.display = canSystem ? '' : 'none';
   void loadRegistrationSetting();
   if (canSystem) loadSystemVersionInfo(true).catch(() => {});
+  void loadPostgresCard();
 
   if (!canSettings) return;
 
@@ -174,9 +175,11 @@ export async function loadSettingsView() {
       const defRet = document.getElementById('setting-default-retention');
       if (defRet) defRet.value = s.default_retention || 10;
       const stepTo = document.getElementById('setting-step-timeout');
-      if (stepTo) stepTo.value = s.step_timeout_s || 900;
+      if (stepTo) stepTo.value = s.step_timeout_s || 7200;
       const depTo = document.getElementById('setting-deploy-timeout');
-      if (depTo) depTo.value = s.deploy_timeout_s || 1800;
+      if (depTo) depTo.value = s.deploy_timeout_s || 14400;
+      const concurrency = document.getElementById('setting-deploy-concurrency');
+      if (concurrency) concurrency.value = Number(s.deploy_concurrency) || 0;
     }
 
     // Users list
@@ -191,8 +194,9 @@ document.getElementById('settings-form')?.addEventListener('submit', async (e) =
   const payload = {
     min_free_mb: Number(document.getElementById('setting-min-free-mb')?.value) || 500,
     default_retention: Number(document.getElementById('setting-default-retention')?.value) || 10,
-    step_timeout_s: Number(document.getElementById('setting-step-timeout')?.value) || 900,
-    deploy_timeout_s: Number(document.getElementById('setting-deploy-timeout')?.value) || 1800,
+    step_timeout_s: Number(document.getElementById('setting-step-timeout')?.value) || 7200,
+    deploy_timeout_s: Number(document.getElementById('setting-deploy-timeout')?.value) || 14400,
+    deploy_concurrency: Number(document.getElementById('setting-deploy-concurrency')?.value) || 0,
   };
 
   try {
@@ -325,6 +329,63 @@ document.getElementById('audit-category-filter')?.addEventListener('change', () 
 // ============================================================================
 // Panel Control (Restart Panel / Clear Server Cache)
 // ============================================================================
+let postgresTarget = null;
+
+/** Shows which PostgreSQL runs the panel's own data, and offers a newer installed one. */
+async function loadPostgresCard() {
+  const card = document.getElementById('settings-postgres-card');
+  if (!card) return;
+  let s = null;
+  if (state.user?.isAdmin) {
+    try {
+      s = await api('/api/system/postgres');
+    } catch (_) { /* the card stays hidden */ }
+  }
+  card.style.display = s?.managed && s.version ? '' : 'none';
+  if (!s?.managed || !s.version) return;
+
+  postgresTarget = s.target ? { from: s.version, to: s.target } : null;
+  document.getElementById('postgres-version').textContent = `PostgreSQL ${s.version}`;
+  const lines = [];
+  if (s.lastResult && (!s.lastResult.ok || s.lastResult.to === s.version)) lines.push(s.lastResult.message);
+  if (s.target) lines.push(`PostgreSQL ${s.target} is installed. You can move the panel's data to it.`);
+  if (s.blockedTarget) lines.push(`PostgreSQL ${s.blockedTarget} is installed, but PostgreSQL ${s.version} is not. Install PostgreSQL ${s.version} again to move the panel's data.`);
+  if (!lines.length) lines.push('The panel uses the newest installed version.');
+  document.getElementById('postgres-message').textContent = lines.join(' ');
+  const btn = document.getElementById('postgres-upgrade-btn');
+  btn.style.display = s.target ? '' : 'none';
+  btn.textContent = `Move to PostgreSQL ${s.target}`;
+}
+
+document.getElementById('postgres-upgrade-btn')?.addEventListener('click', async (e) => {
+  if (!postgresTarget) return;
+  const { from, to } = postgresTarget;
+  const ok = await showConfirmDialog({
+    title: `Move to PostgreSQL ${to}`,
+    message: `The panel backs up its database, restarts and copies the data to PostgreSQL ${to}. It is unavailable until that is done, usually under a minute. Your apps keep running. The old data is kept, and the panel stays on version ${from} if anything goes wrong. Databases you created in the panel are not moved: keep PostgreSQL ${from} installed for them.`,
+    confirmText: `Move to PostgreSQL ${to}`,
+  });
+  if (!ok) return;
+
+  const btn = e.target;
+  btn.disabled = true;
+  try {
+    const initialHealth = await probeHealthBoot();
+    await api('/api/system/postgres/upgrade', { method: 'POST' });
+    toast('Moving the panel database. Reconnecting when it is done', 'info', 10000);
+    const back = await pollReconnectionAfterUpdate(initialHealth.boot, {
+      maxAttempts: 900,
+      initialDelayMs: 1500,
+      useModal: false,
+    });
+    if (!back) toast('The panel is not back yet. Check its log on the server.', 'error', 10000);
+  } catch (err) {
+    toast(`Move failed: ${err.message}`, 'error', 10000);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 document.getElementById('restart-panel-btn')?.addEventListener('click', async () => {
   const ok = await showConfirmDialog({
     title: 'Restart WebDep Panel',

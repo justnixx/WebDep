@@ -12,6 +12,7 @@ import {
   syncOverviewResourceStatus,
   formatRelativeTime,
   setHtmlIfChanged,
+  forgetRenderedHtml,
   matchesNodeFilter,
   appNodeBadgeHtml,
 } from './state.js';
@@ -23,6 +24,9 @@ import { consumePendingViewStagger, staggerElements } from './motion_ui.js';
 export * from './databases_modal.js';
 export { DB_PIPELINE_STAGES };
 
+/** Why the last load failed, or empty. */
+let loadError = '';
+
 export async function loadDatabases(force = false) {
   if (typeof window.hasAnyPower === 'function' && !window.hasAnyPower(['databases', 'databases_manage']) && !window.canCreate?.('database')) {
     state.databases = [];
@@ -33,6 +37,7 @@ export async function loadDatabases(force = false) {
   try {
     const list = await api('/api/databases', force ? { noCache: true } : {});
     const incoming = Array.isArray(list) ? list : [];
+    loadError = '';
     const pendingSet = state.pendingLifecycleDatabases;
     if (!force && pendingSet && pendingSet.size > 0 && Array.isArray(state.databases)) {
       const prevById = new Map(state.databases.map((d) => [d.id, d]));
@@ -50,11 +55,11 @@ export async function loadDatabases(force = false) {
     }
     const badge = document.getElementById('badge-databases-count');
     if (badge) badge.textContent = state.databases.length;
+    window.leaveMissingEntity?.('database', force);
   } catch (err) {
+    // Keep what is on screen: a request that failed doesn't mean the databases are gone.
     console.warn('Failed to load databases:', err);
-    state.databases = [];
-    const badge = document.getElementById('badge-databases-count');
-    if (badge) badge.textContent = 0;
+    loadError = err.message;
   }
 }
 
@@ -73,7 +78,7 @@ export function renderSingleDatabasePipeline(dbId, currentStage, currentStatus, 
     const el = document.getElementById(targetId);
     if (!el) continue;
 
-    renderPipelineStages(targetId, currentStage, currentStatus, null, DB_PIPELINE_STAGES);
+    renderPipelineStages(targetId, currentStage, currentStatus, null, DB_PIPELINE_STAGES, `db:${numericId}`);
 
     if (currentStatus === 'success') {
       const subs = el.querySelectorAll('.water-node-sub');
@@ -162,6 +167,11 @@ export function renderDatabasesList() {
       (d.db_name || '').toLowerCase().includes(q) ||
       (d.db_user || '').toLowerCase().includes(q);
   });
+
+  if (!list.length && loadError) {
+    setHtmlIfChanged(container, `<div class="load-error">Could not load databases: ${escapeHtml(loadError)}</div>`);
+    return;
+  }
 
   if (!filtered.length) {
     setHtmlIfChanged(container, `
@@ -331,6 +341,7 @@ export function syncDatabaseCardState(id, status) {
   }
 
   const toggleBtn = document.getElementById(`btn-db-toggle-${id}`);
+  forgetRenderedHtml(cardBadge || toggleBtn);
   if (toggleBtn) {
     toggleBtn.disabled = isStarting || isStopping;
     const span = toggleBtn.querySelector('span') || toggleBtn;
@@ -389,13 +400,15 @@ export async function toggleDatabaseState(id) {
     const startPromise = api(`/api/databases/${numId}/start`, { method: 'POST', timeoutMs: 25000 });
 
     renderSingleDatabasePipeline(numId, 'sandbox', 'running', 'Checking port');
-    let t1, t2, t3, t4, t5;
-    t1 = setTimeout(() => renderSingleDatabasePipeline(numId, 'initdb', 'running', 'Data cluster'), 1400);
-    t2 = setTimeout(() => renderSingleDatabasePipeline(numId, 'security', 'running', 'Security rules'), 2800);
-    t3 = setTimeout(() => renderSingleDatabasePipeline(numId, 'spawning', 'running', 'Spawning engine'), 4200);
+    const stageTimers = [
+      setTimeout(() => renderSingleDatabasePipeline(numId, 'initdb', 'running', 'Data cluster'), 1400),
+      setTimeout(() => renderSingleDatabasePipeline(numId, 'security', 'running', 'Security rules'), 2800),
+      setTimeout(() => renderSingleDatabasePipeline(numId, 'spawning', 'running', 'Spawning engine'), 4200),
+    ];
 
     try {
       const updatedDb = await startPromise;
+      stageTimers.forEach(clearTimeout);
       const latestDb = (state.databases || []).find((d) => d.id === numId) || currentDb;
       if (updatedDb && updatedDb.id) {
         Object.assign(latestDb, updatedDb);
@@ -407,24 +420,9 @@ export async function toggleDatabaseState(id) {
       syncOverviewResourceStatus('database', numId, latestDb.status, latestDb.pid ?? null);
       syncDatabaseCardState(numId, latestDb.status);
 
-      t4 = setTimeout(() => {
-        renderSingleDatabasePipeline(numId, 'healthy', 'running', 'Verifying health');
-      }, 5600);
-
-      t5 = setTimeout(() => {
-        const activeDb = (state.databases || []).find((d) => d.id === numId);
-        if (activeDb) activeDb.status = 'running';
-        syncOverviewResourceStatus('database', numId, 'running');
-        syncDatabaseCardState(numId, 'running');
-        renderSingleDatabasePipeline(numId, 'healthy', 'success', 'Online (ready)');
-        toast(`${engineMeta(activeDb || latestDb).label} database '${(activeDb || latestDb).name || '#' + numId}' is online.`, 'success');
-      }, 7000);
+      toast(`${engineMeta(latestDb).label} database '${latestDb.name || '#' + numId}' is online.`, 'success');
     } catch (err) {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      clearTimeout(t3);
-      clearTimeout(t4);
-      clearTimeout(t5);
+      stageTimers.forEach(clearTimeout);
       currentDb.status = 'error';
       syncOverviewResourceStatus('database', numId, 'error', null);
       syncDatabaseCardState(numId, 'error');

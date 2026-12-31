@@ -6,6 +6,7 @@ import { diskToMb, mbToDisk, positiveInt } from './limits_fields.js';
 
 let rows = [];
 let loaded = false;
+let loadError = '';
 
 const KIND_TEXT = { website: 'Website', service: 'Service', database: 'Database' };
 
@@ -49,7 +50,7 @@ function render() {
     || [r.name, KIND_TEXT[r.kind], nodeName(r.nodeId)].some((v) => String(v || '').toLowerCase().includes(q)));
   body.innerHTML = list.length
     ? list.map(renderRow).join('')
-    : `<tr><td colspan="10" class="acct-empty">${loaded ? 'No apps match.' : 'Loading...'}</td></tr>`;
+    : `<tr><td colspan="10" class="acct-empty">${loaded ? 'No apps match.' : (loadError ? `Could not load the apps: ${escapeHtml(loadError)}` : 'Loading...')}</td></tr>`;
 }
 
 export async function loadLimitsView() {
@@ -57,6 +58,7 @@ export async function loadLimitsView() {
     const res = await api('/api/limits', { noCache: true });
     rows = res.limits || [];
     loaded = true;
+    loadError = '';
     const banner = document.getElementById('limits-banner');
     if (banner) {
       const e = res.enforcement;
@@ -71,7 +73,8 @@ export async function loadLimitsView() {
       else if (i && !i.active) iso.textContent = `App isolation cannot be used on this server: ${i.reason}. Apps run without it.`;
     }
   } catch (err) {
-    toast(err.message, 'error');
+    loadError = err.message;
+    if (loaded) toast(err.message, 'error');
   }
   render();
 }
@@ -99,14 +102,14 @@ async function savePorts(row, tr) {
   const { port, extra } = readPorts(tr);
   const notes = [];
   if (port && port !== Number(row.port)) {
-    const res = await api(`${base}/port`, { method: 'PUT', body: { port } });
-    row.port = port;
+    const res = await api(`${base}/port`, { method: 'PUT', body: { port }, timeoutMs: 600000 });
+    row.port = Number(res?.port) || port;
     if (res && res.linkedAppNeedsRestart) notes.push('Restart the linked app to use the new database port.');
   }
   const wanted = extra ? extra.split(/[\s,]+/).filter(Boolean).join(',') : '';
   const current = (row.extraPorts || []).join(',');
   if (wanted !== current) {
-    const res = await api(`${base}/extra-ports`, { method: 'PUT', body: { ports: extra } });
+    const res = await api(`${base}/extra-ports`, { method: 'PUT', body: { ports: extra }, timeoutMs: 600000 });
     row.extraPorts = res && Array.isArray(res.extraPorts) ? res.extraPorts : [];
     if (res && res.firewallNote) notes.push(res.firewallNote);
     else if (row.kind !== 'database') notes.push('Restart the app to use its extra ports.');

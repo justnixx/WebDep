@@ -30,6 +30,8 @@
   --accent-glow: rgba(79, 142, 247, 0.16);
   --accent-border: rgba(79, 142, 247, 0.30);
   --accent-selection: rgba(79, 142, 247, 0.32);
+  /* Second color of the logo; other themes use their own light accent. */
+  --accent-2: #38bdf8;
 
   --ink-1: rgba(238, 241, 247, 0.02);
   --ink-2: rgba(238, 241, 247, 0.04);
@@ -72,7 +74,7 @@
   --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
 
   --radius-xs: 4px;
-  --radius-sm: 4px;
+  --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;

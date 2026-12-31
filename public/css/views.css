@@ -129,8 +129,27 @@
   line-height: 1.65;
   color: var(--text-normal);
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
   user-select: text;
+}
+
+/* Deployment details dialog */
+.dep-details-meta-row { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13px; }
+.dep-details-error {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  color: var(--danger);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  max-height: 120px;
+  overflow-y: auto;
+}
+/* On a phone long messages continue under the time and channel, using the full width. */
+@media (max-width: 600px) {
+  #dep-details-logs .log-line { display: block; }
+  #dep-details-logs .log-line > :not(:last-child) { margin-right: 8px; }
 }
 
 .log-line {
@@ -144,6 +163,9 @@
   flex-shrink: 0;
   font-size: 11px;
 }
+
+/* The message takes the remaining width, so long lines wrap inside it. */
+.log-line > :last-child { flex: 1; min-width: 0; }
 
 .log-chan {
   color: var(--accent-light);

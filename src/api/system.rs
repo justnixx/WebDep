@@ -107,12 +107,20 @@ pub(crate) async fn github_webhook_handler(
         &format!("GitHub webhook received for {}", p.name),
     );
 
-    let dep_id = state
-        .deployer
-        .create_deployment(&p, "deploy", "github-webhook", "webhook")
-        .await;
-
-    trigger_background_deploy(state.deployer.clone(), p.id, dep_id);
+    let Some(dep_id) = super::deployments::deploy_push(&state, &p).await? else {
+        state.logs.add(
+            Some(p.id),
+            None,
+            "github",
+            "info",
+            "This app is busy. The newest commit will be deployed when it finishes.",
+        );
+        return Ok(Json(serde_json::json!({
+            "ok": true,
+            "waiting": true,
+            "message": "The app is busy; the newest commit is deployed when it finishes."
+        })));
+    };
 
     Ok(Json(serde_json::json!({
         "ok": true,

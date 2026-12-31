@@ -135,7 +135,7 @@ export function showGamePicker() {
   byId('service-game-picker').style.display = '';
   // Drop the previous preset's commands: nothing can be created until a game is picked.
   if (!current) {
-    for (const id of ['service-install-cmd', 'service-start-cmd']) {
+    for (const id of ['service-install-cmd', 'service-build-cmd', 'service-start-cmd']) {
       const el = byId(id);
       if (el) el.value = '';
     }

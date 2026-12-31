@@ -26,6 +26,39 @@ pub(crate) async fn list_my_credentials_handler(
     creds::list_for_user(&state.db, actor.id).await.map(Json).map_err(|e| internal_err(&e))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BranchQuery {
+    repo_url: String,
+    /// One of the caller's own tokens, for a private repository.
+    credential_id: Option<i64>,
+}
+
+/// `POST /api/git/branches`: a repository's default branch and all its branches, for the create and
+/// edit dialogs.
+pub(crate) async fn repo_branches_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(q): Json<BranchQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = require_current_user(&state, &headers).await?;
+    let may_use_repos = ["create_websites", "create_services", "projects_manage", "services_manage"];
+    if actor.disabled || !may_use_repos.iter().any(|p| actor.has_power(p)) {
+        return Err((StatusCode::FORBIDDEN, "You don't have permission to set up apps.".into()));
+    }
+    if crate::git::Git::url_has_credentials(&q.repo_url) {
+        return Err((StatusCode::BAD_REQUEST, creds::TOKEN_IN_URL_MSG.into()));
+    }
+    let token = match q.credential_id {
+        Some(id) => creds::tokens_of_user(&state.db, actor.id).await.into_iter().find(|(i, ..)| *i == id).map(|(.., t)| t),
+        None => None,
+    };
+    let (default, branches) = crate::git::Git::remote_branches(&q.repo_url, token.as_deref())
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(serde_json::json!({ "default": default, "branches": branches })))
+}
+
 pub(crate) async fn create_credential_handler(
     State(state): State<AppState>,
     headers: HeaderMap,

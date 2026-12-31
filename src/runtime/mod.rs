@@ -1,6 +1,7 @@
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::db::DbPool;
 use crate::logs::Logs;
@@ -28,6 +29,20 @@ pub struct Runtime {
     pub(crate) stop_seq: Arc<Mutex<HashMap<i64, u64>>>,
     pub(crate) maintenance_shutdowns: Arc<Mutex<HashMap<i64, tokio::sync::oneshot::Sender<()>>>>,
     pub(crate) allowed_ports: Arc<Mutex<HashSet<u16>>>,
+    /// Cleared whenever an app starts or stops, so pages never show its old status.
+    cache: OnceLock<Arc<crate::cache::AppCache>>,
+    /// Set while the panel brings apps back after its own start.
+    resuming: AtomicBool,
+}
+
+/// Marks the time the panel spends bringing apps back; ends when dropped.
+pub struct ResumeGuard(Arc<Runtime>);
+
+impl Drop for ResumeGuard {
+    fn drop(&mut self) {
+        self.0.resuming.store(false, Ordering::Release);
+        self.0.status_changed();
+    }
 }
 
 impl Runtime {
@@ -40,7 +55,31 @@ impl Runtime {
             stop_seq: Arc::new(Mutex::new(HashMap::new())),
             maintenance_shutdowns: Arc::new(Mutex::new(HashMap::new())),
             allowed_ports: Arc::new(Mutex::new(HashSet::new())),
+            cache: OnceLock::new(),
+            resuming: AtomicBool::new(false),
         }
+    }
+
+    pub fn attach_cache(&self, cache: Arc<crate::cache::AppCache>) {
+        let _ = self.cache.set(cache);
+    }
+
+    /// Call after an app's saved status changed.
+    pub(crate) fn status_changed(&self) {
+        if let Some(cache) = self.cache.get() {
+            cache.invalidate_all();
+        }
+    }
+
+    /// Until the guard is dropped, an app that isn't running yet is waiting for its turn to start,
+    /// not stopped.
+    pub fn begin_resume(self: &Arc<Self>) -> ResumeGuard {
+        self.resuming.store(true, Ordering::Release);
+        ResumeGuard(self.clone())
+    }
+
+    pub(crate) fn is_resuming(&self) -> bool {
+        self.resuming.load(Ordering::Acquire)
     }
 
 

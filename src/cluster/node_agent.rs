@@ -278,6 +278,12 @@ pub async fn run_node_agent(data_dir: PathBuf) {
     };
 
     reconcile_mesh_network(&manifest, &data_dir).await;
+    // A service whose update was cut off gets its previous files back before it is started again.
+    for w in manifest.workloads.iter().filter(|w| !w.deploy_dir.trim().is_empty()) {
+        if let Err(e) = crate::deployer::service_update::recover(std::path::Path::new(&w.deploy_dir)) {
+            eprintln!("Web-Node: {}: {e}", w.deploy_dir);
+        }
+    }
     let exec_state = Arc::new(NodeExecState::new(data_dir.clone(), manifest.clone()));
     // Per-process CPU/RAM for workloads on this node needs periodic samples (demand-driven:
     // near-idle until the panel asks for usage). Without it remote apps report 0 B / 0%.

@@ -1224,6 +1224,27 @@ impl ClusterManager {
         }
     }
 
+    /// Ends deployments a remote node can no longer report on. A node sends its progress over the
+    /// connection the deployment was started on, so once it connects again (network drop, restart)
+    /// the older ones would stay "running" and keep their apps locked.
+    pub async fn fail_lost_deployments(&self, node_id: i64) {
+        let lost = sqlx::query_scalar::<_, i64>(
+            "UPDATE deployments SET status = 'failed', stage = 'failed', finished_at = $2,
+                    error = 'The connection to this server was lost during the deployment, so its result is unknown. Deploy again.'
+             WHERE status IN ('pending', 'running', 'in_progress', 'queued')
+               AND project_id IN (SELECT id FROM projects WHERE node_id = $1)
+             RETURNING id",
+        )
+        .bind(node_id)
+        .bind(crate::db::now())
+        .fetch_all(&self.db)
+        .await
+        .unwrap_or_default();
+        if !lost.is_empty() {
+            tracing::warn!("Node #{node_id} reconnected: marked deployments {lost:?} as failed");
+        }
+    }
+
     pub async fn apply_remote_deploy_update(
         &self,
         node_id: i64,
@@ -1277,21 +1298,21 @@ impl ClusterManager {
                 .unwrap_or_else(|| sha[..7.min(sha.len())].to_string());
             let rel_status = if upd.status.as_deref() == Some("success") {
                 "succeeded"
-            } else if upd.status.as_deref() == Some("failed") {
+            } else if matches!(upd.status.as_deref(), Some("failed" | "cancelled")) {
                 "failed"
             } else {
                 "pulled"
             };
             let build_status = if upd.status.as_deref() == Some("success") {
                 "success"
-            } else if upd.status.as_deref() == Some("failed") {
+            } else if matches!(upd.status.as_deref(), Some("failed" | "cancelled")) {
                 "failed"
             } else {
                 "pending"
             };
             let health_status = if upd.status.as_deref() == Some("success") {
                 "ok"
-            } else if upd.status.as_deref() == Some("failed") {
+            } else if matches!(upd.status.as_deref(), Some("failed" | "cancelled")) {
                 "failed"
             } else {
                 "pending"
@@ -1393,32 +1414,16 @@ impl ClusterManager {
             .await;
         }
 
-        if let (Some(sz), Some(ref rdir)) = (upd.backup_size_bytes, &upd.release_dir) {
-            if let Some(rid) = resolved_release_id {
-                let note = upd
-                    .backup_note
-                    .clone()
-                    .unwrap_or_else(|| format!("Auto-snapshot for Release #{rid}"));
-                let _ = sqlx::query(
-                    "INSERT INTO backups(project_id, release_id, path, size_bytes, note, created_at)
-                     VALUES($1, $2, $3, $4, $5, $6)",
-                )
-                .bind(upd.project_id)
-                .bind(rid)
-                .bind(rdir)
-                .bind(sz)
-                .bind(&note)
-                .bind(now)
-                .execute(&self.db)
-                .await;
-            }
-        }
-
         if let Some(ref status) = upd.status {
-            if status == "success" || status == "failed" {
-                let stage_val = if status == "success" { "completed" } else { "failed" };
+            if status == "success" || status == "failed" || status == "cancelled" {
+                // A cancelled deployment keeps the step it was in.
+                let stage_val = match status.as_str() {
+                    "success" => Some("completed"),
+                    "failed" => Some("failed"),
+                    _ => None,
+                };
                 let _ = sqlx::query(
-                    "UPDATE deployments SET status = $1, stage = $2, error = $3, finished_at = $4 WHERE id = $5",
+                    "UPDATE deployments SET status = $1, stage = COALESCE($2, stage), error = $3, finished_at = $4 WHERE id = $5",
                 )
                 .bind(status)
                 .bind(stage_val)
@@ -1432,7 +1437,7 @@ impl ClusterManager {
                         Some(upd.project_id),
                         Some(upd.deployment_id),
                         "deployment",
-                        "error",
+                        if status == "cancelled" { "warn" } else { "error" },
                         err,
                     );
                 }

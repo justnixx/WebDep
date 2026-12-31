@@ -821,6 +821,17 @@ function applyUsagePayload(entity, data) {
   startNetChartRaf();
 }
 
+/** The last numbers of each app, shown at once when its page opens again instead of counting up from 0. */
+const lastUsage = new Map();
+const LAST_USAGE_MAX = 50;
+
+function rememberUsage(entityKey, data) {
+  lastUsage.delete(entityKey);
+  // The graph's points are tied to the time they were read, so it always starts from a fresh answer.
+  lastUsage.set(entityKey, { ...data, network: { ...(data?.network || {}), history: [] } });
+  if (lastUsage.size > LAST_USAGE_MAX) lastUsage.delete(lastUsage.keys().next().value);
+}
+
 async function fetchProjectUsage(entityInput) {
   const entity = normalizeUsageEntity(entityInput);
   if (!entity || _netState.fetchInFlight || !state.user || !state.csrf) return;
@@ -831,6 +842,7 @@ async function fetchProjectUsage(entityInput) {
       ? `/api/databases/${entity.id}/usage`
       : `/api/projects/${entity.id}/usage`;
     const data = await api(endpoint, { noCache: true });
+    rememberUsage(entity.entityKey, data);
     if (getCurrentUsageEntity()?.entityKey === entity.entityKey) {
       applyUsagePayload(entity, data);
     }
@@ -917,6 +929,8 @@ async function loadAppUsageCards(entityInput) {
   const switchedEntity = _netState.entityKey !== entity.entityKey;
   if (switchedEntity) {
     resetAppUsageCards(entity.id, entity.entityKey);
+    const last = lastUsage.get(entity.entityKey);
+    if (last) applyUsagePayload(entity, last);
   }
 
   ensureAppUsagePoller();

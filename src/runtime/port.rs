@@ -280,6 +280,20 @@ impl Runtime {
 
 
 
+    /// True when no program on this machine uses `port`. Every address is tried on its own: macOS
+    /// lets a second program bind all addresses while another one listens on 127.0.0.1 only. UDP
+    /// counts too, because most game servers use it.
+    pub fn is_port_free(port: u16) -> bool {
+        use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, UdpSocket};
+        let in_use = |e: std::io::Error| e.kind() == std::io::ErrorKind::AddrInUse;
+        TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+            && TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok()
+            // A machine without IPv6 fails with another error, which says nothing about the port.
+            && !TcpListener::bind((Ipv6Addr::LOCALHOST, port)).is_err_and(in_use)
+            && !TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)).is_err_and(in_use)
+            && !UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).is_err_and(in_use)
+    }
+
     pub async fn is_port_accepting(port: u16) -> bool {
         tokio::time::timeout(
             Duration::from_millis(150),
