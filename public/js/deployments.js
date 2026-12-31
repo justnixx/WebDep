@@ -17,6 +17,7 @@ import {
   formatRelativeTime,
   setHtmlIfChanged,
   openModal,
+  showConfirmDialog,
   hasCachedApi,
   isPublicIp,
   renderPublicIpPill,
@@ -314,6 +315,7 @@ async function loadDeploymentsView() {
         badge.className = 'badge badge-warning';
       }
       drawPipeline(active.stage, active.status, active.id);
+      showCancelButton(active);
 
       // Auto-poll while deployment is in flight so the UI updates live in real-time
       if (deploymentPollTimer) clearTimeout(deploymentPollTimer);
@@ -323,6 +325,7 @@ async function loadDeploymentsView() {
         }
       }, 1500);
     } else {
+      showCancelButton(null);
       if (deploymentPollTimer) {
         clearTimeout(deploymentPollTimer);
         deploymentPollTimer = null;
@@ -349,6 +352,12 @@ async function loadDeploymentsView() {
             }
             drawPipeline('health_checking', 'success', latest.id);
           }
+        } else if (latest.status === 'cancelled') {
+          if (badge) {
+            badge.textContent = 'Cancelled';
+            badge.className = 'badge badge-neutral';
+          }
+          drawPipeline(latest.stage, 'cancelled', latest.id);
         } else if (latest.status === 'failed') {
           if (badge) {
             const stageLabel = latest.stage ? latest.stage.replace(/_/g, ' ').toLowerCase() : 'error';
@@ -417,6 +426,41 @@ async function loadDeploymentsView() {
   }
 }
 
+/** Deployments someone asked to cancel, until they have ended. */
+const cancelling = new Set();
+// Once the new version goes live it can't be stopped any more.
+const canCancel = (d) => isDeploymentActive(d) && !['deploying', 'health_checking'].includes(d.stage) && hasPower('deploy');
+
+/** The Cancel button next to the pipeline's status. */
+function showCancelButton(d) {
+  const btn = document.getElementById('pipeline-cancel-btn');
+  if (!btn) return;
+  btn.hidden = !d || !canCancel(d);
+  if (btn.hidden) return;
+  btn.disabled = cancelling.has(d.id);
+  btn.textContent = btn.disabled ? 'Cancelling' : 'Cancel';
+  btn.onclick = () => void cancelDeployment(d.id);
+}
+
+async function cancelDeployment(depId) {
+  const ok = await showConfirmDialog({
+    title: `Stop deployment #${depId}`,
+    message: 'The build stops and the app keeps the version it runs now.',
+    confirmText: 'Stop deployment',
+    danger: true,
+  });
+  if (!ok) return;
+  cancelling.add(depId);
+  try {
+    await api(`/api/deployments/${depId}/cancel`, { method: 'POST' });
+    toast(`Deployment #${depId} is being cancelled.`, 'info');
+  } catch (err) {
+    toast(err.message, 'error');
+    cancelling.delete(depId);
+  }
+  if (state.currentView === 'deployments') await loadDeploymentsView();
+}
+
 function renderDeploymentRow(d, isOverview = false) {
   let badgeClass = 'badge-neutral';
   const isRunning = d.status === 'running' || d.status === 'pending' || d.status === 'in_progress';
@@ -443,7 +487,8 @@ function renderDeploymentRow(d, isOverview = false) {
       <td><span class="badge ${badgeClass}">${escapeHtml(statusLabel)}</span></td>
       <td><span style="font-size:12px; color:var(--text-muted);">${formatRelativeTime(d.started_at)}</span></td>
       <td>
-        ${hasPower('logs') ? `<button class="btn btn-secondary btn-sm" onclick="openDeploymentDetails(${d.id})">Logs</button>` : '<span style="color:var(--text-dim); font-size:11.5px;">--</span>'}
+        ${hasPower('logs') ? `<button class="btn btn-secondary btn-sm" onclick="openDeploymentDetails(${d.id})">Logs</button>` : (canCancel(d) ? '' : '<span style="color:var(--text-dim); font-size:11.5px;">--</span>')}
+        ${canCancel(d) ? `<button class="btn btn-danger btn-sm" onclick="cancelDeployment(${d.id})" ${cancelling.has(d.id) ? 'disabled' : ''}>${cancelling.has(d.id) ? 'Cancelling' : 'Cancel'}</button>` : ''}
       </td>
     </tr>
   `;
@@ -571,6 +616,7 @@ window.fetchProjectUpdates = fetchProjectUpdates;
 window.loadDeploymentsView = loadDeploymentsView;
 window.renderDeploymentRow = renderDeploymentRow;
 window.deployProject = deployProject;
+window.cancelDeployment = cancelDeployment;
 window.openDeploymentDetails = openDeploymentDetails;
 
 export {

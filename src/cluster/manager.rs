@@ -1298,21 +1298,21 @@ impl ClusterManager {
                 .unwrap_or_else(|| sha[..7.min(sha.len())].to_string());
             let rel_status = if upd.status.as_deref() == Some("success") {
                 "succeeded"
-            } else if upd.status.as_deref() == Some("failed") {
+            } else if matches!(upd.status.as_deref(), Some("failed" | "cancelled")) {
                 "failed"
             } else {
                 "pulled"
             };
             let build_status = if upd.status.as_deref() == Some("success") {
                 "success"
-            } else if upd.status.as_deref() == Some("failed") {
+            } else if matches!(upd.status.as_deref(), Some("failed" | "cancelled")) {
                 "failed"
             } else {
                 "pending"
             };
             let health_status = if upd.status.as_deref() == Some("success") {
                 "ok"
-            } else if upd.status.as_deref() == Some("failed") {
+            } else if matches!(upd.status.as_deref(), Some("failed" | "cancelled")) {
                 "failed"
             } else {
                 "pending"
@@ -1415,10 +1415,15 @@ impl ClusterManager {
         }
 
         if let Some(ref status) = upd.status {
-            if status == "success" || status == "failed" {
-                let stage_val = if status == "success" { "completed" } else { "failed" };
+            if status == "success" || status == "failed" || status == "cancelled" {
+                // A cancelled deployment keeps the step it was in.
+                let stage_val = match status.as_str() {
+                    "success" => Some("completed"),
+                    "failed" => Some("failed"),
+                    _ => None,
+                };
                 let _ = sqlx::query(
-                    "UPDATE deployments SET status = $1, stage = $2, error = $3, finished_at = $4 WHERE id = $5",
+                    "UPDATE deployments SET status = $1, stage = COALESCE($2, stage), error = $3, finished_at = $4 WHERE id = $5",
                 )
                 .bind(status)
                 .bind(stage_val)
@@ -1432,7 +1437,7 @@ impl ClusterManager {
                         Some(upd.project_id),
                         Some(upd.deployment_id),
                         "deployment",
-                        "error",
+                        if status == "cancelled" { "warn" } else { "error" },
                         err,
                     );
                 }

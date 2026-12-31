@@ -52,6 +52,16 @@
   it is stopped and can't be started until it is under the limit or an admin raises it (apps on
   other nodes are not measured yet). The backup limit refuses a new backup once the app holds
   that many; databases have their own backups.
+- **Cancelling a deployment**: **Cancel** next to the pipeline, or in the list of deployments, stops
+  one that is waiting, fetching, installing or building. The app keeps the version it runs. Once
+  the new version is going live it can't be cancelled any more.
+- **Services keep their working version**: an update is built in its own folder and moved into the
+  service's folder only when the build works. If it then doesn't start, the previous files are put
+  back and started again. Files only the service has (uploads, databases, `.env`) are never
+  rolled back. Services with a Python virtual environment or an editable install are updated in
+  their own folder, with the same way back. The first deployment has nothing to go back to.
+- **Logs** keep the newest 10,000 lines of each app, 10,000 of each deployment, and 20,000 of the
+  panel itself, so a busy app never pushes out the logs of others.
 - **Backups of websites and services**: a backup is one `.tar.gz` under
   `data/backups/apps/project-<id>/` on the server where the app runs (Web-Core for apps on the
   Core server, the VPS itself for apps on other VPSes), outside the app's own folder, with its
@@ -68,6 +78,11 @@
   or delete it. **Create backup** asks for an optional note and optional file or folder names to
   leave out. The header shows how many backups the app holds against its limit. Restoring asks
   you to type the app's name first.
+- **Backup schedules**: off until you set one. **Schedule** on the Backups screen backs up a website, service or database
+  every day or every week at a time you choose, and keeps the last 1 to 60 of those backups. The
+  oldest one is removed only after its replacement is complete. Backups you make yourself, and
+  locked ones, are never removed. A run missed while the panel was off is made up for once. If a
+  run fails, the screen says why and the older backups stay.
 - **Restoring a backup replaces the app's files; it never merges.** WebDep checks the backup's
   checksum, unpacks it beside the app, stops the app, swaps the folders, restores the saved
   environment variables (replacing the current ones), and starts the app again if it was

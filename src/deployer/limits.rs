@@ -2,10 +2,12 @@
 //! how many releases are kept. The panel reads them and sends them along to other servers.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use super::cancel::CancelFlag;
 use crate::db::DbPool;
 
 pub const KEEP_SETTING: &str = "default_retention";
@@ -99,21 +101,24 @@ pub fn is_time_limit(error: &str) -> bool {
 pub struct TimeLimit {
     pub max: Duration,
     pub message: String,
+    /// Ends the command early when its deployment is cancelled.
+    pub cancel: Arc<CancelFlag>,
 }
 
 /// Counts from the moment a deployment starts working. Waiting in the queue doesn't count.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct DeployClock {
     limits: DeployLimits,
     started: Instant,
+    cancel: Arc<CancelFlag>,
 }
 
 impl DeployClock {
-    pub fn start(limits: DeployLimits) -> Self {
-        Self { limits, started: Instant::now() }
+    pub fn start(limits: DeployLimits, cancel: Arc<CancelFlag>) -> Self {
+        Self { limits, started: Instant::now(), cancel }
     }
 
-    pub fn deadline(&self) -> Instant {
+    fn deadline(&self) -> Instant {
         self.started + Duration::from_secs(self.limits.deploy_timeout_s)
     }
 
@@ -121,9 +126,23 @@ impl DeployClock {
         format!("The deployment took longer than {} seconds {STOPPED} Deploy timeout in Settings.", self.limits.deploy_timeout_s)
     }
 
-    /// Fails once the whole deployment took too long.
+    /// Fails once the whole deployment took too long or was cancelled.
     pub fn check(&self) -> Result<(), String> {
+        if let Some(message) = self.cancel.message() {
+            return Err(message);
+        }
         if Instant::now() < self.deadline() { Ok(()) } else { Err(self.whole_message()) }
+    }
+
+    /// The last moment to give up: from here on the new version goes live and can't be cancelled.
+    pub fn go_live(&self) -> Result<(), String> {
+        self.check()?;
+        self.cancel.close()
+    }
+
+    /// Whether another try of a failed command makes sense.
+    pub fn may_retry(&self, error: &str) -> bool {
+        !is_time_limit(error) && self.cancel.message().is_none()
     }
 
     /// The time the next install or build command gets: the step limit, or what is left of the
@@ -132,11 +151,12 @@ impl DeployClock {
         let step = Duration::from_secs(self.limits.step_timeout_s);
         let left = self.deadline().saturating_duration_since(Instant::now());
         if left < step {
-            return TimeLimit { max: left, message: self.whole_message() };
+            return TimeLimit { max: left, message: self.whole_message(), cancel: self.cancel.clone() };
         }
         TimeLimit {
             max: step,
             message: format!("This step took longer than {} seconds {STOPPED} Step timeout in Settings.", self.limits.step_timeout_s),
+            cancel: self.cancel.clone(),
         }
     }
 }
@@ -165,12 +185,12 @@ mod tests {
 
     #[test]
     fn a_step_never_gets_more_time_than_the_deployment_has_left() {
-        let clock = DeployClock::start(DeployLimits { step_timeout_s: 30, deploy_timeout_s: 60, ..Default::default() });
+        let clock = DeployClock::start(DeployLimits { step_timeout_s: 30, deploy_timeout_s: 60, ..Default::default() }, Arc::default());
         assert_eq!(clock.step().max, Duration::from_secs(30));
-        let late = DeployClock { started: Instant::now() - Duration::from_secs(50), ..clock };
+        let late = DeployClock { started: Instant::now() - Duration::from_secs(50), ..clock.clone() };
         assert!(late.step().max <= Duration::from_secs(10));
         assert!(late.step().message.contains("Deploy timeout") && late.check().is_ok());
-        let over = DeployClock { started: Instant::now() - Duration::from_secs(61), ..clock };
+        let over = DeployClock { started: Instant::now() - Duration::from_secs(61), ..clock.clone() };
         assert_eq!(over.step().max, Duration::ZERO);
         assert!(is_time_limit(&over.check().unwrap_err()));
     }

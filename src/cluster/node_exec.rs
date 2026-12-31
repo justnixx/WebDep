@@ -30,7 +30,9 @@ use crate::cluster::archive::{
     pack_dir_to_tar_gz, pack_project_shift_to_zip, unpack_archive_auto_safe,
 };
 use crate::cluster::mesh::detect_capabilities_with_p2p;
+use crate::deployer::cancel::CancelFlag;
 use crate::deployer::limits::DeployClock;
+use crate::deployer::service_update::ServiceUpdate;
 use crate::deployer::builder::{
     merge_copy_dir, record_release_start_cmd, recorded_release_start_cmd, run_shell_cmd_with_logger, switch_current,
 };
@@ -86,6 +88,8 @@ pub struct NodeExecState {
     pub deploy_queue: crate::deployer::queue::DeployQueue,
     /// One deployment per app, even when the queue runs several at once.
     deploy_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
+    /// How to cancel each deployment that waits or runs here.
+    cancels: Mutex<HashMap<i64, Arc<CancelFlag>>>,
     pub monitor: Arc<Monitor>,
     pub manifest: RwLock<NodeStateManifest>,
     pub p2p_port: AtomicU16,
@@ -103,6 +107,7 @@ impl NodeExecState {
             env_cache: RwLock::new(HashMap::new()),
             deploy_queue: crate::deployer::queue::DeployQueue::default(),
             deploy_locks: Mutex::new(HashMap::new()),
+            cancels: Mutex::new(HashMap::new()),
             monitor: Arc::new(Monitor::new()),
             manifest: RwLock::new(manifest),
             p2p_port: AtomicU16::new(0),
@@ -445,6 +450,15 @@ pub async fn reconcile_placements(
     stopped_ids
 }
 
+/// Ends the app's processes without marking it as stopped by someone.
+async fn end_project_processes(exec: &Arc<NodeExecState>, p: &Project, container: &WebsiteContainer) {
+    let proj_lock = exec.get_project_lock(p.id);
+    let _guard = proj_lock.lock().await;
+    let old_child = exec.processes.lock().ok().and_then(|mut m| m.remove(&p.id));
+    let extra = p.app_pid.into_iter().collect::<Vec<_>>();
+    kill_project_processes_pure(p.id, &p.slug, &p.deploy_dir, Some(p.port.unwrap_or(container.port)), &extra, old_child).await;
+}
+
 async fn stop_project_local(exec: &Arc<NodeExecState>, p: &Project, container: &WebsiteContainer) -> bool {
     exec.bump_stop_seq(p.id);
     let proj_lock = exec.get_project_lock(p.id);
@@ -570,6 +584,61 @@ async fn start_project_local_captured(
     Ok(final_pid)
 }
 
+/// A deployment that can be cancelled, from the moment it was received until it ended.
+struct Cancellable {
+    exec: Arc<NodeExecState>,
+    dep_id: i64,
+    flag: Arc<CancelFlag>,
+}
+
+impl Cancellable {
+    fn new(exec: &Arc<NodeExecState>, dep_id: i64) -> Self {
+        let flag = Arc::new(CancelFlag::default());
+        exec.cancels.lock().unwrap_or_else(|e| e.into_inner()).insert(dep_id, flag.clone());
+        Self { exec: exec.clone(), dep_id, flag }
+    }
+
+    /// Reports progress to the panel. A deployment that failed because it was cancelled says so.
+    fn report(&self, ws_tx: &mpsc::UnboundedSender<ClusterWsMessage>, mut update: DeployStateUpdate) {
+        if let Some(message) = self.flag.message().filter(|_| update.status.as_deref() == Some("failed")) {
+            update.status = Some("cancelled".to_string());
+            update.error = Some(message);
+        }
+        let _ = ws_tx.send(ClusterWsMessage::DeployStateUpdate { update });
+    }
+
+    /// Waits for the app's turn. `None` when it was cancelled first.
+    async fn turn(
+        &self,
+        project_id: i64,
+        ws_tx: &mpsc::UnboundedSender<ClusterWsMessage>,
+    ) -> Option<(tokio::sync::OwnedMutexGuard<()>, tokio::sync::OwnedSemaphorePermit)> {
+        tokio::select! {
+            turn = self.exec.deploy_turn(project_id) => turn,
+            _ = self.flag.cancelled() => {
+                self.report(ws_tx, DeployStateUpdate {
+                    deployment_id: self.dep_id,
+                    project_id,
+                    status: Some("failed".to_string()),
+                    ..Default::default()
+                });
+                None
+            }
+        }
+    }
+}
+
+impl Drop for Cancellable {
+    fn drop(&mut self) {
+        self.exec.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.dep_id);
+    }
+}
+
+/// Runs file work on a thread that may block.
+async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(work).await.unwrap_or_else(|e| Err(e.to_string()))
+}
+
 async fn run_remote_deploy_task(
     exec: Arc<NodeExecState>,
     p: Project,
@@ -577,9 +646,10 @@ async fn run_remote_deploy_task(
     requested_sha: Option<String>,
     ctx: RemoteContextPayload,
     ws_tx: mpsc::UnboundedSender<ClusterWsMessage>,
+    job: Cancellable,
 ) {
-    let Some(_turn) = exec.deploy_turn(p.id).await else { return };
-    remote_deploy(exec, p, dep_id, requested_sha, ctx, ws_tx).await;
+    let Some(_turn) = job.turn(p.id, &ws_tx).await else { return };
+    remote_deploy(exec, p, dep_id, requested_sha, ctx, ws_tx, &job).await;
 }
 
 /// The deployment itself. The caller holds the app's turn in the deploy queue.
@@ -590,10 +660,9 @@ async fn remote_deploy(
     requested_sha: Option<String>,
     ctx: RemoteContextPayload,
     ws_tx: mpsc::UnboundedSender<ClusterWsMessage>,
+    job: &Cancellable,
 ) {
-    let emit_state = |upd: DeployStateUpdate| {
-        let _ = ws_tx.send(ClusterWsMessage::DeployStateUpdate { update: upd });
-    };
+    let emit_state = |upd: DeployStateUpdate| job.report(&ws_tx, upd);
 
     apply_and_cache_context(&exec, &p, ctx.clone()).await;
     let start_stop_seq = exec.get_stop_seq(p.id);
@@ -618,7 +687,9 @@ async fn remote_deploy(
     });
 
     let fail = |channel: &str, e: String| {
-        send_log(&ws_tx, Some(p.id), Some(dep_id), channel, "error", &e);
+        if job.flag.message().is_none() {
+            send_log(&ws_tx, Some(p.id), Some(dep_id), channel, "error", &e);
+        }
         emit_state(DeployStateUpdate {
             deployment_id: dep_id,
             project_id: p.id,
@@ -627,7 +698,7 @@ async fn remote_deploy(
             ..Default::default()
         });
     };
-    let clock = DeployClock::start(ctx.limits);
+    let clock = DeployClock::start(ctx.limits, job.flag.clone());
     if let Err(e) = ctx.limits.check_disk(Path::new(&p.deploy_dir)).await {
         fail("deployment", e);
         return;
@@ -651,21 +722,15 @@ async fn remote_deploy(
             let rd = repo_dir.clone();
             let br = p.branch.clone();
             let tok = ctx.git_token.clone();
-            move || Git::clone_or_fetch_until(&url, &rd, &br, tok.as_deref(), Some(clock.deadline()))
+            let clock = clock.clone();
+            move || Git::clone_or_fetch_until(&url, &rd, &br, tok.as_deref(), Some(&clock))
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
     };
 
     if let Err(e) = fetch_res {
-        send_log(&ws_tx, Some(p.id), Some(dep_id), "github", "error", &format!("Git fetch failed: {e}"));
-        emit_state(DeployStateUpdate {
-            deployment_id: dep_id,
-            project_id: p.id,
-            status: Some("failed".to_string()),
-            error: Some(e),
-            ..Default::default()
-        });
+        fail("github", format!("Git fetch failed: {e}"));
         return;
     }
 
@@ -727,8 +792,26 @@ async fn remote_deploy(
         return;
     }
 
-    if is_service && !local_source {
-        let app_dir = Path::new(&p.deploy_dir).join("app");
+    let app_dir = Path::new(&p.deploy_dir).join("app");
+    let mut update: Option<ServiceUpdate> = None;
+    if is_service && !local_source && p.current_release_id.is_some() && app_dir.is_dir() {
+        // A version that works is there: it stays until the new one is built.
+        let (dir, release) = (PathBuf::from(&p.deploy_dir), release_dir.clone());
+        let commands = [p.install_cmd.clone(), p.build_cmd.clone()];
+        match run_blocking(move || ServiceUpdate::prepare(&dir, &release, &[commands[0].as_str(), commands[1].as_str()])).await {
+            Ok(u) => {
+                for note in u.notes() {
+                    send_log(&ws_tx, Some(p.id), Some(dep_id), "deployment", "info", &note);
+                }
+                release_dir = u.build_dir();
+                update = Some(u);
+            }
+            Err(e) => {
+                fail("deployment", e);
+                return;
+            }
+        }
+    } else if is_service && !local_source {
         if let Err(e) = merge_copy_dir(&release_dir, &app_dir) {
             emit_state(DeployStateUpdate {
                 deployment_id: dep_id,
@@ -740,8 +823,21 @@ async fn remote_deploy(
             return;
         }
         let _ = tokio::fs::remove_dir_all(&release_dir).await;
-        release_dir = app_dir;
+        release_dir = app_dir.clone();
     }
+    // Where the version runs once it is live.
+    let live_dir = if is_service { app_dir } else { release_dir.clone() };
+    // Drops an update of a service that went wrong before it was started.
+    let give_up = |update: Option<ServiceUpdate>| {
+        let ws_tx = ws_tx.clone();
+        let project_id = p.id;
+        async move {
+            let Some(update) = update else { return };
+            if let Err(e) = run_blocking(move || update.undo()).await {
+                send_log(&ws_tx, Some(project_id), Some(dep_id), "deployment", "error", &e);
+            }
+        }
+    };
 
     let commit_info = local_commit.unwrap_or_else(|| {
         Git::get_commit_info(&repo_dir, &head).unwrap_or(CommitInfo {
@@ -757,7 +853,7 @@ async fn remote_deploy(
         deployment_id: dep_id,
         project_id: p.id,
         sha: Some(head.clone()),
-        release_dir: Some(release_dir.to_string_lossy().to_string()),
+        release_dir: Some(live_dir.to_string_lossy().to_string()),
         short_sha: Some(commit_info.short_sha.clone()),
         commit_message: Some(commit_info.message.clone()),
         commit_author: Some(commit_info.author.clone()),
@@ -787,6 +883,7 @@ async fn remote_deploy(
                 ..Default::default()
             });
             if let Err(e) = crate::deployer::builder::run_install_cmd(&cmd, &release_dir, Some(&clock), build_logger.clone()).await {
+                give_up(update.take()).await;
                 emit_state(DeployStateUpdate {
                     deployment_id: dep_id,
                     project_id: p.id,
@@ -819,6 +916,7 @@ async fn remote_deploy(
         });
         send_log(&ws_tx, Some(p.id), Some(dep_id), "build", "info", &format!("Running build: {effective_build}"));
         if let Err(e) = run_shell_cmd_with_logger(&effective_build, &release_dir, Some(clock.step()), build_logger).await {
+            give_up(update.take()).await;
             emit_state(DeployStateUpdate {
                 deployment_id: dep_id,
                 project_id: p.id,
@@ -831,7 +929,8 @@ async fn remote_deploy(
     }
 
     // The last moment to give up: from here on the new version goes live.
-    if let Err(e) = clock.check() {
+    if let Err(e) = clock.go_live() {
+        give_up(update.take()).await;
         fail("deployment", e);
         return;
     }
@@ -842,6 +941,28 @@ async fn remote_deploy(
         stage: Some("deploying".to_string()),
         ..Default::default()
     });
+    let was_running = p.app_status == "running";
+    if let Some(mut u) = update.take() {
+        // Stopped first, so it can't write its old files over the new ones on the way out.
+        end_project_processes(&exec, &p, &container).await;
+        let moved = run_blocking(move || Ok(u.go_live().map_or_else(|e| (Err(e), None), |()| (Ok(()), Some(u))))).await;
+        let error = match moved {
+            Ok((Ok(()), u)) => {
+                update = u;
+                None
+            }
+            Ok((Err(e), _)) | Err(e) => Some(e),
+        };
+        if let Some(e) = error {
+            // The files are back already: only the app has to run again.
+            if was_running {
+                let _ = start_project_local(&exec, &p, ctx.env.clone(), Some(&live_dir), &ws_tx).await;
+            }
+            fail("deployment", e);
+            return;
+        }
+    }
+    let release_dir = live_dir;
     let current_symlink = Path::new(&p.deploy_dir).join("current");
     // Remember the live release so a failed start/health check can put it back.
     let previous_release = tokio::fs::read_link(&current_symlink)
@@ -851,6 +972,9 @@ async fn remote_deploy(
     switch_current(&current_symlink, &release_dir);
 
     if exec.get_stop_seq(p.id) != start_stop_seq {
+        if let Some(u) = update.take() {
+            let _ = run_blocking(move || { u.keep(); Ok(()) }).await;
+        }
         emit_state(DeployStateUpdate {
             deployment_id: dep_id,
             project_id: p.id,
@@ -869,7 +993,8 @@ async fn remote_deploy(
     });
 
     // Restores the previous release after a failure; returns the app status to report.
-    let restore_previous = |reason: String| {
+    let restore_previous = |reason: String, update: Option<ServiceUpdate>| {
+        let container = container.clone();
         let exec = exec.clone();
         let p = p.clone();
         let env = ctx.env.clone();
@@ -877,6 +1002,34 @@ async fn remote_deploy(
         let current_symlink = current_symlink.clone();
         let previous_release = previous_release.clone();
         async move {
+            if let Some(update) = update {
+                // The failed version may still be running and hold its files open.
+                end_project_processes(&exec, &p, &container).await;
+                exec.upsert_workload_from_project(&p, Some("stopped"), None).await;
+                let deploy_dir = PathBuf::from(&p.deploy_dir);
+                if let Err(e) = run_blocking(move || update.undo()).await {
+                    send_log(&ws_tx, Some(p.id), Some(dep_id), "deployment", "error", &e);
+                    return ("stopped".to_string(), None);
+                }
+                if !was_running {
+                    send_log(&ws_tx, Some(p.id), Some(dep_id), "deployment", "warn", &format!("{reason}. Put the previous version back. It stays stopped, as it was before."));
+                    return ("stopped".to_string(), None);
+                }
+                let mut previous = p.clone();
+                if let Some(cmd) = recorded_release_start_cmd(&deploy_dir) {
+                    previous.start_cmd = cmd;
+                }
+                return match start_project_local(&exec, &previous, env, Some(&deploy_dir.join("app")), &ws_tx).await {
+                    Ok(pid) => {
+                        send_log(&ws_tx, Some(p.id), Some(dep_id), "deployment", "warn", &format!("{reason}. Put the previous version back and started it (PID {pid})."));
+                        ("running".to_string(), Some(pid))
+                    }
+                    Err(e) => {
+                        send_log(&ws_tx, Some(p.id), Some(dep_id), "deployment", "error", &format!("Put the previous version back, but it did not start: {e}"));
+                        ("stopped".to_string(), None)
+                    }
+                };
+            }
             let Some(prev) = previous_release.filter(|_| !is_service) else {
                 return ("stopped".to_string(), None);
             };
@@ -903,7 +1056,7 @@ async fn remote_deploy(
     let pid = match start_project_local(&exec, &p, ctx.env.clone(), Some(&release_dir), &ws_tx).await {
         Ok(pid) => pid,
         Err(e) => {
-            let (app_status, app_pid) = restore_previous(format!("Start failed: {e}")).await;
+            let (app_status, app_pid) = restore_previous(format!("Start failed: {e}"), update.take()).await;
             emit_state(DeployStateUpdate {
                 deployment_id: dep_id,
                 project_id: p.id,
@@ -921,7 +1074,7 @@ async fn remote_deploy(
         let port_str = container.port.to_string();
         let health_url = p.health_url.replace("{{PORT}}", &port_str);
         if let Err(e) = crate::runtime::supervisor::health_check_url(&health_url, p.health_timeout_s.max(5) as u64).await {
-            let (app_status, app_pid) = restore_previous(format!("Health check failed: {e}")).await;
+            let (app_status, app_pid) = restore_previous(format!("Health check failed: {e}"), update.take()).await;
             emit_state(DeployStateUpdate {
                 deployment_id: dep_id,
                 project_id: p.id,
@@ -939,8 +1092,10 @@ async fn remote_deploy(
         tokio::time::sleep(Duration::from_secs(p.stability_s as u64)).await;
     }
 
-    if !is_service {
-        record_release_start_cmd(&release_dir, &p.start_cmd);
+    // Services keep it next to `app/`, which belongs to the app.
+    record_release_start_cmd(if is_service { Path::new(&p.deploy_dir) } else { &release_dir }, &p.start_cmd);
+    if let Some(u) = update.take() {
+        let _ = run_blocking(move || { u.keep(); Ok(()) }).await;
     }
 
     send_log(
@@ -973,19 +1128,28 @@ async fn run_remote_rollback_task(
     target_sha: String,
     ctx: RemoteContextPayload,
     ws_tx: mpsc::UnboundedSender<ClusterWsMessage>,
+    job: Cancellable,
 ) {
-    let emit_state = |upd: DeployStateUpdate| {
-        let _ = ws_tx.send(ClusterWsMessage::DeployStateUpdate { update: upd });
-    };
+    let emit_state = |upd: DeployStateUpdate| job.report(&ws_tx, upd);
 
-    let Some(_turn) = exec.deploy_turn(p.id).await else { return };
+    let Some(_turn) = job.turn(p.id, &ws_tx).await else { return };
 
     apply_and_cache_context(&exec, &p, ctx.clone()).await;
     let release_dir = PathBuf::from(&target_release_dir);
     if !release_dir.exists() {
         // This task already holds the turn: waiting for another one would never end.
         let sha = Some(target_sha).filter(|s| !s.trim().is_empty());
-        remote_deploy(exec, p, dep_id, sha, ctx, ws_tx).await;
+        remote_deploy(exec, p, dep_id, sha, ctx, ws_tx, &job).await;
+        return;
+    }
+    if let Err(e) = job.flag.close() {
+        emit_state(DeployStateUpdate {
+            deployment_id: dep_id,
+            project_id: p.id,
+            status: Some("failed".to_string()),
+            error: Some(e),
+            ..Default::default()
+        });
         return;
     }
 
@@ -1228,10 +1392,21 @@ pub async fn execute_rpc(
             ctx.limits = serde_json::from_value(params["limits"].clone()).unwrap_or_default();
             let exec_c = exec.clone();
             let tx_c = ws_tx.clone();
+            let job = Cancellable::new(&exec, dep_id);
             tokio::spawn(async move {
-                run_remote_deploy_task(exec_c, p, dep_id, requested_sha, ctx, tx_c).await;
+                run_remote_deploy_task(exec_c, p, dep_id, requested_sha, ctx, tx_c, job).await;
             });
             ok_resp(req_id, json!({ "queued": true, "deploymentId": dep_id }))
+        }
+        "project.deploy_cancel" => {
+            let dep_id = params["deploymentId"].as_i64().unwrap_or(0);
+            let flag = exec.cancels.lock().unwrap_or_else(|e| e.into_inner()).get(&dep_id).cloned();
+            let result = match flag {
+                None => "unknown",
+                Some(flag) if flag.cancel(params["by"].as_str().unwrap_or("someone")) => "cancelled",
+                Some(_) => "too_late",
+            };
+            ok_resp(req_id, json!({ "result": result }))
         }
         "project.rollback" => {
             if let Some(limit) = params["concurrency"].as_u64() {
@@ -1248,6 +1423,7 @@ pub async fn execute_rpc(
             ctx.limits = serde_json::from_value(params["limits"].clone()).unwrap_or_default();
             let exec_c = exec.clone();
             let tx_c = ws_tx.clone();
+            let job = Cancellable::new(&exec, dep_id);
             tokio::spawn(async move {
                 run_remote_rollback_task(
                     exec_c,
@@ -1258,6 +1434,7 @@ pub async fn execute_rpc(
                     target_sha,
                     ctx,
                     tx_c,
+                    job,
                 )
                 .await;
             });
@@ -3304,8 +3481,9 @@ mod tests {
         let mut p = dummy_project(7, "gone", &data_dir.join("sites/gone"));
         p.repo_url = data_dir.join("no-such-repo").to_string_lossy().to_string();
         let (tx, mut rx) = mpsc::unbounded_channel();
+        let job = Cancellable::new(&exec, 1);
         let task = run_remote_rollback_task(
-            exec.clone(), p, 1, 1, String::new(), String::new(), RemoteContextPayload::default(), tx,
+            exec.clone(), p, 1, 1, String::new(), String::new(), RemoteContextPayload::default(), tx, job,
         );
         tokio::time::timeout(Duration::from_secs(30), task).await.expect("the rollback must end");
         let mut ended = false;
@@ -3316,6 +3494,51 @@ mod tests {
         }
         assert!(ended, "the panel is told how it ended");
         assert!(exec.deploy_queue.try_acquire().is_some(), "the queue is free");
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_panel_can_cancel_a_deployment_that_builds_or_waits() {
+        let data_dir = temp_dir("webdep-cancel");
+        let exec = Arc::new(NodeExecState::new(data_dir.clone(), test_manifest(Vec::new())));
+        let mut p = dummy_project(8, "slow", &data_dir.join("sites/slow"));
+        p.repo_url = "local".to_string();
+        p.build_cmd = "touch started; sleep 60".to_string();
+        let app = data_dir.join("sites/slow/app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("index.html"), "hi").unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let call = |op: &str, params: Value| execute_rpc(exec.clone(), "r".into(), op.into(), params, tx.clone());
+        call("project.deploy", json!({ "project": &p, "deploymentId": 1 })).await;
+        let started = data_dir.join("sites/slow/releases/rel-1/started");
+        for _ in 0..200 {
+            if started.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(started.exists());
+        // The second one waits for the app's turn.
+        call("project.deploy", json!({ "project": &p, "deploymentId": 2 })).await;
+        let begin = std::time::Instant::now();
+        for (dep_id, expected) in [(2, "cancelled"), (1, "cancelled"), (3, "unknown")] {
+            let answer = call("project.deploy_cancel", json!({ "deploymentId": dep_id, "by": "sam" })).await;
+            let ClusterWsMessage::RpcResponse { result, .. } = answer else { panic!("not an answer") };
+            assert_eq!(result["result"], expected);
+        }
+        let mut ended = HashMap::new();
+        while ended.len() < 2 {
+            let msg = tokio::time::timeout(Duration::from_secs(15), rx.recv()).await.expect("both end").unwrap();
+            if let ClusterWsMessage::DeployStateUpdate { update } = msg {
+                if let Some(status) = update.status {
+                    ended.insert(update.deployment_id, (status, update.error.unwrap_or_default()));
+                }
+            }
+        }
+        assert!(begin.elapsed() < Duration::from_secs(15));
+        let cancelled = ("cancelled".to_string(), "Cancelled by sam.".to_string());
+        assert_eq!((&ended[&1], &ended[&2]), (&cancelled, &cancelled));
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 

@@ -315,7 +315,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 mem_cache.prune_expired();
                 mem_auth.purge_expired_sessions().await;
                 mem_auth.prune_in_memory();
-                crate::db::prune_old_logs(&mem_db, 20_000).await;
+                crate::db::prune_old_logs(&mem_db, &crate::db::LOG_LIMITS).await;
                 trim_process_heap();
             }
         });
@@ -507,6 +507,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // Every website, service, database, node and the panel itself is checked once a minute for
         // the Uptime page (see api/uptime.rs).
         tokio::spawn(crate::api::uptime::run(state.clone()));
+        tokio::spawn(crate::api::backup_schedules::run(state.clone()));
 
         // Expired restore undo copies are cleaned up every 5 minutes.
         let state = state.clone();

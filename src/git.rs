@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
-use std::time::Instant;
+use crate::deployer::limits::DeployClock;
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct CommitInfo {
@@ -47,10 +47,11 @@ pub fn snapshot_local_files(app_dir: &Path, destination_dir: &Path) -> Result<()
     crate::fs_safe::copy_tree(app_dir, destination_dir, true)
 }
 
-/// Like `Command::output`, but ends the command (and the programs it started) at `deadline`.
-fn output_until(cmd: &mut Command, deadline: Option<Instant>) -> std::io::Result<std::process::Output> {
+/// Like `Command::output`, but ends the command (and the programs it started) when the deployment
+/// runs out of time or is cancelled.
+fn output_until(cmd: &mut Command, clock: Option<&DeployClock>) -> std::io::Result<std::process::Output> {
     use std::io::Read;
-    let Some(deadline) = deadline else { return cmd.output() };
+    let Some(clock) = clock else { return cmd.output() };
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(cmd, 0);
     let mut child = cmd
@@ -72,7 +73,7 @@ fn output_until(cmd: &mut Command, deadline: Option<Instant>) -> std::io::Result
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if Instant::now() >= deadline {
+        if let Err(why) = clock.check() {
             #[cfg(unix)]
             if let Ok(group) = libc::pid_t::try_from(child.id()) {
                 // SAFETY: the child leads its own group and has not been waited for yet.
@@ -80,10 +81,7 @@ fn output_until(cmd: &mut Command, deadline: Option<Instant>) -> std::io::Result
             }
             let _ = child.kill();
             let _ = child.wait();
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "it was stopped because the deployment took longer than Deploy timeout in Settings allows",
-            ));
+            return Err(std::io::Error::other(why));
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
@@ -332,7 +330,7 @@ impl Git {
         Ok(())
     }
 
-    fn fetch(repo_dir: &Path, branch: &str, token: Option<&str>, deadline: Option<Instant>) -> Result<(), String> {
+    fn fetch(repo_dir: &Path, branch: &str, token: Option<&str>, clock: Option<&DeployClock>) -> Result<(), String> {
         Self::ensure_trusted_clone(repo_dir);
         let clean_branch = Self::validate_git_ref(branch)?;
         let target_branch = if clean_branch.is_empty() { "main" } else { &clean_branch };
@@ -343,14 +341,14 @@ impl Git {
 
         let out = output_until(Self::git_cmd(token)
             .current_dir(repo_dir)
-            .args(["fetch", "--prune", "--force", "origin", &refspec]), deadline)
+            .args(["fetch", "--prune", "--force", "origin", &refspec]), clock)
             .map_err(|e| format!("Failed to run git fetch: {}", e))?;
 
         if !out.status.success() {
             // Fallback: fetch all remote branches (handles repos whose default branch differs or when branch is a tag/SHA)
             let fallback = output_until(Self::git_cmd(token)
                 .current_dir(repo_dir)
-                .args(["fetch", "--prune", "--force", "origin"]), deadline)
+                .args(["fetch", "--prune", "--force", "origin"]), clock)
                 .map_err(|e| format!("Failed to run git fetch: {}", e))?;
 
             if !fallback.status.success() {
@@ -380,13 +378,13 @@ impl Git {
         Self::clone_or_fetch_until(repo_url, target_dir, branch, token, None)
     }
 
-    /// `clone_or_fetch` that gives up at `deadline`.
+    /// `clone_or_fetch` that gives up when the deployment does.
     pub fn clone_or_fetch_until(
         repo_url: &str,
         target_dir: &Path,
         branch: &str,
         token: Option<&str>,
-        deadline: Option<Instant>,
+        clock: Option<&DeployClock>,
     ) -> Result<(), String> {
         Self::validate_git_url(repo_url)?;
         let clean_branch = Self::validate_git_ref(branch)?;
@@ -398,7 +396,7 @@ impl Git {
                 .current_dir(target_dir)
                 .args(["remote", "set-url", "origin", &url])
                 .output();
-            return Self::fetch(target_dir, &clean_branch, token, deadline).map_err(|e| Self::friendly_err(&e, token));
+            return Self::fetch(target_dir, &clean_branch, token, clock).map_err(|e| Self::friendly_err(&e, token));
         }
 
         // Clean any partial non-git directory before cloning
@@ -417,7 +415,7 @@ impl Git {
             if with_branch && !clean_branch.is_empty() {
                 cmd.args(["--branch", &clean_branch]);
             }
-            output_until(cmd.args(["--", &url, target]), deadline)
+            output_until(cmd.args(["--", &url, target]), clock)
                 .map_err(|e| format!("Failed to run git clone: {}", e))
         };
 
@@ -644,15 +642,21 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_hanging_git_command_ends_at_the_deadline() {
-        let start = Instant::now();
-        let soon = Some(start + std::time::Duration::from_millis(300));
-        let err = output_until(Command::new("sh").args(["-c", "sleep 20"]), soon).unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    fn a_hanging_git_command_ends_with_its_deployment() {
+        let start = std::time::Instant::now();
+        let limits = |deploy_timeout_s| crate::deployer::limits::DeployLimits { deploy_timeout_s, ..Default::default() };
+        let soon = DeployClock::start(limits(1), Default::default());
+        let err = output_until(Command::new("sh").args(["-c", "sleep 20"]), Some(&soon)).unwrap_err();
+        assert!(err.to_string().contains("Deploy timeout"), "{err}");
         assert!(start.elapsed().as_secs() < 5);
-        let later = Some(Instant::now() + std::time::Duration::from_secs(20));
-        let out = output_until(Command::new("sh").args(["-c", "echo out; echo err >&2; exit 3"]), later).unwrap();
+
+        let cancel = std::sync::Arc::new(crate::deployer::cancel::CancelFlag::default());
+        let later = DeployClock::start(limits(20), cancel.clone());
+        let out = output_until(Command::new("sh").args(["-c", "echo out; echo err >&2; exit 3"]), Some(&later)).unwrap();
         assert_eq!((out.stdout.as_slice(), out.stderr.as_slice(), out.status.code()), (&b"out\n"[..], &b"err\n"[..], Some(3)));
+        cancel.cancel("sam");
+        let err = output_until(Command::new("sh").args(["-c", "sleep 20"]), Some(&later)).unwrap_err();
+        assert_eq!(err.to_string(), "Cancelled by sam.");
     }
 
     #[test]

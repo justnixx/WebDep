@@ -188,6 +188,49 @@ pub(crate) async fn deploy_project_handler(
     Ok(Json(ActionResponse { deployment_id: dep_id }))
 }
 
+/// Stops a deployment that is waiting or being built. The app keeps the version it runs.
+pub(crate) async fn cancel_deployment_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxPath(id): AxPath<i64>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let dep = state.deployer.get_deployment(id).await.ok_or((StatusCode::NOT_FOUND, "Deployment not found".to_string()))?;
+    let (actor, p) = get_authorized_project(&state, &headers, "deploy", dep.project_id).await?;
+    if !matches!(dep.status.as_str(), "running" | "pending" | "in_progress" | "queued") {
+        return Err((StatusCode::CONFLICT, format!("Deployment #{id} has already ended.")));
+    }
+    let node = state.cluster.should_proxy_to_node(p.node_id).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    let cancelled = match node {
+        None => state.deployer.cancel_deployment(id, &actor.username),
+        Some(node_id) => {
+            let params = serde_json::json!({ "deploymentId": id, "by": actor.username });
+            let answer = state.cluster.call_node(node_id, "project.deploy_cancel", params, std::time::Duration::from_secs(20)).await?;
+            match answer["result"].as_str() {
+                Some("cancelled") => true,
+                Some("too_late") => false,
+                // The request to deploy may still be on its way to that server.
+                _ if crate::db::now() - dep.started_at < 10_000 => {
+                    return Err((StatusCode::CONFLICT, "The deployment is only just starting. Try again in a few seconds.".to_string()));
+                }
+                _ => {
+                    // That server doesn't know it (any more), so nobody else will end it.
+                    state.deployer.cancel_deployment(id, &actor.username);
+                    state.deployer.finish_deployment(id, "failed", None).await;
+                    true
+                }
+            }
+        }
+    };
+    if !cancelled {
+        return Err((StatusCode::CONFLICT, "The new version is already going live, so it can't be cancelled any more.".to_string()));
+    }
+    if node.is_some() {
+        log_audit_project(&state, Some(p.id), &actor.username, "deploy.cancel", Some(&p.name), Some(&format!("Cancelled deployment #{id}"))).await;
+    }
+    state.cache.invalidate_project(p.id);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 #[derive(Deserialize)]
 pub(crate) struct RollbackPayload {
     #[serde(rename = "releaseId")]
@@ -621,6 +664,161 @@ mod tests {
         state.cluster.fail_lost_deployments(node).await;
         assert_eq!(state.deployer.get_deployment(dep_id).await.unwrap().status, "failed");
         assert!(!state.deployer.has_active_deployment(p.id).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    async fn finished(state: &AppState, id: i64) -> crate::deployer::Deployment {
+        for _ in 0..400 {
+            let dep = state.deployer.get_deployment(id).await.unwrap();
+            if dep.finished_at.is_some() {
+                return dep;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("deployment {id} never finished");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_cancelled_build_ends_at_once_and_frees_the_app() {
+        let state = tests_state_helper().await;
+        let root = temp("cancel");
+        let p = app(&state, "cancel", &root, "touch ../../started; sleep 60", None).await;
+        let id = start_deploy(&state, &p, "tester", "manual", None).await.unwrap();
+        for _ in 0..200 {
+            if root.join("started").exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let begin = std::time::Instant::now();
+        assert!(state.deployer.cancel_deployment(id, "sam"));
+        let dep = finished(&state, id).await;
+        assert!(begin.elapsed() < Duration::from_secs(15));
+        assert_eq!((dep.status.as_str(), dep.error.as_deref()), ("cancelled", Some("Cancelled by sam.")));
+        assert!(!state.deployer.has_active_deployment(p.id).await, "free again");
+        let release: String =
+            sqlx::query_scalar("SELECT status FROM releases WHERE deployment_id = $1").bind(id).fetch_one(&state.db).await.unwrap();
+        assert_eq!(release, "failed", "never offered for a rollback");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_waiting_deployment_can_be_cancelled() {
+        let state = tests_state_helper().await;
+        sqlx::query("INSERT INTO settings(key, value) VALUES('deploy_concurrency', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        state.deployer.reload_concurrency().await;
+        let root = temp("cancel-queue");
+        let a = app(&state, "first", &root.join("a"), "sleep 60", None).await;
+        let b = app(&state, "second", &root.join("b"), "", None).await;
+        let first = start_deploy(&state, &a, "tester", "manual", None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let second = start_deploy(&state, &b, "tester", "manual", None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for id in [second, first] {
+            assert!(state.deployer.cancel_deployment(id, "sam"));
+            assert_eq!(finished(&state, id).await.status, "cancelled");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A repository served over plain HTTP, the way git reads one without a git server.
+    #[cfg(unix)]
+    struct Repo {
+        work: std::path::PathBuf,
+        url: String,
+    }
+
+    #[cfg(unix)]
+    impl Repo {
+        async fn new(root: &Path) -> Self {
+            let work = root.join("work");
+            std::fs::create_dir_all(&work).unwrap();
+            let served = root.to_path_buf();
+            let files = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+                let file = served.join(uri.path().trim_start_matches('/'));
+                async move { std::fs::read(file).map_err(|_| StatusCode::NOT_FOUND) }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/work/.git", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, files).await.unwrap() });
+            let repo = Self { work, url };
+            repo.git(&["init", "-q", "-b", "main"]);
+            repo
+        }
+
+        fn git(&self, args: &[&str]) {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            let done = std::process::Command::new("git").current_dir(&self.work).args(who).args(args).output().unwrap();
+            assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        }
+
+        fn commit(&self, files: &[(&str, &str)]) {
+            for (path, text) in files {
+                std::fs::write(self.work.join(path), text).unwrap();
+            }
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-qm", "next"]);
+            self.git(&["update-server-info"]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_service_keeps_its_working_version_when_the_next_one_fails() {
+        let state = tests_state_helper().await;
+        let root = temp("service");
+        let repo = Repo::new(&root).await;
+        repo.commit(&[("run.sh", "echo one > ran; exec sleep 300"), ("build.sh", "echo built > out.txt")]);
+        let deploy_dir = root.join("svc");
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO projects(name, slug, project_kind, repo_url, branch, deploy_dir, build_cmd, start_cmd, created_at, updated_at)
+             VALUES('svc', 'svc', 'service', $1, 'main', $2, 'sh build.sh', 'sh run.sh', 1, 1) RETURNING id",
+        )
+        .bind(&repo.url)
+        .bind(deploy_dir.to_string_lossy().to_string())
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        let app = deploy_dir.join("app");
+        let read = |path: &str| std::fs::read_to_string(app.join(path)).unwrap_or_default().trim().to_string();
+        let project = || async { state.projects.get(id).await.unwrap().unwrap() };
+        let deploy = || async {
+            let dep = start_deploy(&state, &project().await, "tester", "manual", None).await.unwrap();
+            finished(&state, dep).await
+        };
+
+        let first = deploy().await;
+        assert_eq!(first.status, "success", "{:?}", first.error);
+        let running = project().await;
+        assert_eq!((running.app_status.as_str(), read("out.txt").as_str()), ("running", "built"));
+        std::fs::write(app.join("notes.txt"), "the app's own").unwrap();
+
+        // The build fails: the running version is not touched, nor restarted.
+        repo.commit(&[("run.sh", "echo two > ran; exec sleep 300"), ("build.sh", "echo half > out.txt; exit 1")]);
+        assert_eq!(deploy().await.status, "failed");
+        assert_eq!((read("out.txt").as_str(), read("run.sh").contains("one")), ("built", true));
+        assert_eq!(project().await.app_pid, running.app_pid, "it kept running");
+
+        // It builds but does not start: the previous version is put back and started again.
+        repo.commit(&[("run.sh", "echo two > ran; exit 3"), ("build.sh", "echo three > out.txt")]);
+        let broken = deploy().await;
+        assert_eq!(broken.status, "failed", "{:?}", broken.error);
+        assert_eq!((read("out.txt").as_str(), read("run.sh").contains("one")), ("built", true));
+        let back = project().await;
+        assert_eq!(back.app_status, "running");
+        assert_ne!(back.app_pid, running.app_pid);
+
+        // A good version replaces it, and the app's own files are still there.
+        repo.commit(&[("run.sh", "echo four > ran; exec sleep 300")]);
+        let good = deploy().await;
+        assert_eq!(good.status, "success", "{:?}", good.error);
+        assert_eq!((read("out.txt").as_str(), read("notes.txt").as_str()), ("three", "the app's own"));
+        assert!(!deploy_dir.join(".deploy-undo").exists());
+        let _ = state.runtime.stop_project(&project().await).await;
         let _ = std::fs::remove_dir_all(&root);
     }
 

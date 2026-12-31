@@ -1,6 +1,6 @@
 use std::fs;
 use super::build_share::{ended_by_system, BuildShare};
-use super::limits::{is_time_limit, DeployClock, TimeLimit};
+use super::limits::{DeployClock, TimeLimit};
 use std::path::{Path, PathBuf};
 use crate::logs::Logs;
 
@@ -103,8 +103,15 @@ where
     log_fn("system", "warn", "The server ran out of memory with several builds running. Trying this step again when there is room.");
     let day = std::time::Duration::from_secs(86_400);
     let left = |limit: &TimeLimit| limit.max.saturating_sub(started.elapsed());
-    share.wait_for_room(limit.as_ref().map_or(day, left)).await;
-    let rest = limit.map(|l| TimeLimit { max: left(&l), message: l.message });
+    let room = share.wait_for_room(limit.as_ref().map_or(day, left));
+    match &limit {
+        Some(l) => tokio::select! {
+            () = room => {}
+            message = l.cancel.cancelled() => return Err(message),
+        },
+        None => room.await,
+    }
+    let rest = limit.map(|l| TimeLimit { max: left(&l), ..l });
     run_once(cmd_str, cwd, rest, &log_fn, &share).await.map_err(|e| match e {
         StepError::Failed(e) | StepError::Ended(e) => e,
     })
@@ -295,7 +302,10 @@ where
     };
     let run = async { tokio::join!(out_task, err_task, child.wait()) };
     let finished = match &limit {
-        Some(l) => tokio::time::timeout(l.max, run).await.map_err(|_| l.message.clone()),
+        Some(l) => tokio::select! {
+            ended = tokio::time::timeout(l.max, run) => ended.map_err(|_| l.message.clone()),
+            message = l.cancel.cancelled() => Err(message),
+        },
         None => Ok(run.await),
     };
     let (_, stderr_tail, status) = match finished {
@@ -383,7 +393,7 @@ where
     let limit = || clock.map(DeployClock::step);
     let mut result = run_shell_cmd_with_logger(cmd, dir, limit(), log_fn.clone()).await;
     // Another try after running out of time would only take as long again.
-    if let Some(e) = result.as_ref().err().filter(|e| !is_time_limit(e)) {
+    if let Some(e) = result.as_ref().err().filter(|e| clock.is_none_or(|c| c.may_retry(e))) {
         let pip_blocked = ["externally-managed-environment", "break-system-packages", "uninstall-no-record-file", "RECORD"]
             .iter()
             .any(|s| e.contains(s));
@@ -542,7 +552,7 @@ mod tests {
         use super::{run_shell_cmd_with_logger, TimeLimit};
         let dir = std::env::temp_dir().join(format!("webdep-step-limit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let limit = TimeLimit { max: std::time::Duration::from_millis(700), message: "too long".into() };
+        let limit = TimeLimit { max: std::time::Duration::from_millis(700), message: "too long".into(), cancel: Default::default() };
         let started = std::time::Instant::now();
         // The program in the background would write the file 2 seconds later.
         let cmd = "(sleep 2; touch survived) & sleep 30";

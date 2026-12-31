@@ -42,24 +42,49 @@ async fn ensure_project_deploy_dirs(pool: &DbPool) {
     }
 }
 
-/// Cap total stored log rows to prevent unbounded growth on busy services.
-pub async fn prune_old_logs(pool: &DbPool, max_rows: usize) {
-    if max_rows == 0 {
-        return;
-    }
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM logs")
-        .fetch_one(pool)
-        .await
-        .unwrap_or(0);
-    if count as usize > max_rows {
-        let offset = (max_rows - 1) as i64;
-        let _ = sqlx::query(
-            "DELETE FROM logs WHERE id < (SELECT id FROM logs ORDER BY id DESC LIMIT 1 OFFSET $1)",
-        )
-        .bind(offset)
-        .execute(pool)
-        .await;
-    }
+/// Most log lines kept for the panel itself, for one app, and for one deployment. Each has its own
+/// share, so a busy app or a long build never pushes out the lines of the others.
+pub struct LogLimits {
+    pub panel: i64,
+    pub app: i64,
+    pub deployment: i64,
+}
+
+pub const LOG_LIMITS: LogLimits = LogLimits { panel: 20_000, app: 10_000, deployment: 10_000 };
+
+/// Removes the oldest log lines past each limit.
+pub async fn prune_old_logs(pool: &DbPool, limits: &LogLimits) {
+    let _ = sqlx::query(
+        "DELETE FROM logs WHERE project_id IS NULL AND deployment_id IS NULL AND id <=
+             (SELECT id FROM logs WHERE project_id IS NULL AND deployment_id IS NULL ORDER BY id DESC OFFSET $1 LIMIT 1)",
+    )
+    .bind(limits.panel)
+    .execute(pool)
+    .await;
+    let _ = sqlx::query(
+        "DELETE FROM logs l USING (
+             SELECT p.id AS project_id, (
+                 SELECT id FROM logs WHERE project_id = p.id AND deployment_id IS NULL ORDER BY id DESC OFFSET $1 LIMIT 1
+             ) AS last_id FROM projects p
+         ) too_old
+         WHERE l.project_id = too_old.project_id AND l.deployment_id IS NULL AND l.id <= too_old.last_id",
+    )
+    .bind(limits.app)
+    .execute(pool)
+    .await;
+    // Deployments that ended a while ago get no more lines, so they were trimmed already.
+    let _ = sqlx::query(
+        "DELETE FROM logs l USING (
+             SELECT d.id AS deployment_id, (
+                 SELECT id FROM logs WHERE deployment_id = d.id ORDER BY id DESC OFFSET $1 LIMIT 1
+             ) AS last_id FROM deployments d WHERE d.finished_at IS NULL OR d.finished_at > $2
+         ) too_old
+         WHERE l.deployment_id = too_old.deployment_id AND l.id <= too_old.last_id",
+    )
+    .bind(limits.deployment)
+    .bind(now() - 3_600_000)
+    .execute(pool)
+    .await;
 }
 
 /// Clean expired sessions and any orphan references cleanly.
@@ -217,24 +242,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_prune_old_logs_caps_rows() {
+    async fn a_busy_app_never_pushes_out_the_logs_of_others() {
         let pool = crate::pg_control::test_db::isolated_pool().await;
-        for i in 0..15 {
-            sqlx::query("INSERT INTO logs (channel, level, message, ts) VALUES ('sys', 'info', $1, $2)")
-                .bind(format!("msg-{}", i))
-                .bind(i as i64)
+        let mut apps = Vec::new();
+        for slug in ["busy", "quiet"] {
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO projects(name, slug, repo_url, deploy_dir, created_at, updated_at) VALUES($1, $1, 'local', $1, 1, 1) RETURNING id",
+            )
+            .bind(slug)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            apps.push(id);
+        }
+        let deployment: i64 =
+            sqlx::query_scalar("INSERT INTO deployments(project_id, kind, started_at) VALUES($1, 'deploy', 1) RETURNING id")
+                .bind(apps[0])
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        for (project, dep, lines) in [(Some(apps[1]), None, 3), (None, None, 15), (Some(apps[0]), Some(deployment), 9), (Some(apps[0]), None, 50)] {
+            sqlx::query("INSERT INTO logs(project_id, deployment_id, message, ts) SELECT $1, $2, 'line ' || n, n FROM generate_series(1, $3) n ORDER BY n")
+                .bind(project)
+                .bind(dep)
+                .bind(lines)
                 .execute(&pool)
                 .await
                 .unwrap();
         }
-
-        prune_old_logs(&pool, 5).await;
-        let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM logs")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(remaining, 5);
-
+        prune_old_logs(&pool, &LogLimits { panel: 5, app: 10, deployment: 7 }).await;
+        let kept: Vec<(Option<i64>, Option<i64>, i64, i64)> = sqlx::query_as(
+            "SELECT project_id, deployment_id, COUNT(*), MIN(ts) FROM logs GROUP BY 1, 2 ORDER BY 1 NULLS FIRST, 2 NULLS FIRST",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            kept,
+            [(None, None, 5, 11), (Some(apps[0]), None, 10, 41), (Some(apps[0]), Some(deployment), 7, 3), (Some(apps[1]), None, 3, 1)],
+            "each keeps its own newest lines"
+        );
         pool.close().await;
     }
 

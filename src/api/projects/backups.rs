@@ -195,7 +195,8 @@ pub(crate) async fn create_backup_handler(
     // Apps on this server are backed up as one archive, built in the background. (A request for
     // an off-node copy runs synchronously and returns the finished folder copy.)
     if !payload.off_node {
-        return create_archive_backup(&state, &actor, &p, note, kind, &payload.ignore, remote_nid).await;
+        let (backup_id, _) = create_archive_backup(&state, &actor.username, &p, note, kind, &payload.ignore, remote_nid, false).await?;
+        return Ok(Json(serde_json::json!({ "ok": true, "backupId": backup_id, "status": "running", "storageMode": "local" })));
     }
 
     let (mut total_size, backup_path_str) = if let Some(nid) = remote_nid {
@@ -613,6 +614,12 @@ pub(crate) async fn delete_backup_handler(
     AxPath((id, backup_id)): AxPath<(i64, i64)>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let actor = verify_power(&state, &headers, "backups", Some(id)).await?;
+    remove_backup(&state, &actor.username, id, backup_id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Deletes one backup with its files. Refused while it is locked or being made.
+pub(crate) async fn remove_backup(state: &AppState, actor: &str, id: i64, backup_id: i64) -> Result<(), (StatusCode, String)> {
     let meta: Option<(bool, String, String)> =
         sqlx::query_as("SELECT locked, status, archive_path FROM backups WHERE id = $1 AND project_id = $2")
             .bind(backup_id)
@@ -723,30 +730,33 @@ pub(crate) async fn delete_backup_handler(
         .map(|p| p.name)
         .unwrap_or_else(|| format!("Website #{}", id));
     log_audit_project(
-        &state,
+        state,
         Some(id),
-        &actor.username,
+        actor,
         "backup.delete",
         Some(&p_name),
         Some(&format!("Deleted backup #{}", backup_id)),
     )
     .await;
     state.cache.invalidate_project(id);
-    Ok(Json(serde_json::json!({ "ok": true })))
+    Ok(())
 }
 
 
 /// Starts a backup of an app on this server and returns at once; the archive is built in the
-/// background and the backup row moves from `running` to `complete` (or `failed`).
+/// background and the backup row moves from `running` to `complete` (or `failed`). The returned
+/// task ends when the backup does.
+#[allow(clippy::too_many_arguments)]
 async fn create_archive_backup(
     state: &AppState,
-    actor: &crate::auth::User,
+    actor: &str,
     p: &Project,
     note: String,
     kind: String,
     ignore: &[String],
     remote: Option<i64>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    scheduled: bool,
+) -> Result<(i64, tokio::task::JoinHandle<()>), (StatusCode, String)> {
     const MB: u64 = 1024 * 1024;
     let ignore = if kind == "env-only" {
         vec!["*".to_string()]
@@ -788,15 +798,16 @@ async fn create_archive_backup(
 
     let source_node_id = p.node_id.or(state.cluster.default_local_node_id().await);
     let backup_id: i64 = sqlx::query_scalar(
-        "INSERT INTO backups(project_id, kind, note, status, created_by, created_at, storage_mode, source_node_id) \
-         VALUES($1, $2, $3, 'running', $4, $5, 'local', $6) RETURNING id",
+        "INSERT INTO backups(project_id, kind, note, status, created_by, created_at, storage_mode, source_node_id, scheduled) \
+         VALUES($1, $2, $3, 'running', $4, $5, 'local', $6, $7) RETURNING id",
     )
     .bind(p.id)
     .bind(&kind)
     .bind(&note)
-    .bind(&actor.username)
+    .bind(actor)
     .bind(now())
     .bind(source_node_id)
+    .bind(scheduled)
     .fetch_one(&state.db)
     .await
     .map_err(|e| crate::api::common::internal_err(&e))?;
@@ -812,10 +823,10 @@ async fn create_archive_backup(
         .await;
 
     state.cache.invalidate_project(p.id);
-    log_audit_project(state, Some(p.id), &actor.username, "backup.create", Some(&p.name), Some(&format!("Started backup #{backup_id}: {note}"))).await;
+    log_audit_project(state, Some(p.id), actor, "backup.create", Some(&p.name), Some(&format!("Started backup #{backup_id}: {note}"))).await;
 
-    let (state, p, actor_name) = (state.clone(), p.clone(), actor.username.clone());
-    tokio::spawn(async move {
+    let (state, p, actor_name) = (state.clone(), p.clone(), actor.to_string());
+    let task = tokio::spawn(async move {
         match (remote, root) {
             (Some(nid), _) => run_remote_archive_backup(state, backup_id, p, nid, ignore, kind, actor_name).await,
             (None, Some(root)) => run_archive_backup(state, backup_id, p, root, ignore, actor_name).await,
@@ -823,7 +834,22 @@ async fn create_archive_backup(
         }
     });
 
-    Ok(Json(serde_json::json!({ "ok": true, "backupId": backup_id, "status": "running", "storageMode": "local" })))
+    Ok((backup_id, task))
+}
+
+/// A backup made by the app's schedule: all of its files and its variables, on the server it runs on.
+pub(crate) async fn start_scheduled_backup(
+    state: &AppState,
+    id: i64,
+) -> Result<(i64, tokio::task::JoinHandle<()>), (StatusCode, String)> {
+    let p = state
+        .projects
+        .get(id)
+        .await
+        .map_err(|e| crate::api::common::internal_err(&e))?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "App not found".to_string()))?;
+    let remote = state.cluster.should_proxy_to_node(p.node_id).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    create_archive_backup(state, crate::api::backup_schedules::ACTOR, &p, "Scheduled backup".into(), "full-snapshot".into(), &[], remote, true).await
 }
 
 async fn run_archive_backup(

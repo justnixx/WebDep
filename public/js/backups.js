@@ -203,16 +203,115 @@ async function loadBackupsTable(t) {
   }
 }
 
+/** The schedule of the app on screen: `null` when it has none. */
+let schedule = null;
+
+function describeSchedule(s) {
+  const next = new Date(s.nextRunAt);
+  const time = next.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const when = s.everyDays === 7 ? `every ${next.toLocaleDateString([], { weekday: 'long' })} at ${time}` : `every day at ${time}`;
+  return `Backed up ${when}, keeping the last ${s.keep}. Next: ${formatDate(s.nextRunAt)}.`;
+}
+
+async function loadSchedule(t) {
+  const line = document.getElementById('backups-schedule');
+  const btn = document.getElementById('backup-schedule-btn');
+  if (btn) btn.hidden = !canManageBackups(t);
+  let found = null;
+  try {
+    found = await api(`${t.base}/backup-schedule`, { noCache: true });
+  } catch (_) { /* shown as not scheduled */ }
+  const now = currentTarget();
+  if (!now || keyOf(now) !== keyOf(t)) return; // another app was opened meanwhile
+  schedule = found;
+  if (!line) return;
+  line.hidden = !found;
+  if (found) {
+    setHtmlIfChanged(line, escapeHtml(describeSchedule(found))
+      + (found.lastError ? `<div class="bk-error">The last scheduled backup failed: ${escapeHtml(found.lastError)}</div>` : ''));
+  }
+}
+
+function syncScheduleForm() {
+  const every = document.getElementById('bks-every').value;
+  document.getElementById('bks-details').hidden = every === '0';
+  document.getElementById('bks-details').style.display = every === '0' ? 'none' : 'flex';
+  document.getElementById('bks-day-wrap').style.display = every === '7' ? '' : 'none';
+}
+
+let scheduleTarget = null;
+
+async function openBackupSchedule() {
+  const t = currentTarget();
+  if (!t) return;
+  await loadSchedule(t);
+  scheduleTarget = t;
+  const at = schedule ? new Date(schedule.nextRunAt) : new Date(new Date().setHours(3, 0, 0, 0));
+  const two = (n) => String(n).padStart(2, '0');
+  const limit = Number(t.kind === 'project' ? t.app.backup_limit : 0) || 0;
+  document.getElementById('bks-every').value = String(schedule ? schedule.everyDays : 0);
+  document.getElementById('bks-day').value = String(at.getDay());
+  document.getElementById('bks-time').value = `${two(at.getHours())}:${two(at.getMinutes())}`;
+  document.getElementById('bks-keep').value = String(schedule ? schedule.keep : (limit ? Math.min(7, limit) : 7));
+  syncScheduleForm();
+  document.getElementById('bks-every').onchange = syncScheduleForm;
+  openModal('modal-backup-schedule');
+}
+
+/** The next time the clock shows `time`, on `day` of the week when it is weekly. */
+export function firstRun(everyDays, day, time, from = new Date()) {
+  const [h, m] = time.split(':').map(Number);
+  const at = new Date(from);
+  at.setHours(h, m, 0, 0);
+  if (everyDays === 7) at.setDate(at.getDate() + ((day - at.getDay() + 7) % 7));
+  if (at <= from) at.setDate(at.getDate() + everyDays);
+  return at.getTime();
+}
+
+async function saveBackupSchedule() {
+  const t = scheduleTarget;
+  if (!t) return;
+  const btn = document.getElementById('bks-save');
+  const everyDays = Number(document.getElementById('bks-every').value);
+  const time = document.getElementById('bks-time').value;
+  if (everyDays && !time) {
+    toast('Choose a time.', 'warning');
+    return;
+  }
+  btn.disabled = true;
+  try {
+    if (everyDays) {
+      const body = {
+        everyDays,
+        keep: Math.trunc(Number(document.getElementById('bks-keep').value)) || 0,
+        firstRunAt: firstRun(everyDays, Number(document.getElementById('bks-day').value), time),
+      };
+      await api(`${t.base}/backup-schedule`, { method: 'PUT', body });
+      toast(`Backup schedule of ${t.name} saved.`, 'success');
+    } else {
+      await api(`${t.base}/backup-schedule`, { method: 'DELETE' });
+      toast(`${t.name} is no longer backed up by itself. Its backups stay.`, 'info');
+    }
+    closeModal('modal-backup-schedule');
+    const now = currentTarget();
+    if (now && keyOf(now) === keyOf(t)) await loadSchedule(t);
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 /** Backups tab entry point for websites, services and databases. */
 async function loadBackupsView() {
   const t = currentTarget();
   const sub = document.getElementById('backups-view-subtitle');
   if (sub) {
     sub.textContent = t?.kind === 'database'
-      ? 'Manual backups of this database. Restoring replaces all of its data with the backup.'
-      : 'Manual backups of this app. Restoring replaces its files and settings with the backup.';
+      ? 'Backups of this database. Restoring replaces all of its data with the backup.'
+      : 'Backups of this app. Restoring replaces its files and settings with the backup.';
   }
-  if (t) await loadBackupsTable(t);
+  if (t) await Promise.all([loadBackupsTable(t), loadSchedule(t)]);
 }
 
 function openCreateBackupModal() {
@@ -352,6 +451,8 @@ async function deleteBackup(kind, id, backupId) {
 }
 
 window.loadBackupsView = loadBackupsView;
+window.openBackupSchedule = openBackupSchedule;
+window.saveBackupSchedule = saveBackupSchedule;
 window.openCreateBackupModal = openCreateBackupModal;
 window.submitCreateBackup = submitCreateBackup;
 window.restoreBackup = restoreBackup;

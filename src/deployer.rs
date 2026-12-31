@@ -1,8 +1,10 @@
 pub mod builder;
 pub mod build_share;
+pub mod cancel;
 pub mod limits;
 pub mod queue;
 pub mod retention;
+pub mod service_update;
 pub mod worker;
 
 
@@ -98,6 +100,8 @@ pub struct Deployer {
     active_projects: Arc<Mutex<HashMap<i64, i64>>>,
     /// Tracks deployment IDs that already have a worker task spawned
     spawned_deployments: Arc<Mutex<HashSet<i64>>>,
+    /// How to cancel each deployment that runs on this server
+    cancels: Mutex<HashMap<i64, Arc<cancel::CancelFlag>>>,
     /// Apps with a GitHub push waiting for the current deployment to finish
     waiting_pushes: Mutex<HashSet<i64>>,
 }
@@ -142,6 +146,22 @@ impl Deployer {
         .execute(&db)
         .await;
 
+        // A service whose update was cut off gets its previous files back before it is started again.
+        let services: Vec<String> = sqlx::query_scalar("SELECT deploy_dir FROM projects WHERE project_kind = 'service'")
+            .fetch_all(&db)
+            .await
+            .unwrap_or_default();
+        let _ = tokio::task::spawn_blocking(move || {
+            for dir in services {
+                match service_update::recover(Path::new(&dir)) {
+                    Ok(true) => tracing::warn!("Put back the previous version in {dir}: its update was interrupted"),
+                    Ok(false) => {}
+                    Err(e) => tracing::error!("{dir}: {e}"),
+                }
+            }
+        })
+        .await;
+
         let queue = queue::DeployQueue::default();
         queue.set_limit(queue::configured_concurrency(&db).await);
 
@@ -154,8 +174,18 @@ impl Deployer {
             queue,
             active_projects: Arc::new(Mutex::new(HashMap::new())),
             spawned_deployments: Arc::new(Mutex::new(HashSet::new())),
+            cancels: Mutex::new(HashMap::new()),
             waiting_pushes: Mutex::new(HashSet::new()),
         }
+    }
+
+    fn cancel_flag(&self, dep_id: i64) -> Arc<cancel::CancelFlag> {
+        self.cancels.lock().unwrap_or_else(|e| e.into_inner()).entry(dep_id).or_default().clone()
+    }
+
+    /// Stops a deployment on this server. False when it is already going live.
+    pub fn cancel_deployment(&self, dep_id: i64, by: &str) -> bool {
+        self.cancel_flag(dep_id).cancel(by)
     }
 
     fn active_entry(&self, project_id: i64) -> Option<i64> {
@@ -381,11 +411,20 @@ impl Deployer {
     }
 
     pub async fn fail_deployment_step(&self, dep_id: i64, project_id: i64, channel: &str, error: &str) {
-        self.logs.add(Some(project_id), Some(dep_id), channel, "error", error);
+        // A cancelled step fails too, but that is not worth reporting as an error.
+        if self.cancel_flag(dep_id).message().is_none() {
+            self.logs.add(Some(project_id), Some(dep_id), channel, "error", error);
+        }
         self.finish_deployment(dep_id, "failed", Some(error)).await;
     }
 
     pub async fn finish_deployment(&self, dep_id: i64, status: &str, error: Option<&str>) {
+        // Whatever step it was in, a deployment that ended because someone cancelled it says so.
+        let cancelled = self.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(&dep_id).and_then(|f| f.message());
+        let (status, error) = match (&cancelled, status) {
+            (Some(message), "failed") => ("cancelled", Some(message.as_str())),
+            _ => (status, error),
+        };
         let _ = sqlx::query(
             "UPDATE deployments SET status = $1, error = $2, finished_at = $3 WHERE id = $4",
         )
@@ -427,13 +466,15 @@ impl Deployer {
 
         if status == "success" {
             self.update_stage(dep_id, "ready").await;
-        } else if prev_stage == "queued" {
+        } else if prev_stage == "queued" && status != "cancelled" {
             self.update_stage(dep_id, "failed_queue").await;
         }
 
         let is_rollback = kind == "rollback";
         let action_name = if status == "success" {
             if is_rollback { "rollback.success" } else { "deploy.success" }
+        } else if status == "cancelled" {
+            "deploy.cancel"
         } else {
             if is_rollback { "rollback.fail" } else { "deploy.fail" }
         };
@@ -441,6 +482,8 @@ impl Deployer {
         let action_title = if is_rollback { "Rollback" } else { "Deployment" };
         let detail_msg = if status == "success" {
             format!("{} #{} finished successfully", action_title, dep_id)
+        } else if status == "cancelled" {
+            format!("{} #{}: {}", action_title, dep_id, error.unwrap_or_default())
         } else {
             format!("{} #{} failed: {}", action_title, dep_id, error.unwrap_or("unknown error"))
         };
@@ -459,6 +502,9 @@ impl Deployer {
         crate::api::common::trim_app_audit(&self.db, project_id).await;
 
         if project_id > 0 {
+            if let Some(message) = &cancelled {
+                self.logs.add(Some(project_id), Some(dep_id), "deployment", "warn", message);
+            }
             let pid = project_id;
             if let Ok(mut active_map) = self.active_projects.lock() {
                 if active_map.get(&pid) == Some(&dep_id) {
@@ -495,7 +541,15 @@ impl Deployer {
                         action_title, dep_id, self.queue.limit()
                     ),
                 );
-                match self.queue.acquire().await {
+                let flag = self.cancel_flag(dep_id);
+                let slot = tokio::select! {
+                    slot = self.queue.acquire() => slot,
+                    message = flag.cancelled() => {
+                        self.finish_deployment(dep_id, "failed", Some(&message)).await;
+                        return None;
+                    }
+                };
+                match slot {
                     Some(p) => Some(p),
                     None => {
                         self.finish_deployment(dep_id, "failed", Some("Deployment queue closed")).await;

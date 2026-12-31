@@ -232,7 +232,7 @@ function updateWaterDOM(pipeline) {
         setDisplay(num, 'none', '_lastNumDisplay');
         setDisplay(check, 'none', '_lastCheckDisplay');
         setDisplay(cross, 'block', '_lastCrossDisplay');
-        setText(sub, 'Failed', '_lastSubText');
+        setText(sub, pipeline.cancelled ? 'Cancelled' : 'Failed', '_lastSubText');
         setClass(sub, 'water-node-sub failed', '_lastSubClass');
         setClass(name, 'water-node-name failed', '_lastNameClass');
       } else if ((idx < activeIdx && P >= idx + 0.6) || (isSuccess && P >= idx + 0.6)) {
@@ -444,7 +444,10 @@ function startWaterLoop(pipeline) {
  * Draws a pipeline. `depId` is the deployment it shows, `owner` the app or database it belongs to
  * ("project:3"); together they tell when a shared track switches to something else.
  */
-function renderPipelineStages(containerId, currentStage, currentStatus, depId = null, stages = PIPELINE_STAGES, owner = null) {
+function renderPipelineStages(containerId, currentStage, shownStatus, depId = null, stages = PIPELINE_STAGES, owner = null) {
+  // A cancelled deployment stops where it was, like a failed one, under its own name.
+  const cancelled = shownStatus === 'cancelled';
+  const currentStatus = cancelled ? 'failed' : shownStatus;
   const container = document.getElementById(containerId);
   if (!container) return;
 
@@ -471,6 +474,7 @@ function renderPipelineStages(containerId, currentStage, currentStatus, depId = 
 
   const currentIndex = Math.max(0, stages.findIndex((s) => s.id === currentStage));
   pipeline.status = currentStatus;
+  pipeline.cancelled = cancelled;
   pipeline.failedStageIdx = -1;
   if (currentStatus === 'idle') {
     pipeline.activeStageIdx = -1;
@@ -509,7 +513,7 @@ function renderPipelineStages(containerId, currentStage, currentStatus, depId = 
 
   if (currentStatus === 'idle' && !pipeline.isLooping) pipeline.currentProgress = 0;
   updateWaterDOM(pipeline);
-  if (owner) lastDrawn.set(owner, [currentStage, currentStatus, depId, stages]);
+  if (owner) lastDrawn.set(owner, [currentStage, shownStatus, depId, stages]);
   if (Math.abs(pipeline.targetProgress - pipeline.currentProgress) > 0.0008) {
     startWaterLoop(pipeline);
   } else {

@@ -1074,7 +1074,10 @@
           <div class="card">
             <div class="card-header">
               <span class="card-title">Pipeline Stages</span>
-              <span class="badge badge-neutral" id="pipeline-status-badge">Idle</span>
+              <div class="pipeline-status">
+                <button type="button" class="btn btn-danger btn-sm" id="pipeline-cancel-btn" hidden>Cancel</button>
+                <span class="badge badge-neutral" id="pipeline-status-badge">Idle</span>
+              </div>
             </div>
             <div class="card-body">
               <div class="pipeline-track" id="main-pipeline-track">
@@ -1216,8 +1219,12 @@
                 <span class="card-title">Backups</span>
                 <span class="bk-usage" id="backups-usage"></span>
               </div>
-              <button class="btn btn-primary btn-sm" id="create-backup-snapshot-btn" onclick="openCreateBackupModal()">Create backup</button>
+              <div class="bk-actions">
+                <button class="btn btn-secondary btn-sm" id="backup-schedule-btn" onclick="openBackupSchedule()" hidden>Schedule</button>
+                <button class="btn btn-primary btn-sm" id="create-backup-snapshot-btn" onclick="openCreateBackupModal()">Create backup</button>
+              </div>
             </div>
+            <div class="bk-schedule" id="backups-schedule" hidden></div>
             <div class="bk-banner" id="backups-restore-banner" role="status" hidden></div>
             <div class="card-body" style="padding: 0;">
               <div class="table-responsive">
@@ -3987,6 +3994,54 @@
       <div class="modal-footer">
         <button class="btn btn-secondary" data-close-modal>Cancel</button>
         <button class="btn btn-primary" id="backup-create-confirm" onclick="submitCreateBackup()">Create backup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: BACKUP SCHEDULE -->
+  <div class="modal-overlay" id="modal-backup-schedule">
+    <div class="modal-container" style="max-width: 460px;">
+      <div class="modal-header">
+        <h3 class="modal-title">Backup schedule</h3>
+        <button class="modal-close" data-close-modal>&times;</button>
+      </div>
+      <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px;">
+        <div class="form-group" style="margin:0">
+          <label class="form-label" for="bks-every">Back up</label>
+          <select id="bks-every" class="form-control">
+            <option value="0">Never</option>
+            <option value="1">Every day</option>
+            <option value="7">Every week</option>
+          </select>
+        </div>
+        <div id="bks-details" style="display: flex; flex-direction: column; gap: 12px;">
+          <div class="form-group" id="bks-day-wrap" style="margin:0">
+            <label class="form-label" for="bks-day">Day</label>
+            <select id="bks-day" class="form-control">
+              <option value="1">Monday</option>
+              <option value="2">Tuesday</option>
+              <option value="3">Wednesday</option>
+              <option value="4">Thursday</option>
+              <option value="5">Friday</option>
+              <option value="6">Saturday</option>
+              <option value="0">Sunday</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin:0">
+            <label class="form-label" for="bks-time">Time</label>
+            <input type="time" id="bks-time" class="form-control">
+            <span class="form-hint">In your time zone.</span>
+          </div>
+          <div class="form-group" style="margin:0">
+            <label class="form-label" for="bks-keep">Scheduled backups to keep</label>
+            <input type="number" id="bks-keep" class="form-control" min="1" max="60">
+            <span class="form-hint">The oldest one goes when a new one is complete. Backups you make yourself, and locked ones, always stay.</span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button class="btn btn-primary" id="bks-save" onclick="saveBackupSchedule()">Save</button>
       </div>
     </div>
   </div>

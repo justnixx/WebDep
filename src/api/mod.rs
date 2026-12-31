@@ -16,6 +16,7 @@ pub mod limits;
 pub mod limit_watch;
 pub mod uptime;
 pub mod git_credentials;
+pub mod backup_schedules;
 pub mod db_backups;
 pub mod db_move;
 
@@ -111,6 +112,14 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/projects/:id/deploy-key", post(project_deploy_key_handler))
         .route("/api/projects/:id/webhook-secret/rotate", post(rotate_webhook_secret_handler))
         .route("/api/projects/:id/backups", get(list_backups_handler))
+        .route(
+            "/api/projects/:id/backup-schedule",
+            get(backup_schedules::get_project_schedule).put(backup_schedules::save_project_schedule).delete(backup_schedules::delete_project_schedule),
+        )
+        .route(
+            "/api/databases/:id/backup-schedule",
+            get(backup_schedules::get_database_schedule).put(backup_schedules::save_database_schedule).delete(backup_schedules::delete_database_schedule),
+        )
         .route("/api/projects/:id/backup", post(create_backup_handler))
         .route("/api/projects/:id/backups/restore", post(restore_backup_handler))
         .route("/api/projects/:id/backups/restore-status", get(restore_status_handler))
@@ -176,6 +185,7 @@ pub fn create_router(state: AppState) -> Router {
         // Deployments & Releases
         .route("/api/deployments", get(list_deployments_handler))
         .route("/api/deployments/:id", get(get_deployment_handler))
+        .route("/api/deployments/:id/cancel", post(cancel_deployment_handler))
         .route("/api/deployments/:id/logs", get(get_deployment_logs_handler))
         // Live Logs SSE, History & Download
         .route("/api/logs", get(list_logs_handler))
