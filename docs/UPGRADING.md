@@ -33,7 +33,11 @@ Open **Platform Settings â€º Panel Database** and choose **Move to PostgreSQL â€
 database up, restarts, copies the data with `pg_upgrade` and compares the rows of every table. The
 panel is unavailable meanwhile; your apps keep running. It needs free disk space for a second copy.
 
-If any step fails, the panel starts on the old version again and the card says why. After a
+Both versions must be installed. The move is refused while a deployment, backup, restore, move to
+another server or WebDep update is running.
+
+If any step fails, the panel starts on the old version again and the card says why. If the old data
+can't be put back in place, the panel names the folder it is in and never starts empty. After a
 successful move the old data stays in `data/control-pg/pgdata-old-<version>`; delete that folder
 once you are happy with the result.
 

@@ -529,6 +529,11 @@ pub fn begin_restore(data_dir: &Path, project_id: i64, backup_id: i64) -> bool {
     true
 }
 
+/// True while any restore runs on this Core.
+pub fn any_restore_running(data_dir: &Path) -> bool {
+    restores().iter().any(|((dir, _), s)| dir == data_dir && s.state == "running")
+}
+
 pub fn finish_restore(data_dir: &Path, project_id: i64, ok: bool, message: String) {
     if let Some(s) = restores().get_mut(&(data_dir.to_path_buf(), project_id)) {
         s.state = if ok { "done" } else { "failed" }.into();

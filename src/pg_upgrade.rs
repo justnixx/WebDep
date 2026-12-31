@@ -20,6 +20,8 @@ const REQUEST_FILE: &str = "upgrade-request.json";
 const RESULT_FILE: &str = "upgrade-result.json";
 const NEW_DIR: &str = "pgdata-new";
 const OLD_PREFIX: &str = "pgdata-old-";
+/// A new copy that was not accepted, on its way to being deleted.
+const FAILED_DIR: &str = "pgdata-failed";
 /// Room for the new server's own files, on top of a full copy of the data.
 const SPARE_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -48,6 +50,8 @@ pub struct Status {
     pub version: Option<u32>,
     /// Newer installed version the data can move to.
     pub target: Option<u32>,
+    /// Newer installed version that can't be used, because the current one was uninstalled.
+    pub blocked_target: Option<u32>,
     pub last_result: Option<Outcome>,
     /// Copies of the data from before earlier moves.
     pub old_copies: Vec<String>,
@@ -78,13 +82,16 @@ pub fn status(data_dir: &Path) -> Status {
     let control = control_dir(data_dir);
     let managed = !std::env::var("DATABASE_URL").is_ok_and(|v| !v.trim().is_empty());
     let version = managed.then(|| data_major_version(&control.join("pgdata")).ok().flatten()).flatten();
-    let target = version.and_then(|v| {
+    let newer = version.and_then(|v| {
         let newest = PgBinaries::newest_tools().ok()?;
         let major = newest.major_version()?;
         (major > v && tool(&newest, "pg_upgrade").is_file()).then_some(major)
     });
+    // The move starts the data with its own version first, so that one must still be installed.
+    let old_installed = newer.is_some() && version.is_some_and(|v| PgBinaries::for_major(v).is_ok());
+    let (target, blocked_target) = if old_installed { (newer, None) } else { (None, newer) };
     let last_result = std::fs::read_to_string(control.join(RESULT_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok());
-    Status { managed, version, target, last_result, old_copies: old_copies(&control) }
+    Status { managed, version, target, blocked_target, last_result, old_copies: old_copies(&control) }
 }
 
 /// Asks for the move at the next start of the panel.
@@ -130,7 +137,7 @@ pub async fn run_if_requested(data_dir: &Path) {
             ok: false,
             from,
             to,
-            message: format!("The panel stays on PostgreSQL {from} and no data was lost. {e}"),
+            message: failure_message(&control, from, to, &e),
             finished_at: crate::db::now(),
         },
     };
@@ -144,22 +151,57 @@ pub async fn run_if_requested(data_dir: &Path) {
     }
 }
 
-/// The server stopped between the two renames of a swap: `pgdata` is missing and the panel would
-/// start with an empty database. Put the old data back.
+/// The server stopped while the folders were being switched: `pgdata` is missing, or holds no
+/// database, and the panel would start empty. Put the old data back. Nothing is deleted.
 fn recover_interrupted_swap(control: &Path) {
     let pgdata = control.join("pgdata");
-    if pgdata.exists() {
+    // Only when the version file is surely missing: a folder that can't be read may be fine.
+    if !matches!(pgdata.join("PG_VERSION").try_exists(), Ok(false)) {
         return;
     }
-    let newest = old_copies(control)
+    let Some(old) = newest_old_copy(control) else { return };
+    let restore = || {
+        if pgdata.exists() {
+            std::fs::rename(&pgdata, unused_name(control, FAILED_DIR))?;
+        }
+        std::fs::rename(&old, &pgdata)
+    };
+    match restore() {
+        Ok(()) => warn!("A PostgreSQL move was interrupted: put {} back", old.display()),
+        Err(e) => error!("A PostgreSQL move was interrupted and {} can't be put back: {e}", old.display()),
+    }
+}
+
+/// The data that was in use last, among the copies kept from earlier moves.
+pub fn newest_old_copy(control: &Path) -> Option<PathBuf> {
+    old_copies(control)
         .into_iter()
         .map(|n| control.join(n))
-        .max_by_key(|p| std::fs::metadata(p.join("PG_VERSION")).and_then(|m| m.modified()).ok());
-    if let Some(old) = newest {
-        match std::fs::rename(&old, &pgdata) {
-            Ok(()) => warn!("A PostgreSQL move was interrupted: put {} back", old.display()),
-            Err(e) => error!("A PostgreSQL move was interrupted and {} can't be put back: {e}", old.display()),
-        }
+        .filter(|p| p.join("PG_VERSION").is_file())
+        .max_by_key(|p| std::fs::metadata(p.join("PG_VERSION")).and_then(|m| m.modified()).ok())
+}
+
+/// `name` in `control`, with a number added when it is taken.
+fn unused_name(control: &Path, name: &str) -> PathBuf {
+    let plain = control.join(name);
+    if !plain.exists() {
+        return plain;
+    }
+    (2..).map(|n| control.join(format!("{name}-{n}"))).find(|p| !p.exists()).unwrap_or(plain)
+}
+
+/// What a failed move means for the panel, judged by the data that is really in place now.
+fn failure_message(control: &Path, from: u32, to: u32, reason: &str) -> String {
+    let pgdata = control.join("pgdata");
+    match (data_major_version(&pgdata), newest_old_copy(control)) {
+        (Ok(Some(now)), _) if now == from => format!("The panel stays on PostgreSQL {from} and no data was lost. {reason}"),
+        (_, Some(old)) => format!(
+            "The move to PostgreSQL {to} failed and the old data couldn't be put back in place. It is safe in {}. \
+             To use it, stop the panel and its database, then rename that folder to {}. {reason}",
+            old.display(),
+            pgdata.display()
+        ),
+        _ => format!("The move to PostgreSQL {to} failed. Check the data in {}. {reason}", control.display()),
     }
 }
 
@@ -280,7 +322,7 @@ async fn move_data(control: &Path, old: &PgBinaries, new: &PgBinaries, from: u32
     .await;
     if let Err(e) = checked {
         if let Err(still_running) = stop(new, &cfg, &pgdata).await {
-            return Err(format!("{e} {still_running} The old data is in {}.", kept.display()));
+            return Err(format!("{e} {still_running}"));
         }
         return Err(put_back(&pgdata, &kept, e));
     }
@@ -288,16 +330,21 @@ async fn move_data(control: &Path, old: &PgBinaries, new: &PgBinaries, from: u32
 }
 
 /// Undoes the swap after `reason`, which is returned with what went wrong on the way, if anything.
+/// The new copy is only deleted once the old data is back, so stopping halfway loses nothing.
 fn put_back(pgdata: &Path, kept: &Path, reason: String) -> String {
+    let failed = unused_name(pgdata.parent().unwrap_or(Path::new(".")), FAILED_DIR);
     let undo = || {
         if pgdata.exists() {
-            std::fs::remove_dir_all(pgdata)?;
+            std::fs::rename(pgdata, &failed)?;
         }
         std::fs::rename(kept, pgdata)
     };
     match undo() {
-        Ok(()) => reason,
-        Err(e) => format!("{reason} The old data couldn't be put back ({e}): it is in {}.", kept.display()),
+        Ok(()) => {
+            let _ = std::fs::remove_dir_all(&failed);
+            reason
+        }
+        Err(e) => format!("{reason} Putting the old data back failed: {e}."),
     }
 }
 
@@ -479,10 +526,86 @@ mod tests {
         recover_interrupted_swap(&control);
         assert_eq!(data_major_version(&control.join("pgdata")).unwrap(), Some(16));
 
+        // The new folder was only partly there: still the old data, and nothing is deleted.
+        for (leftover, aside) in [(false, "pgdata-failed"), (true, "pgdata-failed-2")] {
+            std::fs::rename(control.join("pgdata"), control.join("pgdata-old-16")).unwrap();
+            std::fs::create_dir_all(control.join("pgdata")).unwrap();
+            if leftover {
+                std::fs::write(control.join("pgdata/postgresql.conf"), "x").unwrap();
+            }
+            recover_interrupted_swap(&control);
+            assert_eq!(data_major_version(&control.join("pgdata")).unwrap(), Some(16));
+            assert_eq!(control.join(aside).join("postgresql.conf").exists(), leftover);
+        }
+
         // A finished move is left alone.
         std::fs::create_dir_all(control.join("pgdata-old-15")).unwrap();
         recover_interrupted_swap(&control);
         assert_eq!(old_copies(&control), ["pgdata-old-15"]);
         let _ = std::fs::remove_dir_all(&control);
+    }
+
+    /// Power was lost while a failed move was being undone. The panel used to open empty here.
+    #[tokio::test]
+    async fn the_panel_opens_with_its_data_after_a_cut_off_undo() {
+        let p = panel("cut").await;
+        let c = p.control();
+        stop(&p.old, &p.cfg, &c.join("pgdata")).await.unwrap();
+        std::fs::rename(c.join("pgdata"), c.join("pgdata-old-1")).unwrap();
+        std::fs::create_dir_all(c.join("pgdata")).unwrap();
+
+        run_if_requested(&p.root).await;
+        let (pool, _) = pg_control::ensure_local_pg_with_port(&p.root, None).await.expect("the panel's database");
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM settings WHERE key LIKE 'k%'").fetch_one(&pool).await.unwrap();
+        pool.close().await;
+        assert_eq!(rows, 500);
+        let old = p.old.clone();
+        p.end(&old).await;
+    }
+
+    /// The old data can't be put back by itself: the panel must refuse to start, not start empty.
+    #[tokio::test]
+    async fn never_starts_empty_while_an_old_copy_exists() {
+        let root = std::env::temp_dir().join(format!("webdep-pgmove-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let control = root.join("control-pg");
+        std::fs::create_dir_all(control.join("pgdata-old-16")).unwrap();
+        std::fs::write(control.join("pgdata-old-16/PG_VERSION"), "16\n").unwrap();
+        let err = pg_control::ensure_local_pg_with_port(&root, None).await.err().expect("refused").to_string();
+        assert!(err.contains("pgdata-old-16"), "{err}");
+        assert!(!control.join("pgdata/PG_VERSION").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failure_says_where_the_data_really_is() {
+        let control = std::env::temp_dir().join(format!("webdep-pgmove-msg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&control);
+        let data = |name: &str, version: &str| {
+            std::fs::create_dir_all(control.join(name)).unwrap();
+            std::fs::write(control.join(name).join("PG_VERSION"), version).unwrap();
+        };
+        data("pgdata", "16");
+        let msg = failure_message(&control, 16, 18, "Why.");
+        assert!(msg.contains("stays on PostgreSQL 16") && msg.ends_with("Why."), "{msg}");
+
+        // The new version is still in place, and the old data still aside.
+        data("pgdata", "18");
+        data("pgdata-old-16", "16");
+        let msg = failure_message(&control, 16, 18, "Why.");
+        assert!(!msg.contains("stays on") && msg.contains("pgdata-old-16") && msg.ends_with("Why."), "{msg}");
+        let _ = std::fs::remove_dir_all(&control);
+    }
+
+    #[test]
+    fn a_move_is_not_offered_without_the_old_version() {
+        let root = std::env::temp_dir().join(format!("webdep-pgmove-offer-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("control-pg/pgdata")).unwrap();
+        // No server has version 9 in the folders WebDep looks in.
+        std::fs::write(root.join("control-pg/pgdata/PG_VERSION"), "9.6\n").unwrap();
+        let s = status(&root);
+        assert_eq!((s.version, s.target), (Some(9), None));
+        assert_eq!(s.blocked_target, versions().1.major_version());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

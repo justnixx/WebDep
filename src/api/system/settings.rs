@@ -473,6 +473,38 @@ pub(crate) async fn postgres_status_handler(
     Ok(Json(postgres_status(&state).await?))
 }
 
+/// Work that a restart of the panel would cut off, if any is running.
+async fn running_work(state: &AppState) -> Result<Option<&'static str>, sqlx::Error> {
+    let data_dir = state.cluster.data_dir();
+    if crate::backups::any_restore_running(data_dir) || crate::db_backups::any_restore_running(data_dir) || state.deployer.any_held() {
+        return Ok(Some("A backup is being restored"));
+    }
+    if crate::api::db_move::any_moving() {
+        return Ok(Some("A database is being moved to another server"));
+    }
+    if state.updater.get_status().status == "in_progress" {
+        return Ok(Some("A WebDep update is running"));
+    }
+    for (what, sql) in [
+        ("A deployment is running", "SELECT EXISTS(SELECT 1 FROM deployments WHERE status IN ('pending', 'running', 'in_progress', 'queued'))"),
+        ("An app is being moved to another server", "SELECT EXISTS(SELECT 1 FROM migrations WHERE status IN ('pending', 'running'))"),
+        ("An app backup is being created", "SELECT EXISTS(SELECT 1 FROM backups WHERE status = 'running')"),
+        ("A database backup is being created", "SELECT EXISTS(SELECT 1 FROM database_backups WHERE status = 'running')"),
+    ] {
+        if sqlx::query_scalar::<_, bool>(sql).fetch_one(&state.db).await? {
+            return Ok(Some(what));
+        }
+    }
+    Ok(None)
+}
+
+async fn refuse_while_busy(state: &AppState) -> Result<(), (StatusCode, String)> {
+    match running_work(state).await.map_err(|e| crate::api::common::internal_err(&e))? {
+        Some(what) => Err((StatusCode::CONFLICT, format!("{what}. The panel restarts for this move, so wait for it to finish."))),
+        None => Ok(()),
+    }
+}
+
 /// Backs the panel's database up, then restarts the panel, which moves the data while it starts.
 pub(crate) async fn postgres_upgrade_handler(
     State(state): State<AppState>,
@@ -483,18 +515,13 @@ pub(crate) async fn postgres_upgrade_handler(
     let (Some(from), Some(to)) = (status.version, status.target) else {
         return Err((StatusCode::CONFLICT, "There is no newer PostgreSQL version to move to.".into()));
     };
-    let deploying: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM deployments WHERE status IN ('pending', 'running', 'in_progress', 'queued')")
-            .fetch_one(&state.db)
-            .await
-            .map_err(|e| crate::api::common::internal_err(&e))?;
-    if deploying > 0 {
-        return Err((StatusCode::CONFLICT, "A deployment is running. The panel restarts for this, so wait for it to finish.".into()));
-    }
+    refuse_while_busy(&state).await?;
     let data_dir = state.cluster.data_dir();
     let backup = crate::maintenance::backup_now(data_dir, "manual")
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Nothing was changed, because the backup failed: {e}")))?;
+    // The backup can take a while: something may have started since.
+    refuse_while_busy(&state).await?;
     log_audit(
         &state,
         &actor.username,
@@ -643,4 +670,50 @@ pub(crate) async fn set_update_channel_handler(
     );
 
     Ok(Json(serde_json::json!({ "ok": true, "channel": channel })))
+}
+
+#[cfg(test)]
+mod postgres_move_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_move_waits_for_restores_moves_backups_and_deployments() {
+        let state = tests_state_helper().await;
+        let dir = state.cluster.data_dir().to_path_buf();
+        assert_eq!(running_work(&state).await.unwrap(), None);
+
+        assert!(crate::backups::begin_restore(&dir, 1, 1));
+        assert_eq!(refuse_while_busy(&state).await.unwrap_err().0, StatusCode::CONFLICT);
+        crate::backups::finish_restore(&dir, 1, true, String::new());
+        assert_eq!(running_work(&state).await.unwrap(), None);
+
+        assert!(crate::db_backups::begin_restore(&dir, 1, 1));
+        assert_eq!(running_work(&state).await.unwrap(), Some("A backup is being restored"));
+        crate::db_backups::finish_restore(&dir, 1, true, String::new());
+
+        crate::api::db_move::set_status(1, "running", "Copying", "", 1);
+        assert_eq!(running_work(&state).await.unwrap(), Some("A database is being moved to another server"));
+        crate::api::db_move::set_status(1, "done", "Moved", "", 1);
+
+        let hold = state.deployer.hold_project(1).await.unwrap();
+        assert_eq!(running_work(&state).await.unwrap(), Some("A backup is being restored"));
+        drop(hold);
+
+        let app: i64 = sqlx::query_scalar(
+            "INSERT INTO projects(name, slug, project_kind, repo_url, branch, deploy_dir, created_at, updated_at)
+             VALUES('a', 'a', 'website', 'local', 'main', '/tmp/a', 1, 1) RETURNING id",
+        )
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO backups(project_id, status, created_at) VALUES($1, 'running', 1)").bind(app).execute(&state.db).await.unwrap();
+        assert_eq!(running_work(&state).await.unwrap(), Some("An app backup is being created"));
+        sqlx::query("UPDATE backups SET status = 'complete'").execute(&state.db).await.unwrap();
+
+        let p = state.projects.get(app).await.unwrap().unwrap();
+        let dep = state.deployer.try_create_deployment(&p, "deploy", "tester", "manual").await.unwrap();
+        assert_eq!(running_work(&state).await.unwrap(), Some("A deployment is running"));
+        state.deployer.finish_deployment(dep, "success", None).await;
+        assert_eq!(running_work(&state).await.unwrap(), None);
+    }
 }

@@ -458,6 +458,16 @@ pub async fn ensure_local_pg_with_port(
 
     let pgdata_initialized = pgdata_dir.join("PG_VERSION").is_file();
     if !pgdata_initialized {
+        // Data from before a version move is still here: an empty panel would look like lost data.
+        if let Some(old) = crate::pg_upgrade::newest_old_copy(&control_dir) {
+            return Err(format!(
+                "The panel's data folder {} has no database, but an earlier one is safe in {}. Not starting with an empty panel. \
+                 Rename that folder to pgdata and start WebDep again.",
+                pgdata_dir.display(),
+                old.display()
+            )
+            .into());
+        }
         tokio::fs::create_dir_all(&pgdata_dir).await?;
         init_cluster(&bins, &cfg, &control_dir, &pgdata_dir, &[]).await?;
         info!("Initialized zero-config control PostgreSQL cluster at {} (port {})", pgdata_dir.display(), cfg.port);

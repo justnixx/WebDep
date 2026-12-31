@@ -375,7 +375,7 @@ pub(crate) struct RestoreBackupPayload {
     pub target_node_id: Option<i64>,
 }
 
-/// Asks a remote node to roll `p` back to release `target_rel` as deployment `dep_id`.
+/// Restores a backup, on another server when `targetNodeId` is given.
 pub(crate) async fn restore_backup_handler(
     State(state): State<AppState>,
     headers: HeaderMap,

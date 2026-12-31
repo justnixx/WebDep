@@ -177,6 +177,11 @@ impl Deployer {
         Some(ProjectHold { active_projects: self.active_projects.clone(), project_id })
     }
 
+    /// True while any app is held by a restore.
+    pub fn any_held(&self) -> bool {
+        self.active_projects.lock().is_ok_and(|active| active.values().any(|id| *id == HELD))
+    }
+
     /// Creates a deployment unless the app already has one.
     pub async fn try_create_deployment(&self, p: &Project, kind: &str, actor: &str, trigger: &str) -> Result<i64, StartError> {
         let _hold = self.hold_project(p.id).await.ok_or(StartError::Busy)?;

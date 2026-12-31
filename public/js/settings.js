@@ -349,6 +349,7 @@ async function loadPostgresCard() {
   const lines = [];
   if (s.lastResult && (!s.lastResult.ok || s.lastResult.to === s.version)) lines.push(s.lastResult.message);
   if (s.target) lines.push(`PostgreSQL ${s.target} is installed. You can move the panel's data to it.`);
+  if (s.blockedTarget) lines.push(`PostgreSQL ${s.blockedTarget} is installed, but PostgreSQL ${s.version} is not. Install PostgreSQL ${s.version} again to move the panel's data.`);
   if (!lines.length) lines.push('The panel uses the newest installed version.');
   document.getElementById('postgres-message').textContent = lines.join(' ');
   const btn = document.getElementById('postgres-upgrade-btn');
