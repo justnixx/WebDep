@@ -7,6 +7,15 @@ use super::Deployer;
 use crate::db::now;
 use crate::git::{CommitInfo, Git};
 
+/// Runs file and Git work on a thread that may block.
+async fn run_blocking<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tokio::task::spawn_blocking(work).await.unwrap_or_else(|e| Err(e.to_string()))
+}
+
 impl Deployer {
     /// Copy the app's last output lines into the deployment log, so a failed start shows *why*
     /// (e.g. "can't open file 'server.py'") instead of only an exit status.
@@ -125,7 +134,9 @@ impl Deployer {
             );
         } else if let Err(e) = {
             let token = crate::git_credentials::token_for_project(&self.db, p.id).await;
-            Git::clone_or_fetch(&p.repo_url, &repo_dir, &p.branch, token.as_deref())
+            // Git blocks its thread: several deployments at once would otherwise freeze the panel.
+            let (url, dir, branch) = (p.repo_url.clone(), repo_dir.clone(), p.branch.clone());
+            run_blocking(move || Git::clone_or_fetch(&url, &dir, &branch, token.as_deref())).await
         } {
             self.logs.add(Some(p.id), Some(dep_id), "github", "error", &format!("Git fetch failed: {}", e));
             self.finish_deployment(dep_id, "failed", Some(&e)).await;
@@ -172,12 +183,18 @@ impl Deployer {
                 // Manual services run straight from their persistent `app/` folder.
                 let _ = tokio::fs::create_dir_all(&app_dir).await;
                 release_dir = app_dir;
-            } else if let Err(e) = crate::git::snapshot_local_files(&app_dir, &release_dir) {
+            } else if let Err(e) = {
+                let (from, to) = (app_dir.clone(), release_dir.clone());
+                run_blocking(move || crate::git::snapshot_local_files(&from, &to)).await
+            } {
                 self.logs.add(Some(p.id), Some(dep_id), "deployment", "error", &e);
                 self.finish_deployment(dep_id, "failed", Some(&e)).await;
                 return;
             }
-        } else if let Err(e) = Git::checkout(&repo_dir, &head, &release_dir) {
+        } else if let Err(e) = {
+            let (repo, sha, dir) = (repo_dir.clone(), head.clone(), release_dir.clone());
+            run_blocking(move || Git::checkout(&repo, &sha, &dir)).await
+        } {
             self.logs.add(Some(p.id), Some(dep_id), "deployment", "error", &format!("Checkout error: {}", e));
             self.finish_deployment(dep_id, "failed", Some(&e)).await;
             return;
@@ -187,7 +204,10 @@ impl Deployer {
         // Untracked files (.env, local configs, databases, uploads) are never deleted or overwritten.
         if is_service && !local_source {
             let app_dir = Path::new(&p.deploy_dir).join("app");
-            if let Err(e) = merge_copy_dir(&release_dir, &app_dir) {
+            if let Err(e) = {
+                let (from, to) = (release_dir.clone(), app_dir.clone());
+                run_blocking(move || merge_copy_dir(&from, &to).map_err(|e| e.to_string())).await
+            } {
                 self.logs.add(Some(p.id), Some(dep_id), "deployment", "error", &format!("Merge error: {}", e));
                 self.finish_deployment(dep_id, "failed", Some(&e)).await;
                 return;

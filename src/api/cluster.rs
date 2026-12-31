@@ -722,6 +722,10 @@ pub(crate) async fn node_ws_handler(
         let (mut reader, mut writer) = ws.into_split();
         let (tx, mut out_rx) = mpsc::unbounded_channel::<ClusterWsMessage>();
 
+        if !node_is_local {
+            cluster.fail_lost_deployments(node_id).await;
+            cache.invalidate_all();
+        }
         cluster.register_peer_sender(node_id, tx).await;
         let _ = cluster.send_peer_sync_to(node_id).await;
 

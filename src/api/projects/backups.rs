@@ -376,43 +376,6 @@ pub(crate) struct RestoreBackupPayload {
 }
 
 /// Asks a remote node to roll `p` back to release `target_rel` as deployment `dep_id`.
-async fn rollback_on_remote_node(
-    state: &AppState,
-    nid: i64,
-    p: &Project,
-    dep_id: i64,
-    target_rel: i64,
-) -> Result<(), (StatusCode, String)> {
-    let rel_info: Option<(String, String)> = sqlx::query_as(
-        "SELECT COALESCE(release_dir, ''), COALESCE(sha, '') FROM releases WHERE id = $1 AND project_id = $2",
-    )
-    .bind(target_rel)
-    .bind(p.id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
-    let (rel_dir, rel_sha) = rel_info.unwrap_or_default();
-    let ctx = state.cluster.build_remote_context(&state.projects, p.id).await;
-    state
-        .cluster
-        .call_node(
-            nid,
-            "project.rollback",
-            serde_json::json!({
-                "project": p,
-                "deploymentId": dep_id,
-                "releaseId": target_rel,
-                "releaseDir": rel_dir,
-                "sha": rel_sha,
-                "context": ctx,
-            }),
-            std::time::Duration::from_secs(15),
-        )
-        .await?;
-    Ok(())
-}
-
 pub(crate) async fn restore_backup_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -464,6 +427,9 @@ pub(crate) async fn restore_backup_handler(
         if Some(target_nid) != p.node_id {
             crate::cluster::shift::verify_cross_node_shift_rbac(&state, &actor, id, target_nid).await?;
         }
+        let _hold = state.deployer.hold_project(id).await.ok_or_else(|| {
+            (StatusCode::CONFLICT, format!("A deployment or restore of '{}' is in progress. Wait for it to finish, then restore.", p.name))
+        })?;
         let (_, _, note, _mode, core_tgz) = backup_row
             .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Backup #{} not found", payload.backup_id)))?;
         let core_tgz = if core_tgz.trim().is_empty() { archive_for_cross_node } else { core_tgz };
@@ -661,23 +627,8 @@ pub(crate) async fn restore_backup_handler(
         })));
     }
 
-    let remote_node_id = state
-        .cluster
-        .should_proxy_to_node(p.node_id)
-        .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
-
     // No backup row: treat the id as a release id and roll back to it.
-    let dep_id = state.deployer.create_deployment(&p, "rollback", &actor.username, "backup-restore").await;
-    let target_rel = payload.backup_id;
-    if let Some(nid) = remote_node_id {
-        rollback_on_remote_node(&state, nid, &p, dep_id, target_rel).await?;
-    } else {
-        let deployer = state.deployer.clone();
-        tokio::spawn(async move {
-            deployer.run_rollback(id, dep_id, target_rel).await;
-        });
-    }
+    crate::api::deployments::start_rollback(&state, &p, &actor.username, "backup-restore", payload.backup_id).await?;
 
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -1034,9 +985,10 @@ async fn start_restore(
     if building > 0 {
         return Err((StatusCode::CONFLICT, "A backup of this app is being created. Wait for it to finish, then restore.".into()));
     }
-    if state.deployer.has_active_deployment(p.id).await {
-        return Err((StatusCode::CONFLICT, format!("A deployment of '{}' is in progress. Wait for it to finish, then restore.", p.name)));
-    }
+    // Held until the restore ends, so no deployment can start in the middle of it.
+    let hold = state.deployer.hold_project(p.id).await.ok_or_else(|| {
+        (StatusCode::CONFLICT, format!("A deployment or restore of '{}' is in progress. Wait for it to finish, then restore.", p.name))
+    })?;
     if !crate::backups::begin_restore(state.cluster.data_dir(), p.id, backup_id) {
         return Err((StatusCode::CONFLICT, "A restore of this app is already running.".into()));
     }
@@ -1051,6 +1003,7 @@ async fn start_restore(
         if let Err(e) = task.await {
             crate::backups::finish_restore(&data_dir, project_id, false, format!("The restore stopped unexpectedly: {e}"));
         }
+        drop(hold);
     });
 
     Ok(Json(serde_json::json!({ "ok": true, "status": "running", "backupId": backup_id })))

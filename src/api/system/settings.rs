@@ -371,6 +371,18 @@ pub(crate) async fn update_settings_handler(
         }
     }
 
+    let concurrency_key = crate::deployer::queue::CONCURRENCY_SETTING;
+    let touches_concurrency = payload.contains_key(concurrency_key);
+    if let Some(v) = payload.get(concurrency_key) {
+        let text = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+        if crate::deployer::queue::parse_concurrency(&text).is_none() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("Deploys at the same time must be 1 to {}.", crate::deployer::queue::MAX_CONCURRENCY),
+            ));
+        }
+    }
+
     for (k, v) in payload {
         if k == "github_tokens" || k == "github_token" {
             // Global tokens were replaced by per-user Git connections.
@@ -397,6 +409,9 @@ pub(crate) async fn update_settings_handler(
         .bind(&final_val)
         .execute(&state.db)
         .await;
+    }
+    if touches_concurrency {
+        state.deployer.reload_concurrency().await;
     }
     if touches_policy {
         crate::auth::policy::reload(&state.db).await;

@@ -1,4 +1,5 @@
 pub mod builder;
+pub mod queue;
 pub mod retention;
 pub mod worker;
 
@@ -9,7 +10,6 @@ use sqlx::{Postgres, Row};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use tokio::sync::Semaphore;
 
 use crate::cache::AppCache;
 use crate::db::{now, DbPool};
@@ -56,18 +56,49 @@ pub struct Release {
     pub available: bool,
 }
 
+/// Why a deployment could not start.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartError {
+    /// The app is already being deployed, rolled back or restored.
+    Busy,
+    /// The deployment could not be saved.
+    NotSaved,
+}
+
+/// `active_projects` value of an app that is held without a deployment (see [`ProjectHold`]).
+const HELD: i64 = 0;
+
+/// Keeps every deployment of one app away until it is dropped.
+pub struct ProjectHold {
+    active_projects: Arc<Mutex<HashMap<i64, i64>>>,
+    project_id: i64,
+}
+
+impl Drop for ProjectHold {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.active_projects.lock() {
+            if active.get(&self.project_id) == Some(&HELD) {
+                active.remove(&self.project_id);
+            }
+        }
+    }
+}
+
 pub struct Deployer {
     db: DbPool,
     cache: Arc<AppCache>,
     logs: Logs,
     projects: Arc<Projects>,
     runtime: Arc<Runtime>,
-    /// Global FIFO concurrency limit: allows only 1 deployment/rollback at a time to protect 1 GB VPS RAM
-    queue_semaphore: Arc<Semaphore>,
-    /// Tracks active or queued deployment ID per project_id to prevent duplicate concurrent deployments for the same website
+    /// Limits how many deployments and rollbacks run at once on this server
+    queue: queue::DeployQueue,
+    /// The one deployment (running or queued) each app may have, or [`HELD`]. This is what keeps two
+    /// deployments of the same app apart when the queue runs several at once.
     active_projects: Arc<Mutex<HashMap<i64, i64>>>,
     /// Tracks deployment IDs that already have a worker task spawned
     spawned_deployments: Arc<Mutex<HashSet<i64>>>,
+    /// Apps with a GitHub push waiting for the current deployment to finish
+    waiting_pushes: Mutex<HashSet<i64>>,
 }
 
 const SELECT_DEPLOYMENT_FIELDS: &str = "\
@@ -110,27 +141,74 @@ impl Deployer {
         .execute(&db)
         .await;
 
+        let queue = queue::DeployQueue::default();
+        queue.set_limit(queue::configured_concurrency(&db).await);
+
         Self {
             db,
             cache,
             logs,
             projects,
             runtime,
-            queue_semaphore: Arc::new(Semaphore::new(1)),
+            queue,
             active_projects: Arc::new(Mutex::new(HashMap::new())),
             spawned_deployments: Arc::new(Mutex::new(HashSet::new())),
+            waiting_pushes: Mutex::new(HashSet::new()),
         }
+    }
+
+    fn active_entry(&self, project_id: i64) -> Option<i64> {
+        self.active_projects.lock().ok().and_then(|active| active.get(&project_id).copied())
+    }
+
+    /// Reserves the app for one deployment or restore. Only one caller can win, however close
+    /// together the requests are. `None` when the app is busy.
+    pub async fn hold_project(&self, project_id: i64) -> Option<ProjectHold> {
+        let seen = self.active_entry(project_id);
+        if self.has_active_deployment(project_id).await {
+            return None;
+        }
+        let mut active = self.active_projects.lock().ok()?;
+        // Someone else took the app while the database was asked.
+        if active.get(&project_id).copied() != seen {
+            return None;
+        }
+        active.insert(project_id, HELD);
+        Some(ProjectHold { active_projects: self.active_projects.clone(), project_id })
+    }
+
+    /// Creates a deployment unless the app already has one.
+    pub async fn try_create_deployment(&self, p: &Project, kind: &str, actor: &str, trigger: &str) -> Result<i64, StartError> {
+        let _hold = self.hold_project(p.id).await.ok_or(StartError::Busy)?;
+        // A saved deployment replaces the hold with its own id.
+        match self.create_deployment(p, kind, actor, trigger).await {
+            0 => Err(StartError::NotSaved),
+            id => Ok(id),
+        }
+    }
+
+    /// Notes that a push is waiting for this app. False when one already is.
+    pub fn begin_waiting_push(&self, project_id: i64) -> bool {
+        self.waiting_pushes.lock().is_ok_and(|mut w| w.insert(project_id))
+    }
+
+    pub fn end_waiting_push(&self, project_id: i64) {
+        if let Ok(mut w) = self.waiting_pushes.lock() {
+            w.remove(&project_id);
+        }
+    }
+
+    /// Applies the saved number of deployments that may run at once.
+    pub async fn reload_concurrency(&self) {
+        self.queue.set_limit(queue::configured_concurrency(&self.db).await);
     }
 
     /// Check if a project currently has an in-flight or queued deployment/rollback
     pub async fn has_active_deployment(&self, project_id: i64) -> bool {
-        let dep_id_opt = self
-            .active_projects
-            .lock()
-            .ok()
-            .and_then(|active| active.get(&project_id).copied());
-
-        if let Some(dep_id) = dep_id_opt {
+        if let Some(dep_id) = self.active_entry(project_id) {
+            if dep_id == HELD {
+                return true;
+            }
             let status: Option<String> =
                 sqlx::query_scalar("SELECT status FROM deployments WHERE id = $1")
                     .bind(dep_id)
@@ -269,8 +347,10 @@ impl Deployer {
         // immediately as the new deployment starts.
         retention::prune_project_deployments(&self.db, p.id, retention::MAX_DEPLOYMENT_RECORDS).await;
 
-        if let Ok(mut active) = self.active_projects.lock() {
-            active.insert(p.id, id);
+        if id > 0 {
+            if let Ok(mut active) = self.active_projects.lock() {
+                active.insert(p.id, id);
+            }
         }
 
         self.cache.invalidate_project(p.id);
@@ -395,9 +475,9 @@ impl Deployer {
         dep_id: i64,
         action_name: &str,
     ) -> Option<tokio::sync::OwnedSemaphorePermit> {
-        match self.queue_semaphore.clone().try_acquire_owned() {
-            Ok(p) => Some(p),
-            Err(_) => {
+        match self.queue.try_acquire() {
+            Some(p) => Some(p),
+            None => {
                 let action_title = if action_name == "rollback" { "Rollback" } else { "Deployment" };
                 self.logs.add(
                     Some(project_id),
@@ -405,13 +485,13 @@ impl Deployer {
                     action_name,
                     "info",
                     &format!(
-                        "{} #{} queued — waiting for current active deployment to finish (1-at-a-time concurrency limit)",
-                        action_title, dep_id
+                        "{} #{} queued — waiting for a running deployment to finish (this server runs {} at a time)",
+                        action_title, dep_id, self.queue.limit()
                     ),
                 );
-                match self.queue_semaphore.clone().acquire_owned().await {
-                    Ok(p) => Some(p),
-                    Err(_) => {
+                match self.queue.acquire().await {
+                    Some(p) => Some(p),
+                    None => {
                         self.finish_deployment(dep_id, "failed", Some("Deployment queue closed")).await;
                         None
                     }

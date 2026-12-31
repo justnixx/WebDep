@@ -1224,6 +1224,27 @@ impl ClusterManager {
         }
     }
 
+    /// Ends deployments a remote node can no longer report on. A node sends its progress over the
+    /// connection the deployment was started on, so once it connects again (network drop, restart)
+    /// the older ones would stay "running" and keep their apps locked.
+    pub async fn fail_lost_deployments(&self, node_id: i64) {
+        let lost = sqlx::query_scalar::<_, i64>(
+            "UPDATE deployments SET status = 'failed', stage = 'failed', finished_at = $2,
+                    error = 'The connection to this server was lost during the deployment, so its result is unknown. Deploy again.'
+             WHERE status IN ('pending', 'running', 'in_progress', 'queued')
+               AND project_id IN (SELECT id FROM projects WHERE node_id = $1)
+             RETURNING id",
+        )
+        .bind(node_id)
+        .bind(crate::db::now())
+        .fetch_all(&self.db)
+        .await
+        .unwrap_or_default();
+        if !lost.is_empty() {
+            tracing::warn!("Node #{node_id} reconnected: marked deployments {lost:?} as failed");
+        }
+    }
+
     pub async fn apply_remote_deploy_update(
         &self,
         node_id: i64,

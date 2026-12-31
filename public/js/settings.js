@@ -177,6 +177,8 @@ export async function loadSettingsView() {
       if (stepTo) stepTo.value = s.step_timeout_s || 900;
       const depTo = document.getElementById('setting-deploy-timeout');
       if (depTo) depTo.value = s.deploy_timeout_s || 1800;
+      const concurrency = document.getElementById('setting-deploy-concurrency');
+      if (concurrency) concurrency.value = s.deploy_concurrency || 1;
     }
 
     // Users list
@@ -193,6 +195,7 @@ document.getElementById('settings-form')?.addEventListener('submit', async (e) =
     default_retention: Number(document.getElementById('setting-default-retention')?.value) || 10,
     step_timeout_s: Number(document.getElementById('setting-step-timeout')?.value) || 900,
     deploy_timeout_s: Number(document.getElementById('setting-deploy-timeout')?.value) || 1800,
+    deploy_concurrency: Number(document.getElementById('setting-deploy-concurrency')?.value) || 1,
   };
 
   try {

@@ -79,7 +79,9 @@ pub struct NodeExecState {
     pub stop_seq: Arc<Mutex<HashMap<i64, u64>>>,
     pub maintenance_shutdowns: Arc<Mutex<HashMap<i64, oneshot::Sender<()>>>>,
     pub env_cache: RwLock<HashMap<i64, HashMap<String, String>>>,
-    pub deploy_queue: Arc<tokio::sync::Semaphore>,
+    pub deploy_queue: crate::deployer::queue::DeployQueue,
+    /// One deployment per app, even when the queue runs several at once.
+    deploy_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     pub monitor: Arc<Monitor>,
     pub manifest: RwLock<NodeStateManifest>,
     pub p2p_port: AtomicU16,
@@ -95,7 +97,8 @@ impl NodeExecState {
             stop_seq: Arc::new(Mutex::new(HashMap::new())),
             maintenance_shutdowns: Arc::new(Mutex::new(HashMap::new())),
             env_cache: RwLock::new(HashMap::new()),
-            deploy_queue: Arc::new(tokio::sync::Semaphore::new(1)),
+            deploy_queue: crate::deployer::queue::DeployQueue::default(),
+            deploy_locks: Mutex::new(HashMap::new()),
             monitor: Arc::new(Monitor::new()),
             manifest: RwLock::new(manifest),
             p2p_port: AtomicU16::new(0),
@@ -150,6 +153,15 @@ impl NodeExecState {
         map.entry(project_id)
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
             .clone()
+    }
+
+    /// Waits for the app's previous deployment, then for a place in the queue. In that order, so a
+    /// waiting app doesn't take a place another app could use.
+    async fn deploy_turn(&self, project_id: i64) -> Option<(tokio::sync::OwnedMutexGuard<()>, tokio::sync::OwnedSemaphorePermit)> {
+        let lock = self.deploy_locks.lock().unwrap().entry(project_id).or_default().clone();
+        let app = lock.lock_owned().await;
+        let slot = self.deploy_queue.acquire().await?;
+        Some((app, slot))
     }
 
     fn get_stop_seq(&self, project_id: i64) -> u64 {
@@ -562,13 +574,21 @@ async fn run_remote_deploy_task(
     ctx: RemoteContextPayload,
     ws_tx: mpsc::UnboundedSender<ClusterWsMessage>,
 ) {
+    let Some(_turn) = exec.deploy_turn(p.id).await else { return };
+    remote_deploy(exec, p, dep_id, requested_sha, ctx, ws_tx).await;
+}
+
+/// The deployment itself. The caller holds the app's turn in the deploy queue.
+async fn remote_deploy(
+    exec: Arc<NodeExecState>,
+    p: Project,
+    dep_id: i64,
+    requested_sha: Option<String>,
+    ctx: RemoteContextPayload,
+    ws_tx: mpsc::UnboundedSender<ClusterWsMessage>,
+) {
     let emit_state = |upd: DeployStateUpdate| {
         let _ = ws_tx.send(ClusterWsMessage::DeployStateUpdate { update: upd });
-    };
-
-    let _permit = match exec.deploy_queue.clone().acquire_owned().await {
-        Ok(p) => p,
-        Err(_) => return,
     };
 
     apply_and_cache_context(&exec, &p, ctx.clone()).await;
@@ -934,15 +954,14 @@ async fn run_remote_rollback_task(
         let _ = ws_tx.send(ClusterWsMessage::DeployStateUpdate { update: upd });
     };
 
-    let _permit = match exec.deploy_queue.clone().acquire_owned().await {
-        Ok(p) => p,
-        Err(_) => return,
-    };
+    let Some(_turn) = exec.deploy_turn(p.id).await else { return };
 
     apply_and_cache_context(&exec, &p, ctx.clone()).await;
     let release_dir = PathBuf::from(&target_release_dir);
     if !release_dir.exists() {
-        run_remote_deploy_task(exec, p, dep_id, Some(target_sha), ctx, ws_tx).await;
+        // This task already holds the turn: waiting for another one would never end.
+        let sha = Some(target_sha).filter(|s| !s.trim().is_empty());
+        remote_deploy(exec, p, dep_id, sha, ctx, ws_tx).await;
         return;
     }
 
@@ -1173,6 +1192,9 @@ pub async fn execute_rpc(
             }
         }
         "project.deploy" => {
+            if let Some(limit) = params["concurrency"].as_u64() {
+                exec.deploy_queue.set_limit(limit as usize);
+            }
             let Ok(p) = serde_json::from_value::<Project>(params["project"].clone()) else {
                 return err_resp(req_id, 400, "Invalid project payload");
             };
@@ -1187,6 +1209,9 @@ pub async fn execute_rpc(
             ok_resp(req_id, json!({ "queued": true, "deploymentId": dep_id }))
         }
         "project.rollback" => {
+            if let Some(limit) = params["concurrency"].as_u64() {
+                exec.deploy_queue.set_limit(limit as usize);
+            }
             let Ok(p) = serde_json::from_value::<Project>(params["project"].clone()) else {
                 return err_resp(req_id, 400, "Invalid project payload");
             };
@@ -3239,6 +3264,28 @@ mod tests {
             workloads,
             updated_at: 0,
         }
+    }
+
+    #[tokio::test]
+    async fn rolling_back_to_a_missing_release_deploys_instead_of_blocking_the_queue() {
+        let data_dir = temp_dir("webdep-rollback-gone");
+        let exec = Arc::new(NodeExecState::new(data_dir.clone(), test_manifest(Vec::new())));
+        let mut p = dummy_project(7, "gone", &data_dir.join("sites/gone"));
+        p.repo_url = data_dir.join("no-such-repo").to_string_lossy().to_string();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let task = run_remote_rollback_task(
+            exec.clone(), p, 1, 1, String::new(), String::new(), RemoteContextPayload::default(), tx,
+        );
+        tokio::time::timeout(Duration::from_secs(30), task).await.expect("the rollback must end");
+        let mut ended = false;
+        while let Ok(msg) = rx.try_recv() {
+            if let ClusterWsMessage::DeployStateUpdate { update } = msg {
+                ended |= update.status.is_some();
+            }
+        }
+        assert!(ended, "the panel is told how it ended");
+        assert!(exec.deploy_queue.try_acquire().is_some(), "the queue is free");
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 
     #[tokio::test]

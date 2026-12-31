@@ -2130,6 +2130,11 @@
                     <input type="number" id="setting-deploy-timeout" class="form-control" required min="60">
                     <small style="font-size: 11px; color: var(--text-dim);">Whole deploy</small>
                   </div>
+                  <div class="form-group" style="margin-bottom: 0;">
+                    <label class="form-label" for="setting-deploy-concurrency">Deploys at the same time</label>
+                    <input type="number" id="setting-deploy-concurrency" class="form-control" required min="1" max="3">
+                    <small style="font-size: 11px; color: var(--text-dim);">Per server. Use 2 or 3 only with 4 GB RAM or more</small>
+                  </div>
                 </div>
 
                 <div class="project-card-actions" style="justify-content: space-between;">

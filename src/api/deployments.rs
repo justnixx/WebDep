@@ -7,10 +7,166 @@ use serde::{Deserialize, Serialize};
 
 use super::common::*;
 use super::projects::copy_backup_files;
+use crate::deployer::StartError;
+use crate::projects::Project;
 
 #[derive(Deserialize, Default)]
 pub(crate) struct DeployPayload {
     sha: Option<String>,
+}
+
+/// Creates the app's next deployment. Refused while the app is being deployed, rolled back or
+/// restored, whoever or whatever asks.
+async fn claim_deployment(
+    state: &AppState,
+    p: &Project,
+    kind: &str,
+    actor: &str,
+    trigger: &str,
+) -> Result<i64, (StatusCode, String)> {
+    if crate::backups::is_restoring(state.cluster.data_dir(), p.id) {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("'{}' is being restored from a backup. Wait for the restore to finish.", p.name),
+        ));
+    }
+    state.deployer.try_create_deployment(p, kind, actor, trigger).await.map_err(|e| match e {
+        StartError::Busy => (StatusCode::CONFLICT, format!("Deployment already in progress for '{}'", p.name)),
+        StartError::NotSaved => (StatusCode::INTERNAL_SERVER_ERROR, "Couldn't save the deployment. Try again.".to_string()),
+    })
+}
+
+/// Sends a deployment to the server the app runs on. A failed send ends the deployment, so the app
+/// is free for the next one.
+async fn send_to_node(
+    state: &AppState,
+    node_id: i64,
+    dep_id: i64,
+    op: &str,
+    mut params: serde_json::Value,
+) -> Result<(), (StatusCode, String)> {
+    params["deploymentId"] = dep_id.into();
+    params["concurrency"] = crate::deployer::queue::configured_concurrency(&state.db).await.into();
+    let sent = state.cluster.call_node(node_id, op, params, std::time::Duration::from_secs(20)).await;
+    if let Err(err) = sent {
+        state.deployer.finish_deployment(dep_id, "failed", Some(&err.1)).await;
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Starts a deployment on whichever server the app runs on. Every way to deploy goes through here.
+pub(crate) async fn start_deploy(
+    state: &AppState,
+    p: &Project,
+    actor: &str,
+    trigger: &str,
+    sha: Option<&str>,
+) -> Result<i64, (StatusCode, String)> {
+    let node = state
+        .cluster
+        .should_proxy_to_node(p.node_id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    // create_deployment() records the audit entry.
+    let dep_id = claim_deployment(state, p, "deploy", actor, trigger).await?;
+    if let Some(sha) = sha {
+        let _ = sqlx::query("UPDATE deployments SET sha = $1 WHERE id = $2")
+            .bind(sha)
+            .bind(dep_id)
+            .execute(&state.db)
+            .await;
+    }
+    if let Some(node_id) = node {
+        let context = state.cluster.build_remote_context(&state.projects, p.id).await;
+        let params = serde_json::json!({ "project": p, "sha": sha, "context": context });
+        send_to_node(state, node_id, dep_id, "project.deploy", params).await?;
+    } else {
+        trigger_background_deploy(state.deployer.clone(), p.id, dep_id);
+    }
+    Ok(dep_id)
+}
+
+/// Starts a rollback to `release_id` on whichever server the app runs on.
+pub(crate) async fn start_rollback(
+    state: &AppState,
+    p: &Project,
+    actor: &str,
+    trigger: &str,
+    release_id: i64,
+) -> Result<i64, (StatusCode, String)> {
+    let node = state
+        .cluster
+        .should_proxy_to_node(p.node_id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let dep_id = claim_deployment(state, p, "rollback", actor, trigger).await?;
+    if let Some(node_id) = node {
+        let release: Option<(String, String)> =
+            sqlx::query_as("SELECT dir, sha FROM releases WHERE id = $1 AND project_id = $2")
+                .bind(release_id)
+                .bind(p.id)
+                .fetch_optional(&state.db)
+                .await
+                .ok()
+                .flatten();
+        let (dir, sha) = release.unwrap_or_default();
+        let context = state.cluster.build_remote_context(&state.projects, p.id).await;
+        let params = serde_json::json!({
+            "project": p,
+            "releaseId": release_id,
+            "releaseDir": dir,
+            "sha": sha,
+            "context": context,
+        });
+        send_to_node(state, node_id, dep_id, "project.rollback", params).await?;
+    } else {
+        let (deployer, project_id) = (state.deployer.clone(), p.id);
+        tokio::spawn(async move {
+            deployer.run_rollback(project_id, dep_id, release_id).await;
+        });
+    }
+    Ok(dep_id)
+}
+
+/// Deploys a GitHub push. While the app is busy the push waits instead (`Ok(None)`): one follow-up
+/// deployment fetches the newest commit, however many pushes arrived in the meantime.
+pub(crate) async fn deploy_push(state: &AppState, p: &Project) -> Result<Option<i64>, (StatusCode, String)> {
+    match start_deploy(state, p, "github-webhook", "webhook", None).await {
+        Ok(id) => Ok(Some(id)),
+        Err((StatusCode::CONFLICT, _)) => {
+            if state.deployer.begin_waiting_push(p.id) {
+                tokio::spawn(deploy_push_when_free(state.clone(), p.id));
+            }
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+async fn deploy_push_when_free(state: AppState, project_id: i64) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        if state.deployer.has_active_deployment(project_id).await {
+            continue;
+        }
+        // From here on a new push must not count on this one any more.
+        state.deployer.end_waiting_push(project_id);
+        // The app may have been deleted, moved, or set to manual deploys while waiting.
+        let Ok(Some(p)) = state.projects.get(project_id).await else { return };
+        if !p.auto_deploy {
+            return;
+        }
+        match start_deploy(&state, &p, "github-webhook", "webhook", None).await {
+            Ok(_) => return,
+            Err((StatusCode::CONFLICT, _)) if state.deployer.begin_waiting_push(project_id) => {}
+            Err((StatusCode::CONFLICT, _)) => return,
+            Err((_, e)) => {
+                state.logs.add(Some(project_id), None, "github", "error", &format!("Couldn't deploy the waiting GitHub push: {e}"));
+                return;
+            }
+        }
+    }
 }
 
 pub(crate) async fn deploy_project_handler(
@@ -21,67 +177,13 @@ pub(crate) async fn deploy_project_handler(
 ) -> Result<Json<ActionResponse>, (StatusCode, String)> {
     let (actor, p) = get_authorized_project(&state, &headers, "deploy", id).await?;
 
-    if crate::backups::is_restoring(state.cluster.data_dir(), p.id) {
-        return Err((
-            StatusCode::CONFLICT,
-            format!("'{}' is being restored from a backup. Wait for the restore to finish.", p.name),
-        ));
-    }
-    if state.deployer.has_active_deployment(p.id).await {
-        return Err((
-            StatusCode::CONFLICT,
-            format!("Deployment already in progress for '{}'", p.name),
-        ));
-    }
-
     let target_sha = serde_json::from_slice::<DeployPayload>(&body_bytes)
         .ok()
         .and_then(|b| b.sha)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let dep_id = state.deployer.create_deployment(&p, "deploy", &actor.username, "manual").await;
-    if let Some(ref sha) = target_sha {
-        let _ = sqlx::query("UPDATE deployments SET sha = $1 WHERE id = $2")
-            .bind(sha)
-            .bind(dep_id)
-            .execute(&state.db)
-            .await;
-    }
-    // create_deployment() already records the audit entry for this trigger.
-
-    if let Some(node_id) = state
-        .cluster
-        .should_proxy_to_node(p.node_id)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
-    {
-        let ctx = state.cluster.build_remote_context(&state.projects, p.id).await;
-        if let Err(err) = state
-            .cluster
-            .call_node(
-                node_id,
-                "project.deploy",
-                serde_json::json!({
-                    "project": &p,
-                    "deploymentId": dep_id,
-                    "sha": target_sha,
-                    "context": ctx,
-                }),
-                std::time::Duration::from_secs(20),
-            )
-            .await
-        {
-            state
-                .deployer
-                .finish_deployment(dep_id, "failed", Some(&err.1))
-                .await;
-            return Err(err);
-        }
-    } else {
-        trigger_background_deploy(state.deployer.clone(), p.id, dep_id);
-    }
-
+    let dep_id = start_deploy(&state, &p, &actor.username, "manual", target_sha.as_deref()).await?;
     Ok(Json(ActionResponse { deployment_id: dep_id }))
 }
 
@@ -99,57 +201,7 @@ pub(crate) async fn rollback_project_handler(
 ) -> Result<Json<ActionResponse>, (StatusCode, String)> {
     let (actor, p) = get_authorized_project(&state, &headers, "deploy", id).await?;
 
-    let dep_id = state.deployer.create_deployment(&p, "rollback", &actor.username, "manual").await;
-    let deployer = state.deployer.clone();
-    let target_rel = payload.release_id;
-    // create_deployment() already records the audit entry for this trigger.
-
-    if let Some(node_id) = state
-        .cluster
-        .should_proxy_to_node(p.node_id)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
-    {
-        let rel_row: Option<(String, String)> = sqlx::query_as(
-            "SELECT dir, sha FROM releases WHERE id = $1 AND project_id = $2",
-        )
-        .bind(target_rel)
-        .bind(p.id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten();
-        let (rel_dir, rel_sha) = rel_row.unwrap_or_default();
-        let ctx = state.cluster.build_remote_context(&state.projects, p.id).await;
-        if let Err(err) = state
-            .cluster
-            .call_node(
-                node_id,
-                "project.rollback",
-                serde_json::json!({
-                    "project": &p,
-                    "deploymentId": dep_id,
-                    "releaseId": target_rel,
-                    "releaseDir": rel_dir,
-                    "sha": rel_sha,
-                    "context": ctx,
-                }),
-                std::time::Duration::from_secs(20),
-            )
-            .await
-        {
-            state
-                .deployer
-                .finish_deployment(dep_id, "failed", Some(&err.1))
-                .await;
-            return Err(err);
-        }
-    } else {
-        tokio::spawn(async move {
-            deployer.run_rollback(p.id, dep_id, target_rel).await;
-        });
-    }
-
+    let dep_id = start_rollback(&state, &p, &actor.username, "manual", payload.release_id).await?;
     Ok(Json(ActionResponse { deployment_id: dep_id }))
 }
 
@@ -250,38 +302,7 @@ pub(crate) async fn create_release_handler(
         })))
     } else {
         // Trigger a new deployment which builds and creates a live release
-        let dep_id = state.deployer.create_deployment(&p, "deploy", &actor.username, "manual").await;
-        if let Some(node_id) = state
-            .cluster
-            .should_proxy_to_node(p.node_id)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
-        {
-            let ctx = state.cluster.build_remote_context(&state.projects, p.id).await;
-            if let Err(err) = state
-                .cluster
-                .call_node(
-                    node_id,
-                    "project.deploy",
-                    serde_json::json!({
-                        "project": &p,
-                        "deploymentId": dep_id,
-                        "sha": Option::<String>::None,
-                        "context": ctx,
-                    }),
-                    std::time::Duration::from_secs(20),
-                )
-                .await
-            {
-                state
-                    .deployer
-                    .finish_deployment(dep_id, "failed", Some(&err.1))
-                    .await;
-                return Err(err);
-            }
-        } else {
-            trigger_background_deploy(state.deployer.clone(), p.id, dep_id);
-        }
+        let dep_id = start_deploy(&state, &p, &actor.username, "manual", None).await?;
 
         Ok(Json(serde_json::json!({
             "ok": true,
@@ -470,4 +491,179 @@ pub(crate) async fn delete_release_handler(
     .await;
 
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cluster::models::ClusterWsMessage;
+    use std::path::Path;
+    use std::time::Duration;
+
+    async fn app(state: &AppState, name: &str, dir: &Path, build_cmd: &str, node_id: Option<i64>) -> Project {
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        std::fs::write(dir.join("app").join("index.html"), "hi").unwrap();
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO projects(name, slug, project_kind, repo_url, branch, deploy_dir, build_cmd, node_id, auto_deploy, created_at, updated_at)
+             VALUES($1, $1, 'website', 'local', 'main', $2, $3, $4, TRUE, 1, 1) RETURNING id",
+        )
+        .bind(name)
+        .bind(dir.to_string_lossy().to_string())
+        .bind(build_cmd)
+        .bind(node_id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        state.projects.get(id).await.unwrap().unwrap()
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("webdep-deploys-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    async fn count(state: &AppState, project_id: i64) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM deployments WHERE project_id = $1")
+            .bind(project_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap()
+    }
+
+    async fn remote_node(state: &AppState) -> i64 {
+        sqlx::query_scalar("INSERT INTO nodes(name, status, is_local, created_at, updated_at) VALUES('worker', 'online', FALSE, 1, 1) RETURNING id")
+            .fetch_one(&state.db)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn simultaneous_requests_start_one_deployment() {
+        let state = tests_state_helper().await;
+        let root = temp("same");
+        let p = app(&state, "same", &root, "", None).await;
+        let tries = (0..12).map(|i| {
+            let (state, p) = (state.clone(), p.clone());
+            tokio::spawn(async move {
+                let kind = if i % 2 == 0 { "deploy" } else { "rollback" };
+                state.deployer.try_create_deployment(&p, kind, "tester", "manual").await
+            })
+        });
+        let mut started = Vec::new();
+        for t in tries.collect::<Vec<_>>() {
+            match t.await.unwrap() {
+                Ok(id) => started.push(id),
+                Err(e) => assert_eq!(e, StartError::Busy),
+            }
+        }
+        assert_eq!(started.len(), 1);
+        assert_eq!(count(&state, p.id).await, 1);
+        for result in [
+            start_deploy(&state, &p, "tester", "manual", None).await,
+            start_rollback(&state, &p, "tester", "manual", 1).await,
+        ] {
+            assert_eq!(result.unwrap_err().0, StatusCode::CONFLICT);
+        }
+
+        state.deployer.finish_deployment(started[0], "failed", Some("done")).await;
+        assert!(state.deployer.try_create_deployment(&p, "deploy", "tester", "manual").await.is_ok(), "free again");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn pushes_during_a_deployment_become_one_follow_up() {
+        let state = tests_state_helper().await;
+        let root = temp("push");
+        let p = app(&state, "push", &root, "", None).await;
+        let running = state.deployer.try_create_deployment(&p, "deploy", "tester", "manual").await.unwrap();
+        for _ in 0..3 {
+            assert_eq!(deploy_push(&state, &p).await.unwrap(), None);
+        }
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        assert_eq!(count(&state, p.id).await, 1, "nothing starts while the first one runs");
+
+        state.deployer.finish_deployment(running, "success", None).await;
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        let triggers: Vec<String> = sqlx::query_scalar("SELECT trigger FROM deployments WHERE project_id = $1 ORDER BY id")
+            .bind(p.id)
+            .fetch_all(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(triggers, ["manual", "webhook"], "three pushes, one follow-up");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_push_deploys_on_the_server_the_app_runs_on() {
+        let state = tests_state_helper().await;
+        let root = temp("remote");
+        let node = remote_node(&state).await;
+        let p = app(&state, "remote", &root, "", Some(node)).await;
+
+        // Server unreachable: the push fails and the app is not left locked.
+        assert!(deploy_push(&state, &p).await.is_err());
+        assert!(!state.deployer.has_active_deployment(p.id).await);
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.cluster.register_peer_sender(node, tx).await;
+        let push = tokio::spawn({
+            let (state, p) = (state.clone(), p.clone());
+            async move { deploy_push(&state, &p).await }
+        });
+        let sent = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
+        let ClusterWsMessage::RpcRequest { req_id, op, params } = sent else { panic!("not a request") };
+        assert_eq!((op.as_str(), params["project"]["id"].as_i64()), ("project.deploy", Some(p.id)));
+        assert_eq!(params["concurrency"], 1);
+        state.cluster.resolve_rpc(&req_id, true, 200, serde_json::json!({}), None).await;
+        let dep_id = push.await.unwrap().unwrap().expect("started");
+        assert!(state.deployer.has_active_deployment(p.id).await);
+
+        // The node drops off and comes back: the lost deployment must not lock the app forever.
+        state.cluster.fail_lost_deployments(node).await;
+        assert_eq!(state.deployer.get_deployment(dep_id).await.unwrap().status, "failed");
+        assert!(!state.deployer.has_active_deployment(p.id).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Each build waits for the other one to begin, so both succeed only when they overlap.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_apps_build_together_when_the_setting_allows_it() {
+        for (limit, together) in [("2", true), ("1", false)] {
+            let state = tests_state_helper().await;
+            sqlx::query("INSERT INTO settings(key, value) VALUES('deploy_concurrency', $1) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+                .bind(limit)
+                .execute(&state.db)
+                .await
+                .unwrap();
+            state.deployer.reload_concurrency().await;
+            let root = temp(&format!("parallel-{limit}"));
+            let script = |me: &str, other: &str| {
+                let r = root.display();
+                format!("touch {r}/{me}; i=0; while [ $i -lt 30 ]; do [ -f {r}/{other} ] && sleep 1 && rm -f {r}/{me} && exit 0; i=$((i+1)); sleep 0.1; done; rm -f {r}/{me}; exit 1")
+            };
+            let a = app(&state, "a", &root.join("app-a"), &script("a", "b"), None).await;
+            let b = app(&state, "b", &root.join("app-b"), &script("b", "a"), None).await;
+            let ids = [
+                start_deploy(&state, &a, "tester", "manual", None).await.unwrap(),
+                start_deploy(&state, &b, "tester", "manual", None).await.unwrap(),
+            ];
+            for id in ids {
+                let mut dep = state.deployer.get_deployment(id).await.unwrap();
+                for _ in 0..300 {
+                    if dep.finished_at.is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    dep = state.deployer.get_deployment(id).await.unwrap();
+                }
+                assert!(dep.finished_at.is_some(), "deployment {id} never finished");
+                let build_failed = dep.error.unwrap_or_default().starts_with("Build failed");
+                assert_eq!(build_failed, !together, "limit {limit}");
+            }
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
 }
