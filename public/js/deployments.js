@@ -182,7 +182,7 @@ async function loadDatabaseOverviewSection(db) {
   } else {
     if (badge) { badge.textContent = 'Stopped'; badge.className = 'badge badge-danger'; }
   }
-  renderPipelineStages('main-pipeline-track', stage, stageStatus, null, DB_PIPELINE_STAGES);
+  renderPipelineStages('main-pipeline-track', stage, stageStatus, null, DB_PIPELINE_STAGES, `db:${db.id}`);
   if (isRunning) {
     const subs = document.getElementById('main-pipeline-track')?.querySelectorAll('.water-node-sub');
     if (subs && subs.length > 0) subs[subs.length - 1].textContent = 'Online';
@@ -266,6 +266,9 @@ async function loadDeploymentsView() {
   const p = getSelectedProject();
   const query = p ? `?project=${p.id}&limit=5` : '?limit=50';
   const tbody = document.getElementById('deployments-table-body');
+  const drawPipeline = (stage, status, depId = null) => {
+    renderPipelineStages('main-pipeline-track', stage, status, depId, undefined, p ? `project:${p.id}` : null);
+  };
 
   const isService = p && p.project_kind === 'service';
   const depTitle = document.getElementById('deployments-view-title');
@@ -297,7 +300,7 @@ async function loadDeploymentsView() {
         badge.textContent = `${kindLabel} (${stageLabel})`;
         badge.className = 'badge badge-warning';
       }
-      renderPipelineStages('main-pipeline-track', active.stage, active.status, active.id);
+      drawPipeline(active.stage, active.status, active.id);
 
       // Auto-poll while deployment is in flight so the UI updates live in real-time
       if (deploymentPollTimer) clearTimeout(deploymentPollTimer);
@@ -325,13 +328,13 @@ async function loadDeploymentsView() {
               badge.textContent = 'Finalizing deployment';
               badge.className = 'badge badge-warning';
             }
-            renderPipelineStages('main-pipeline-track', 'health_checking', 'success', latest.id);
+            drawPipeline('health_checking', 'success', latest.id);
           } else {
             if (badge) {
               badge.textContent = 'Deployed (live)';
               badge.className = 'badge badge-success';
             }
-            renderPipelineStages('main-pipeline-track', 'health_checking', 'success', latest.id);
+            drawPipeline('health_checking', 'success', latest.id);
           }
         } else if (latest.status === 'failed') {
           if (badge) {
@@ -339,26 +342,26 @@ async function loadDeploymentsView() {
             badge.textContent = `Failed (${stageLabel})`;
             badge.className = 'badge badge-danger';
           }
-          renderPipelineStages('main-pipeline-track', latest.stage, 'failed', latest.id);
+          drawPipeline(latest.stage, 'failed', latest.id);
         } else {
           if (badge) {
             badge.textContent = 'Idle';
             badge.className = 'badge badge-neutral';
           }
-          renderPipelineStages('main-pipeline-track', 'idle', 'idle');
+          drawPipeline('idle', 'idle');
         }
       } else if (p && p.app_status === 'running') {
         if (badge) {
           badge.textContent = 'Online (live)';
           badge.className = 'badge badge-success';
         }
-        renderPipelineStages('main-pipeline-track', 'health_checking', 'success', null);
+        drawPipeline('health_checking', 'success', null);
       } else {
         if (badge) {
           badge.textContent = 'Idle';
           badge.className = 'badge badge-neutral';
         }
-        renderPipelineStages('main-pipeline-track', 'idle', 'idle');
+        drawPipeline('idle', 'idle');
       }
     }
 
@@ -435,7 +438,10 @@ function renderDeploymentRow(d, isOverview = false) {
 
 // Deploy button trigger
 async function deployProject(projectId, sha = null) {
-  const p = state.projects.find((x) => x.id === projectId) || getSelectedProject();
+  // Never fall back to another app when this one isn't in the list yet: that deployed the wrong app.
+  const p = projectId
+    ? state.projects.find((x) => x.id === Number(projectId)) || { id: Number(projectId), name: `app #${projectId}` }
+    : getSelectedProject();
   if (!p) return;
 
   const btns = document.querySelectorAll(`button[onclick*="deployProject(${p.id})"]`);
@@ -443,7 +449,7 @@ async function deployProject(projectId, sha = null) {
     setButtonBusy(b, 'Deploying');
   });
 
-  resetWaterPipeline('main-pipeline-track');
+  resetWaterPipeline('main-pipeline-track', `project:${p.id}`);
   const badge = document.getElementById('pipeline-status-badge');
   if (badge) {
     badge.textContent = 'Starting deployment';

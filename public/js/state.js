@@ -54,6 +54,14 @@ function setHtmlIfChanged(el, html) {
   el.innerHTML = html;
 }
 
+/**
+ * Call after changing something inside a list by hand (a "Starting" button, a status badge), so the
+ * next setHtmlIfChanged draws it again even when its content equals the last draw.
+ */
+function forgetRenderedHtml(el) {
+  for (let node = el; node; node = node.parentElement) delete node._lastHtml;
+}
+
 function paginateAndRender(items, pageKey, paginationElId, renderPageFn) {
   const list = Array.isArray(items) ? items : [];
   const total = list.length;
@@ -935,6 +943,7 @@ export {
   PAGE_SIZE,
   state,
   setHtmlIfChanged,
+  forgetRenderedHtml,
   matchesNodeFilter,
   getNodeDisplayName,
   nodeLabel,

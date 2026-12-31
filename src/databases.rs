@@ -633,6 +633,45 @@ impl Databases {
         Ok(())
     }
 
+    /// After the panel starts: starts this server's databases that should be running but aren't,
+    /// such as after a reboot. Returns how many statuses may have changed.
+    pub async fn resume_after_restart(&self, local_node_ids: &[i64]) -> usize {
+        let list = self.query_databases(None, false).await.unwrap_or_default();
+        let mut changed = 0;
+        for rec in list
+            .into_iter()
+            .filter(|d| d.status == "running" && d.node_id.is_none_or(|n| local_node_ids.contains(&n)))
+        {
+            let db_dir = PathBuf::from(&rec.data_dir);
+            if engine_pid(&rec.engine, &db_dir, rec.port).await.is_some() {
+                continue;
+            }
+            changed += 1;
+            // Starting without data would create an empty database in its place, for example while
+            // the disk that holds it isn't mounted.
+            let result = if has_data(&rec.engine, &db_dir) {
+                self.start(rec.id).await
+            } else {
+                Err(format!("its data was not found in {}", db_dir.display()))
+            };
+            let (level, msg) = match result {
+                Ok(()) => ("info", format!("Started database '{}' again after the panel started", rec.name)),
+                // Someone may have started it from the page meanwhile.
+                Err(_) if engine_pid(&rec.engine, &db_dir, rec.port).await.is_some() => continue,
+                Err(e) => {
+                    let _ = sqlx::query("UPDATE databases SET status = 'error', updated_at = $1 WHERE id = $2 AND status = 'running'")
+                        .bind(now())
+                        .bind(rec.id)
+                        .execute(&self.db)
+                        .await;
+                    ("error", format!("Could not start database '{}' after the panel started: {e}", rec.name))
+                }
+            };
+            self.logs.add(None, None, "database", level, &msg);
+        }
+        changed
+    }
+
     pub async fn stop(&self, id: i64) -> Result<(), String> {
         let db_rec = self.get(id).await?.ok_or_else(|| "Database not found".to_string())?;
         if let Some((cluster, nid)) = self.remote_node(db_rec.node_id).await {
@@ -1145,6 +1184,15 @@ fn is_new_cluster(data_dir: &Path) -> bool {
     )
 }
 
+/// Whether a database folder already holds data (as opposed to one that still has to be created).
+fn has_data(engine: &str, db_dir: &Path) -> bool {
+    let data_dir = db_dir.join("data");
+    match Engine::from_db(engine) {
+        Engine::Postgres => data_dir.join("PG_VERSION").is_file(),
+        _ => std::fs::read_dir(&data_dir).is_ok_and(|mut entries| entries.next().is_some()),
+    }
+}
+
 async fn rotate_pg_log(log_file: &Path) {
     if let Ok(meta) = tokio::fs::metadata(log_file).await {
         if meta.len() > 0 {
@@ -1216,6 +1264,39 @@ mod tests {
         assert!(is_new_cluster(&tmp));
         std::fs::write(tmp.join("PG_VERSION"), "18\n").unwrap();
         assert!(!is_new_cluster(&tmp));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn after_a_restart_a_database_without_its_data_is_never_recreated_empty() {
+        let tmp = std::env::temp_dir().join(format!("webdep-db-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let db = crate::pg_control::test_db::isolated_pool().await;
+        let vault = Arc::new(crate::vault::Vault::new(&tmp).unwrap());
+        let databases = Databases::new(db.clone(), vault, crate::logs::Logs::new(db.clone()), &tmp);
+        let mut ids = Vec::new();
+        for (name, status) in [("gone", "running"), ("off", "stopped")] {
+            let dir = tmp.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO databases (name, engine, db_name, db_user, db_password, port, status, data_dir, created_at, updated_at) \
+                 VALUES ($1, 'postgres', 'app', 'app', '', $2, $3, $4, 1, 1) RETURNING id",
+            )
+            .bind(name)
+            .bind(if name == "gone" { 1 } else { 2 })
+            .bind(status)
+            .bind(dir.to_string_lossy().to_string())
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+
+        assert_eq!(databases.resume_after_restart(&[]).await, 1);
+        assert_eq!(databases.get(ids[0]).await.unwrap().unwrap().status, "error");
+        assert!(!tmp.join("gone").join("data").exists(), "no new empty database may be created");
+        assert_eq!(databases.get(ids[1]).await.unwrap().unwrap().status, "stopped", "a stopped database stays stopped");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

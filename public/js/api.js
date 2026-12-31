@@ -28,6 +28,7 @@ async function networkFetch(path, options = {}) {
   const timeoutId = setTimeout(() => controller.abort(), fetchOpts.timeoutMs || 15000);
 
   let res;
+  let data;
   try {
     res = await fetch(path, {
       credentials: 'same-origin',
@@ -35,6 +36,9 @@ async function networkFetch(path, options = {}) {
       ...fetchOpts,
       headers,
     });
+    // Read inside the time limit: an answer cut off halfway must not hold up later refreshes.
+    const isJson = (res.headers.get('content-type') || '').includes('application/json');
+    data = isJson ? await res.json() : await res.text();
   } catch (err) {
     if (err.name !== 'AbortError') throw err;
     throw new Error('The server took too long to answer. The change may still be running; reload in a moment.');
@@ -55,14 +59,6 @@ async function networkFetch(path, options = {}) {
       showLogin();
     }
     throw new Error('Session expired. Please log in again.');
-  }
-
-  const contentType = res.headers.get('content-type') || '';
-  let data;
-  if (contentType.includes('application/json')) {
-    data = await res.json();
-  } else {
-    data = await res.text();
   }
 
   if (!res.ok) {

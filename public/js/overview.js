@@ -827,14 +827,14 @@ async function loadOverview() {
       setElText(els.actName, active.project.name);
       const kindRaw = active.active.kind || 'deploy';
       setElText(els.actKind, kindRaw.charAt(0).toUpperCase() + kindRaw.slice(1).toLowerCase());
-      renderPipelineStages('overview-pipeline-track', active.active.stage, active.active.status, active.active.id);
+      renderPipelineStages('overview-pipeline-track', active.active.stage, active.active.status, active.active.id, undefined, `project:${active.project.id}`);
     } else if (pOverview && pOverview.isLooping && pOverview.currentProgress < 6.95) {
       if (actBox) {
         if (actBox.style.display !== 'block') actBox.style.display = 'block';
         if (wasActBoxHidden) animateSectionShow(actBox);
       }
       setElText(els.actKind, 'Deployed');
-      renderPipelineStages('overview-pipeline-track', 'health_checking', 'success', pOverview.lastDeploymentId);
+      renderPipelineStages('overview-pipeline-track', 'health_checking', 'success', pOverview.lastDeploymentId, undefined, pOverview.owner);
     } else if (actBox && actBox.style.display !== 'none') {
       actBox.style.display = 'none';
     }

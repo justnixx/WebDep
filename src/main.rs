@@ -224,6 +224,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let cache = Arc::new(AppCache::new());
     let caddy = Arc::new(Caddy::new(&config.data_dir));
     let runtime = Arc::new(Runtime::new(db.clone(), (*logs).clone()));
+    runtime.attach_cache(cache.clone());
+    // Held until the apps that were running are back (see the resume task below).
+    let resume_guard = runtime.begin_resume();
     runtime.start_background_monitor_with_restarts(Some(projects.clone()));
     let deployer = Arc::new(
         Deployer::new(
@@ -338,6 +341,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let resume_db = db.clone();
         let resume_runtime = runtime.clone();
         let resume_logs = logs.clone();
+        let resume_databases = databases.clone();
+        let resume_cache = cache.clone();
         let platform_port = config.port;
         // A panel that listens only on localhost sits behind a reverse proxy on its own domain
         // (HTTPS through Caddy): opening its port would only expose the unencrypted address, so
@@ -345,6 +350,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let panel_local_only = config.host.trim().parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
             || config.host.trim().eq_ignore_ascii_case("localhost");
         tokio::spawn(async move {
+            let _resuming = resume_guard;
             resume_runtime.allow_firewall_port(80, None);
             resume_runtime.allow_firewall_port(443, None);
             if panel_local_only {
@@ -364,6 +370,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .fetch_all(&resume_db)
                 .await
                 .unwrap_or_default();
+            // Databases first: apps connect to them as they start.
+            if resume_databases.resume_after_restart(&local_node_ids).await > 0 {
+                resume_cache.invalidate_all();
+            }
             if let Ok(list) = resume_projects.list().await {
                 for p in list.into_iter().filter(|p| p.node_id.is_none_or(|n| local_node_ids.contains(&n))) {
                     let _ = resume_runtime.ensure_container(&p).await;
