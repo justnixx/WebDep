@@ -1414,27 +1414,6 @@ impl ClusterManager {
             .await;
         }
 
-        if let (Some(sz), Some(ref rdir)) = (upd.backup_size_bytes, &upd.release_dir) {
-            if let Some(rid) = resolved_release_id {
-                let note = upd
-                    .backup_note
-                    .clone()
-                    .unwrap_or_else(|| format!("Auto-snapshot for Release #{rid}"));
-                let _ = sqlx::query(
-                    "INSERT INTO backups(project_id, release_id, path, size_bytes, note, created_at)
-                     VALUES($1, $2, $3, $4, $5, $6)",
-                )
-                .bind(upd.project_id)
-                .bind(rid)
-                .bind(rdir)
-                .bind(sz)
-                .bind(&note)
-                .bind(now)
-                .execute(&self.db)
-                .await;
-            }
-        }
-
         if let Some(ref status) = upd.status {
             if status == "success" || status == "failed" {
                 let stage_val = if status == "success" { "completed" } else { "failed" };

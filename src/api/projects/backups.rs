@@ -198,7 +198,7 @@ pub(crate) async fn create_backup_handler(
         return create_archive_backup(&state, &actor, &p, note, kind, &payload.ignore, remote_nid).await;
     }
 
-    let (mut total_size, backup_path_str, release_files_dir) = if let Some(nid) = remote_nid {
+    let (mut total_size, backup_path_str) = if let Some(nid) = remote_nid {
         let raw_env = state.projects.export_raw_env(id).await.unwrap_or_default();
         let res = state
             .cluster
@@ -211,8 +211,7 @@ pub(crate) async fn create_backup_handler(
             .await?;
         let sz = res["size"].as_u64().unwrap_or(0);
         let b_path = res["backupPath"].as_str().unwrap_or("").to_string();
-        let rel_dir = res["releaseFilesDir"].as_str().unwrap_or(&b_path).to_string();
-        (sz, b_path, rel_dir)
+        (sz, b_path)
     } else {
         let base_dir = std::path::PathBuf::from(&p.deploy_dir);
         let backup_dir = base_dir.join("backups").join(format!("backup-{}", ts));
@@ -248,13 +247,7 @@ pub(crate) async fn create_backup_handler(
             }
         }
 
-        let b_str = backup_dir.to_string_lossy().to_string();
-        let rel_dir = if backup_dir.join("files").exists() {
-            backup_dir.join("files").to_string_lossy().to_string()
-        } else {
-            b_str.clone()
-        };
-        (total_size, b_str, rel_dir)
+        (total_size, backup_dir.to_string_lossy().to_string())
     };
 
     let mut storage_mode = "local".to_string();
@@ -308,30 +301,11 @@ pub(crate) async fn create_backup_handler(
         total_size = 4096;
     }
 
-    // Also register an immutable release in `releases` so it appears in Releases & Rollbacks tabs!
-    let sha = p.deployed_sha.clone().unwrap_or_else(|| format!("{:x}", ts));
-    let short_sha = sha[..7.min(sha.len())].to_string();
-
-    let rel_id_opt = insert_success_release(
-        &state.db,
-        id,
-        &sha,
-        &short_sha,
-        &format!("Snapshot: {}", note),
-        &actor.username,
-        &release_files_dir,
-        ts,
-    )
-    .await
-    .ok();
-    let rel_id = rel_id_opt.unwrap_or(0);
-
     let backup_id: i64 = sqlx::query_scalar(
-        "INSERT INTO backups(project_id, release_id, kind, path, size_bytes, note, storage_mode, core_backup_path, source_node_id, created_at) \
+        "INSERT INTO backups(project_id, kind, path, size_bytes, note, storage_mode, core_backup_path, source_node_id, created_at, created_by) \
          VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
     )
     .bind(id)
-    .bind(rel_id_opt)
     .bind(&kind)
     .bind(&backup_path_str)
     .bind(total_size as i64)
@@ -340,6 +314,7 @@ pub(crate) async fn create_backup_handler(
     .bind(&core_backup_path)
     .bind(source_node_id)
     .bind(ts)
+    .bind(&actor.username)
     .fetch_one(&state.db)
     .await
     .map_err(|e| crate::api::common::internal_err(&e))?;
@@ -352,15 +327,14 @@ pub(crate) async fn create_backup_handler(
         "backup",
         "info",
         &format!(
-            "Created {} {} backup #{} / Release #{} ({})",
-            storage_mode, kind, backup_id, rel_id, note
+            "Created {} {} backup #{} ({})",
+            storage_mode, kind, backup_id, note
         ),
     );
 
     Ok(Json(serde_json::json!({
         "ok": true,
         "backupId": backup_id,
-        "releaseId": rel_id,
         "size": total_size,
         "storageMode": storage_mode,
         "coreBackupPath": core_backup_path,

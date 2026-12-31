@@ -110,7 +110,9 @@ async fn resume_running_workloads_on_node(state: &AppState, node_id: i64) {
     let Ok(projects) = state.projects.list_for_node(node_id).await else {
         return;
     };
-    for p in projects.into_iter().filter(|p| p.app_status == "running") {
+    let running = projects.into_iter().filter(|p| p.app_status == "running");
+    // Several at once, so one slow app doesn't keep the others offline.
+    futures_util::StreamExt::for_each_concurrent(futures_util::stream::iter(running), 4, |p| async move {
         let ctx = state.cluster.build_remote_context(&state.projects, p.id).await;
         match state
             .cluster
@@ -143,7 +145,8 @@ async fn resume_running_workloads_on_node(state: &AppState, node_id: i64) {
                 );
             }
         }
-    }
+    })
+    .await;
 }
 
 fn redact_node_network_details(n: &mut ClusterNode) {

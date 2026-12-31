@@ -175,11 +175,11 @@ export async function loadSettingsView() {
       const defRet = document.getElementById('setting-default-retention');
       if (defRet) defRet.value = s.default_retention || 10;
       const stepTo = document.getElementById('setting-step-timeout');
-      if (stepTo) stepTo.value = s.step_timeout_s || 900;
+      if (stepTo) stepTo.value = s.step_timeout_s || 7200;
       const depTo = document.getElementById('setting-deploy-timeout');
-      if (depTo) depTo.value = s.deploy_timeout_s || 1800;
+      if (depTo) depTo.value = s.deploy_timeout_s || 14400;
       const concurrency = document.getElementById('setting-deploy-concurrency');
-      if (concurrency) concurrency.value = s.deploy_concurrency || 1;
+      if (concurrency) concurrency.value = Number(s.deploy_concurrency) || 0;
     }
 
     // Users list
@@ -194,9 +194,9 @@ document.getElementById('settings-form')?.addEventListener('submit', async (e) =
   const payload = {
     min_free_mb: Number(document.getElementById('setting-min-free-mb')?.value) || 500,
     default_retention: Number(document.getElementById('setting-default-retention')?.value) || 10,
-    step_timeout_s: Number(document.getElementById('setting-step-timeout')?.value) || 900,
-    deploy_timeout_s: Number(document.getElementById('setting-deploy-timeout')?.value) || 1800,
-    deploy_concurrency: Number(document.getElementById('setting-deploy-concurrency')?.value) || 1,
+    step_timeout_s: Number(document.getElementById('setting-step-timeout')?.value) || 7200,
+    deploy_timeout_s: Number(document.getElementById('setting-deploy-timeout')?.value) || 14400,
+    deploy_concurrency: Number(document.getElementById('setting-deploy-concurrency')?.value) || 0,
   };
 
   try {

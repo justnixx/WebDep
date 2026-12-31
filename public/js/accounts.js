@@ -1327,10 +1327,21 @@ async function loadAccessView() {
   }
   const title = byId('access-view-title');
   if (title) title.textContent = `${app.name}: permissions`;
+  // Never leave another app's people on screen under this app's name.
+  const key = `${app.scope}:${app.id}`;
+  if (body.dataset.app !== key) {
+    body.dataset.app = key;
+    body.innerHTML = '<p class="acct-muted">Loading permissions</p>';
+  }
+  const isOpen = () => {
+    const now = currentApp();
+    return now && `${now.scope}:${now.id}` === key;
+  };
   try {
     const view = await api(`/api/access/${app.scope}/${app.id}`, { noCache: true });
-    renderAccessView(view);
+    if (isOpen()) renderAccessView(view);
   } catch (err) {
+    if (!isOpen()) return;
     body.innerHTML = `<p class="acct-muted">${escapeHtml(err.message)}</p>`;
   }
 }

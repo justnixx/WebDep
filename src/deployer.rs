@@ -1,4 +1,5 @@
 pub mod builder;
+pub mod build_share;
 pub mod limits;
 pub mod queue;
 pub mod retention;

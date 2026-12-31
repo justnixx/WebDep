@@ -6,6 +6,7 @@
 import {
   state,
   getSelectedProject,
+  claimForProject,
   paginateAndRender,
   escapeHtml,
   formatDate,
@@ -27,9 +28,11 @@ async function loadReleasesView() {
   const p = getSelectedProject();
   const tbody = document.getElementById('releases-table-body');
   if (!p) return;
+  const isOpen = claimForProject(tbody, p, '<tr><td colspan="9" style="text-align: center; padding: 24px;">Loading releases</td></tr>');
 
   try {
     const releases = await api(`/api/projects/${p.id}/releases`, { noCache: true });
+    if (!isOpen()) return;
     if (!releases.length) {
       tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; padding: 24px;">No releases created yet.</td></tr>';
       const bar = document.getElementById('releases-pagination');
@@ -62,6 +65,7 @@ async function loadReleasesView() {
       }).join(''));
     });
   } catch (err) {
+    if (!isOpen()) return;
     tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--danger); padding: 24px;">${escapeHtml(err.message)}</td></tr>`;
   }
 }
@@ -72,9 +76,12 @@ async function loadRollbacksView() {
 
   const liveInfo = document.getElementById('rollback-live-info');
   const tbody = document.getElementById('rollbacks-table-body');
+  if (liveInfo && tbody && tbody.dataset.projectId !== String(p.id)) liveInfo.textContent = '';
+  const isOpen = claimForProject(tbody, p, '<tr><td colspan="7" style="text-align: center; padding: 24px;">Loading releases</td></tr>');
 
   try {
     const releases = await api(`/api/projects/${p.id}/releases`, { noCache: true });
+    if (!isOpen()) return;
     const live = releases.find((r) => r.live);
 
     if (live) {
@@ -108,6 +115,7 @@ async function loadRollbacksView() {
       `).join(''));
     });
   } catch (err) {
+    if (!isOpen()) return;
     tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--danger); padding: 24px;">${escapeHtml(err.message)}</td></tr>`;
   }
 }

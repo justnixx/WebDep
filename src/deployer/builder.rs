@@ -1,4 +1,5 @@
 use std::fs;
+use super::build_share::{ended_by_system, BuildShare};
 use super::limits::{is_time_limit, DeployClock, TimeLimit};
 use std::path::{Path, PathBuf};
 use crate::logs::Logs;
@@ -77,13 +78,51 @@ pub async fn run_shell_cmd(
 }
 
 /// Runs a command in the app's folder. One that takes longer than `limit` is ended together with
-/// everything it started.
+/// everything it started. Builds run side by side: one that ran out of memory next to others is
+/// tried once more when there is room again.
 pub async fn run_shell_cmd_with_logger<F>(
     cmd_str: &str,
     cwd: &Path,
     limit: Option<TimeLimit>,
     log_fn: F,
 ) -> Result<(), String>
+where
+    F: Fn(&str, &str, &str) + Send + Sync,
+{
+    let share = BuildShare::take();
+    let started = std::time::Instant::now();
+    let crowded = share.others() > 0;
+    let out_of_memory = match run_once(cmd_str, cwd, limit.clone(), &log_fn, &share).await {
+        Ok(()) => return Ok(()),
+        Err(StepError::Failed(e)) => return Err(e),
+        Err(StepError::Ended(e)) => e,
+    };
+    if !crowded && share.others() == 0 {
+        return Err(out_of_memory);
+    }
+    log_fn("system", "warn", "The server ran out of memory with several builds running. Trying this step again when there is room.");
+    let day = std::time::Duration::from_secs(86_400);
+    let left = |limit: &TimeLimit| limit.max.saturating_sub(started.elapsed());
+    share.wait_for_room(limit.as_ref().map_or(day, left)).await;
+    let rest = limit.map(|l| TimeLimit { max: left(&l), message: l.message });
+    run_once(cmd_str, cwd, rest, &log_fn, &share).await.map_err(|e| match e {
+        StepError::Failed(e) | StepError::Ended(e) => e,
+    })
+}
+
+enum StepError {
+    Failed(String),
+    /// The system ended it, most likely because memory ran out.
+    Ended(String),
+}
+
+async fn run_once<F>(
+    cmd_str: &str,
+    cwd: &Path,
+    limit: Option<TimeLimit>,
+    log_fn: &F,
+    share: &BuildShare,
+) -> Result<(), StepError>
 where
     F: Fn(&str, &str, &str) + Send + Sync,
 {
@@ -227,11 +266,12 @@ where
     // Its own process group, so that a time limit reaches the programs it started as well.
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    share.apply(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| StepError::Failed(e.to_string()))?;
     let pid = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let log_ref = &log_fn;
+    let log_ref = log_fn;
 
     let out_task = async {
         if let Some(s) = stdout {
@@ -265,17 +305,21 @@ where
                 crate::runtime::Runtime::kill_pid_tree(pid).await;
             }
             let _ = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await;
-            return Err(message);
+            return Err(StepError::Failed(message));
         }
     };
-    let status = status.map_err(|e| e.to_string())?;
+    let status = status.map_err(|e| StepError::Failed(e.to_string()))?;
 
     if status.success() {
         Ok(())
+    } else if ended_by_system(status) {
+        Err(StepError::Ended(
+            "The system ended this step, most likely because the server ran out of memory. Free up memory or add swap, then deploy again.".into(),
+        ))
     } else if stderr_tail.is_empty() {
-        Err(format!("command exited with {status}"))
+        Err(StepError::Failed(format!("command exited with {status}")))
     } else {
-        Err(stderr_tail)
+        Err(StepError::Failed(stderr_tail))
     }
 }
 
@@ -474,6 +518,23 @@ pub fn recorded_release_start_cmd(release_dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::with_latest_versions as latest;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_build_that_ran_out_of_memory_next_to_others_is_tried_again() {
+        use super::{run_shell_cmd_with_logger, BuildShare};
+        let dir = std::env::temp_dir().join(format!("webdep-oom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = BuildShare::take();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            drop(other);
+        });
+        let cmd = "if [ -f again ]; then exit 0; fi; touch again; kill -9 $$";
+        run_shell_cmd_with_logger(cmd, &dir, None, |_, _, _| {}).await.expect("works the second time");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[cfg(unix)]
     #[tokio::test]

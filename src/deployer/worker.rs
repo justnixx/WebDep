@@ -389,7 +389,7 @@ impl Deployer {
             record_release_start_cmd(&release_dir, &p.start_cmd);
         }
 
-        // Mark success & record backup snapshot in PostgreSQL
+        // Mark success
         let ts = now();
         let _ = sqlx::query(
             "UPDATE releases SET status = 'succeeded', build_status = 'success', health_status = 'ok', deployed_at = $1 WHERE id = $2",
@@ -405,17 +405,6 @@ impl Deployer {
         .bind(&head)
         .bind(ts)
         .bind(p.id)
-        .execute(&self.db)
-        .await;
-        let _ = sqlx::query(
-            "INSERT INTO backups(project_id, release_id, path, size_bytes, note, created_at) VALUES($1, $2, $3, $4, $5, $6)",
-        )
-        .bind(p.id)
-        .bind(release_id)
-        .bind(release_dir.to_str().unwrap_or(""))
-        .bind(5 * 1024 * 1024i64)
-        .bind(format!("Auto-snapshot for Release #{} ({})", release_id, commit_info.short_sha))
-        .bind(ts)
         .execute(&self.db)
         .await;
 

@@ -53,7 +53,7 @@ pub struct DeployLimits {
 
 impl Default for DeployLimits {
     fn default() -> Self {
-        Self { min_free_mb: 500, step_timeout_s: 900, deploy_timeout_s: 1800 }
+        Self { min_free_mb: 500, step_timeout_s: 7200, deploy_timeout_s: 14_400 }
     }
 }
 
@@ -183,8 +183,33 @@ mod tests {
             sqlx::query("INSERT INTO settings(key, value) VALUES($1, $2) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
                 .bind(key).bind(value).execute(&db).await.unwrap();
         }
-        assert_eq!(DeployLimits::load(&db).await, DeployLimits { min_free_mb: 1000, step_timeout_s: 45, deploy_timeout_s: 1800 });
+        assert_eq!(DeployLimits::load(&db).await, DeployLimits { min_free_mb: 1000, step_timeout_s: 45, deploy_timeout_s: 14_400 });
         assert_eq!(configured_keep(&db).await, 3);
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_update_keeps_real_backups_and_changed_limits() {
+        let db = crate::pg_control::test_db::isolated_pool().await;
+        let limits = DeployLimits::load(&db).await;
+        assert_eq!((limits.step_timeout_s, limits.deploy_timeout_s), (7200, 14_400), "new installs");
+        let id: i64 = sqlx::query_scalar("INSERT INTO projects(name, slug, repo_url, deploy_dir, created_at, updated_at) VALUES('a', 'a', '', '/tmp/a', 1, 1) RETURNING id")
+            .fetch_one(&db).await.unwrap();
+        for (note, size, archive, by, locked) in [
+            ("Auto-snapshot for Release #1 (abc)", 5_242_880_i64, "", "", false),
+            ("Auto-snapshot (abc)", 5_242_880, "", "", false),
+            ("Auto-snapshot (locked)", 5_242_880, "", "", true),
+            ("Auto-snapshot named by a person", 5_242_880, "/b/1.tar.gz", "sam", false),
+            ("Before the holidays", 1000, "", "", false),
+        ] {
+            sqlx::query("INSERT INTO backups(project_id, note, size_bytes, archive_path, created_by, locked) VALUES($1, $2, $3, $4, $5, $6)")
+                .bind(id).bind(note).bind(size).bind(archive).bind(by).bind(locked).execute(&db).await.unwrap();
+        }
+        sqlx::query("UPDATE settings SET value = '600' WHERE key = 'step_timeout_s'").execute(&db).await.unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0005_parallel_deploys.sql")).execute(&db).await.unwrap();
+        let kept: Vec<String> = sqlx::query_scalar("SELECT note FROM backups ORDER BY id").fetch_all(&db).await.unwrap();
+        assert_eq!(kept, ["Auto-snapshot (locked)", "Auto-snapshot named by a person", "Before the holidays"]);
+        assert_eq!(DeployLimits::load(&db).await.step_timeout_s, 600);
         db.close().await;
     }
 }

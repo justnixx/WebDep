@@ -25,6 +25,7 @@ const envUiState = {
   quickAddSecret: true,
   multiRows: [],
   projectId: null,
+  loaded: false,
   secrets: new Map(), // secret values the user asked to see, by key
 };
 
@@ -66,17 +67,75 @@ function formatEnvVarsToRaw(vars) {
   }).join('\n');
 }
 
-/**
- * The app whose variables are on the page. Null while another app's are still loading: saving then
- * would write the previous app's variables into it.
- */
+/** The app whose variables are on the page: everything done there goes to this one. */
 function shownProject() {
-  const p = getSelectedProject();
-  if (p && envUiState.projectId !== p.id) {
-    toast('The variables of this app are still loading. Try again in a moment.', 'info');
-    return null;
+  return (state.projects || []).find((p) => p.id === envUiState.projectId) || null;
+}
+
+/** Saves that are still on their way, by app. An editor waits for its own app's, never for others. */
+const pendingSaves = new Map();
+
+function trackSave(projectId, request) {
+  const all = Promise.allSettled([pendingSaves.get(projectId), request]);
+  pendingSaves.set(projectId, all);
+  void all.then(() => {
+    if (pendingSaves.get(projectId) === all) pendingSaves.delete(projectId);
+  });
+  return request;
+}
+
+/** Empties the page and hands it to another app, so nothing of the previous one can be saved into it. */
+function openEnvPageFor(p) {
+  Object.assign(envUiState, { projectId: p.id, vars: [], multiRows: [], editingKey: null, revealAll: false, loaded: false });
+  envUiState.secrets.clear();
+  envUiState.revealedKeys.clear();
+  envUiState.selectedKeys.clear();
+  ['env-quick-key-input', 'env-quick-val-input', 'env-raw-editor-textarea'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  setBtnLoading(document.getElementById('env-multi-save-btn'), false, 'Save All Changes');
+  setBtnLoading(document.getElementById('env-raw-save-btn'), false, 'Save .env');
+  const countBadge = document.getElementById('env-count-badge');
+  if (countBadge) countBadge.textContent = '';
+  showEnvPane('list');
+}
+
+let envLoadSeq = 0;
+
+/** Reads the app's variables. False when they can't be read or the page moved on meanwhile. */
+async function fetchEnvVars(pid) {
+  const seq = ++envLoadSeq;
+  const isCurrent = () => envUiState.projectId === pid && seq === envLoadSeq;
+  try {
+    const vars = await api(`/api/projects/${pid}/env`, { noCache: true });
+    if (!isCurrent()) return false;
+    envUiState.vars = Array.isArray(vars) ? vars : [];
+    envUiState.loaded = true;
+    envUiState.secrets.clear();
+    envUiState.revealedKeys.clear();
+    envUiState.revealAll = false;
+    const revealBtn = document.getElementById('env-toggle-all-reveal-btn');
+    if (revealBtn) revealBtn.textContent = 'Show All Values';
+    const keys = new Set(envUiState.vars.map((v) => v.key));
+    [...envUiState.selectedKeys].filter((k) => !keys.has(k)).forEach((k) => envUiState.selectedKeys.delete(k));
+    if (envUiState.editingKey && !keys.has(envUiState.editingKey)) envUiState.editingKey = null;
+    const countBadge = document.getElementById('env-count-badge');
+    if (countBadge) countBadge.textContent = String(envUiState.vars.length);
+    return true;
+  } catch (err) {
+    const tbody = document.getElementById('env-vars-table-body');
+    if (isCurrent() && !envUiState.loaded && tbody) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--danger); padding: 24px;">${escapeHtml(err.message)}</td></tr>`;
+    }
+    return false;
   }
-  return p;
+}
+
+/** After a save: brings the list up to date, leaving an open editor and a row being edited alone. */
+async function refreshEnvList(pid) {
+  if (envUiState.projectId !== pid) return;
+  if ((await fetchEnvVars(pid)) && envUiState.viewMode === 'list') renderEnvTableFromState();
 }
 
 async function loadEnvView() {
@@ -91,42 +150,19 @@ async function loadEnvView() {
   if (projLabel) {
     projLabel.textContent = p ? `${p.name} (${p.slug})` : 'None';
   }
-  const tbody = document.getElementById('env-vars-table-body');
   if (!p) {
+    const tbody = document.getElementById('env-vars-table-body');
     if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 24px;">No website found. Create a website first.</td></tr>';
     return;
   }
 
-  try {
-    if (envUiState.projectId !== p.id) envUiState.projectId = null;
-    const vars = await api(`/api/projects/${p.id}/env`, { noCache: true });
-    if (getSelectedProject()?.id !== p.id) return; // another app was opened meanwhile
-    envUiState.vars = Array.isArray(vars) ? vars : [];
-    envUiState.projectId = p.id;
-    envUiState.secrets.clear();
-    envUiState.revealedKeys.clear();
-    envUiState.revealAll = false;
-    envUiState.editingKey = null;
-    const revealBtn = document.getElementById('env-toggle-all-reveal-btn');
-    if (revealBtn) revealBtn.textContent = 'Show All Values';
-    // Clean up selectedKeys that no longer exist
-    const existingKeySet = new Set(envUiState.vars.map((v) => v.key));
-    for (const k of Array.from(envUiState.selectedKeys)) {
-      if (!existingKeySet.has(k)) envUiState.selectedKeys.delete(k);
-    }
-
-    const countBadge = document.getElementById('env-count-badge');
-    if (countBadge) countBadge.textContent = String(envUiState.vars.length);
-
-    if (envUiState.viewMode === 'list') {
-      renderEnvTableFromState();
-    } else {
-      await setEnvViewMode(envUiState.viewMode);
-    }
-  } catch (err) {
-    if (tbody) {
-      tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--danger); padding: 24px;">${escapeHtml(err.message)}</td></tr>`;
-    }
+  const mode = envUiState.viewMode;
+  if (envUiState.projectId !== p.id) openEnvPageFor(p);
+  envUiState.editingKey = null;
+  if (mode !== 'list') {
+    await setEnvViewMode(mode);
+  } else if (await fetchEnvVars(p.id)) {
+    renderEnvTableFromState();
   }
 }
 
@@ -152,11 +188,25 @@ function parseDotenvClient(input) {
   return map;
 }
 
+/** Opens the list or one of the editors. */
 async function setEnvViewMode(mode) {
-  // The editors need every value; stay in the list if they can't be read.
-  if (mode !== 'list' && !(await revealSecrets())) mode = 'list';
-  envUiState.viewMode = mode;
+  if (mode !== 'list') {
+    // An editor replaces every variable when it is saved, so it opens with the newest values.
+    const pid = envUiState.projectId;
+    await pendingSaves.get(pid);
+    const ready = envUiState.projectId === pid && (await fetchEnvVars(pid)) && (await revealSecrets());
+    if (envUiState.projectId !== pid) return;
+    if (!ready) {
+      if (!envUiState.loaded) return;
+      mode = 'list';
+    }
+  }
   envUiState.editingKey = null;
+  showEnvPane(mode);
+}
+
+function showEnvPane(mode) {
+  envUiState.viewMode = mode;
 
   const pillList = document.getElementById('env-pill-list');
   const pillMulti = document.getElementById('env-pill-multi');
@@ -192,6 +242,23 @@ async function setEnvViewMode(mode) {
   }
 }
 
+/** Keeps what is typed in the row being edited when the table is drawn again. */
+function keepInlineEditDraft() {
+  const keyInput = document.getElementById('env-inline-edit-key');
+  const valInput = document.getElementById('env-inline-edit-val');
+  if (!envUiState.editingKey || !keyInput || keyInput.dataset.editing !== envUiState.editingKey) return;
+  envUiState.editDraft.key = keyInput.value;
+  if (valInput) envUiState.editDraft.value = valInput.value;
+  const active = [keyInput, valInput].find((el) => el && el === document.activeElement);
+  if (!active) return;
+  const { id, selectionStart, selectionEnd } = active;
+  queueMicrotask(() => {
+    const el = document.getElementById(id);
+    el?.focus();
+    el?.setSelectionRange(selectionStart, selectionEnd);
+  });
+}
+
 function renderEnvTableFromState() {
   const tbody = document.getElementById('env-vars-table-body');
   if (!tbody) return;
@@ -205,6 +272,14 @@ function renderEnvTableFromState() {
   });
 
   updateSelectedEnvToolbar();
+  keepInlineEditDraft();
+
+  if (!envUiState.loaded) {
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 28px; color: var(--text-muted);">Loading variables</td></tr>';
+    const bar = document.getElementById('env-vars-pagination');
+    if (bar) bar.innerHTML = '';
+    return;
+  }
 
   if (!envUiState.vars.length) {
     tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 28px; color: var(--text-muted);">No environment variables yet. Use the quick-add bar above, click <strong>Raw .env Editor</strong>, or <strong>Import .env</strong>.</td></tr>';
@@ -238,7 +313,7 @@ function renderEnvTableFromState() {
               <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleSelectEnvVar(${keyJs}, this.checked)">
             </td>
             <td>
-              <input type="text" id="env-inline-edit-key" class="form-control env-mono-input" value="${escapeHtml(envUiState.editDraft.key)}" placeholder="Variable name" autocomplete="off" onkeydown="handleInlineEditKeydown(event, ${keyJs})">
+              <input type="text" id="env-inline-edit-key" data-editing="${keyEsc}" class="form-control env-mono-input" value="${escapeHtml(envUiState.editDraft.key)}" placeholder="Variable name" autocomplete="off" onkeydown="handleInlineEditKeydown(event, ${keyJs})">
             </td>
             <td>
               <input type="text" id="env-inline-edit-val" class="form-control env-mono-input" value="${escapeHtml(envUiState.editDraft.value)}" placeholder="Variable value" autocomplete="off" onkeydown="handleInlineEditKeydown(event, ${keyJs})">
@@ -297,7 +372,8 @@ function renderEnvTableFromState() {
 }
 
 async function startInlineEnvEdit(key) {
-  if (!(await revealSecrets(key))) return;
+  const pid = envUiState.projectId;
+  if (!(await revealSecrets(key)) || envUiState.projectId !== pid) return;
   const found = envUiState.vars.find((v) => v.key === key);
   if (!found) return;
   envUiState.editingKey = key;
@@ -357,7 +433,7 @@ async function saveInlineEnvEdit(originalKey) {
   }
 
   try {
-    await api(`/api/projects/${p.id}/env`, {
+    await trackSave(p.id, api(`/api/projects/${p.id}/env`, {
       method: 'PUT',
       body: {
         key: newKey,
@@ -365,10 +441,10 @@ async function saveInlineEnvEdit(originalKey) {
         is_secret: isSecret,
         previous_key: originalKey,
       },
-    });
-    envUiState.editingKey = null;
-    toast(`Updated "${newKey}".`, 'success');
-    await loadEnvView();
+    }));
+    if (envUiState.projectId === p.id && envUiState.editingKey === originalKey) envUiState.editingKey = null;
+    toast(`Updated "${newKey}" in ${p.name}.`, 'success');
+    await refreshEnvList(p.id);
   } catch (err) {
     toast(`Failed to update variable: ${err.message}`, 'error');
   }
@@ -388,12 +464,11 @@ function toggleQuickAddSecret() {
 
 async function handleInlineQuickAddEnv(e) {
   if (e) e.preventDefault();
-  if (!getSelectedProject()) {
+  const p = shownProject();
+  if (!p) {
     toast('Please select or create a website first.', 'warning');
     return;
   }
-  const p = shownProject();
-  if (!p) return;
 
   const keyInput = document.getElementById('env-quick-key-input');
   const valInput = document.getElementById('env-quick-val-input');
@@ -418,22 +493,27 @@ async function handleInlineQuickAddEnv(e) {
     return;
   }
 
+  // Free for the next variable while this one is being saved.
+  if (keyInput) keyInput.value = '';
+  if (valInput) valInput.value = '';
+  keyInput?.focus();
   try {
-    await api(`/api/projects/${p.id}/env`, {
+    await trackSave(p.id, api(`/api/projects/${p.id}/env`, {
       method: 'PUT',
       body: {
         key,
         value,
         is_secret: envUiState.quickAddSecret,
       },
-    });
-    if (keyInput) keyInput.value = '';
-    if (valInput) valInput.value = '';
-    toast(`Saved variable "${key}".`, 'success');
-    await loadEnvView();
-    keyInput?.focus();
+    }));
+    toast(`Saved "${key}" in ${p.name}.`, 'success');
+    await refreshEnvList(p.id);
   } catch (err) {
-    toast(`Save failed: ${err.message}`, 'error');
+    toast(`Couldn't save "${key}" in ${p.name}: ${err.message}`, 'error');
+    if (envUiState.projectId === p.id && keyInput && valInput && !keyInput.value && !valInput.value) {
+      keyInput.value = key;
+      valInput.value = value;
+    }
   }
 }
 
@@ -510,12 +590,13 @@ async function deleteSelectedEnvVars() {
   if (!ok) return;
 
   try {
-    for (const k of keys) {
-      await api(`/api/projects/${p.id}/env/${encodeURIComponent(k)}`, { method: 'DELETE' });
-    }
-    envUiState.selectedKeys.clear();
-    toast(`Deleted ${keys.length} variable(s).`, 'success');
-    await loadEnvView();
+    await trackSave(p.id, (async () => {
+      for (const k of keys) {
+        await api(`/api/projects/${p.id}/env/${encodeURIComponent(k)}`, { method: 'DELETE' });
+      }
+    })());
+    toast(`Deleted ${keys.length} variable(s) from ${p.name}.`, 'success');
+    await refreshEnvList(p.id);
   } catch (err) {
     toast(`Delete failed: ${err.message}`, 'error');
   }
@@ -595,8 +676,10 @@ function toggleMultiEditRowSecret(idx) {
 
 async function finishEnvSave(p, countMsg, andRestart) {
   toast(countMsg, 'success');
-  await setEnvViewMode('list');
-  await loadEnvView();
+  if (envUiState.projectId === p.id) {
+    showEnvPane('list');
+    await refreshEnvList(p.id);
+  }
   if (andRestart && typeof window.restartProject === 'function') {
     await window.restartProject(p.id);
   }
@@ -619,18 +702,18 @@ async function saveMultiEditEnv(andRestart = false) {
   setBtnLoading(btn, true, 'Save All Changes');
 
   try {
-    const res = await api(`/api/projects/${p.id}/env/bulk`, {
+    const res = await trackSave(p.id, api(`/api/projects/${p.id}/env/bulk`, {
       method: 'POST',
       body: {
         items,
         replace_all: true,
       },
-    });
+    }));
     await finishEnvSave(p, `Saved ${res.count ?? items.length} environment variable(s) for ${p.name}`, andRestart);
   } catch (err) {
     toast(`Failed to save variables: ${err.message}`, 'error');
   } finally {
-    setBtnLoading(btn, false, 'Save All Changes');
+    if (envUiState.projectId === p.id) setBtnLoading(btn, false, 'Save All Changes');
   }
 }
 
@@ -662,15 +745,15 @@ async function saveInlineRawEnv(andRestart = false) {
   setBtnLoading(btn, true, 'Save .env');
 
   try {
-    const res = await api(`/api/projects/${p.id}/env/bulk`, {
+    const res = await trackSave(p.id, api(`/api/projects/${p.id}/env/bulk`, {
       method: 'POST',
       body: { content, is_secret, replace_all },
-    });
-    await finishEnvSave(p, `Saved ${res.count || 0} variables from .env editor`, andRestart);
+    }));
+    await finishEnvSave(p, `Saved ${res.count || 0} variables from .env editor for ${p.name}`, andRestart);
   } catch (err) {
     toast(`Failed to save .env: ${err.message}`, 'error');
   } finally {
-    setBtnLoading(btn, false, 'Save .env');
+    if (envUiState.projectId === p.id) setBtnLoading(btn, false, 'Save .env');
   }
 }
 
@@ -688,10 +771,12 @@ function handleEnvFileUpload(event) {
   const file = event?.target?.files?.[0];
   if (!file) return;
   const reader = new FileReader();
+  const pid = envUiState.projectId;
   reader.onload = async (e) => {
     const content = String(e.target?.result || '');
+    if (envUiState.projectId !== pid) return;
     await setEnvViewMode('raw');
-    if (envUiState.viewMode !== 'raw') return;
+    if (envUiState.projectId !== pid || envUiState.viewMode !== 'raw') return;
     const ta = document.getElementById('env-raw-editor-textarea');
     if (ta) {
       ta.value = content;
@@ -704,7 +789,7 @@ function handleEnvFileUpload(event) {
 }
 
 function restartCurrentProject() {
-  const p = getSelectedProject();
+  const p = shownProject();
   if (p && typeof window.restartProject === 'function') {
     void window.restartProject(p.id);
   }
@@ -749,10 +834,9 @@ async function deleteEnvVar(key) {
   if (!ok) return;
 
   try {
-    await api(`/api/projects/${p.id}/env/${encodeURIComponent(key)}`, { method: 'DELETE' });
-    envUiState.selectedKeys.delete(key);
-    toast(`Variable "${key}" deleted.`, 'success');
-    await loadEnvView();
+    await trackSave(p.id, api(`/api/projects/${p.id}/env/${encodeURIComponent(key)}`, { method: 'DELETE' }));
+    toast(`Deleted "${key}" from ${p.name}.`, 'success');
+    await refreshEnvList(p.id);
   } catch (err) {
     toast(`Delete failed: ${err.message}`, 'error');
   }

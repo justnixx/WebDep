@@ -960,8 +960,6 @@ async fn remote_deploy(
         deployed_sha: Some(head),
         app_status: Some("running".to_string()),
         app_pid: Some(pid),
-        backup_note: Some(format!("Auto-snapshot ({})", commit_info.short_sha)),
-        backup_size_bytes: Some(5 * 1024 * 1024),
         ..Default::default()
     });
 }

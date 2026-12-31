@@ -193,10 +193,6 @@ pub struct DeployStateUpdate {
     #[serde(default)]
     pub last_poll_at: Option<i64>,
     #[serde(default)]
-    pub backup_note: Option<String>,
-    #[serde(default)]
-    pub backup_size_bytes: Option<i64>,
-    #[serde(default)]
     pub error: Option<String>,
 }
 

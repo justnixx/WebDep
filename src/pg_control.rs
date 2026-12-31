@@ -58,6 +58,13 @@ fn build_migrator() -> sqlx::migrate::Migrator {
                 lf(include_str!("../migrations/0004_device_sessions.sql")),
                 false,
             ),
+            Migration::new(
+                5,
+                Cow::Borrowed("parallel_deploys"),
+                MigrationType::Simple,
+                lf(include_str!("../migrations/0005_parallel_deploys.sql")),
+                false,
+            ),
         ]),
         // A database already migrated by a newer WebDep keeps working when an older build is
         // started on it (rollback): unknown newer migrations are tolerated, not fatal.

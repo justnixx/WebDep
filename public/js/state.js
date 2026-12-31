@@ -783,6 +783,18 @@ function getSelectedProject() {
   return (state.projects || []).find((p) => p.id === state.selectedProjectId) || null;
 }
 
+/**
+ * Empties a list that still shows another app's rows, whose buttons would act on that one. Returns
+ * a check for whether the app is still the open one once its own data has arrived.
+ */
+function claimForProject(el, project, loadingHtml) {
+  if (el && el.dataset.projectId !== String(project.id)) {
+    el.dataset.projectId = String(project.id);
+    el.innerHTML = loadingHtml;
+  }
+  return () => state.selectedEntityKind !== 'database' && state.selectedProjectId === project.id;
+}
+
 /** The database whose pages are open, or null when it isn't in the list. */
 function getSelectedDatabase() {
   return (state.databases || []).find((d) => d.id === state.selectedDatabaseId) || null;
@@ -996,6 +1008,7 @@ export {
   setBtnLoading,
   setButtonBusy,
   restoreButtonIdle,
+  claimForProject,
   getSelectedProject,
   getSelectedDatabase,
   getFilesEntityContext,

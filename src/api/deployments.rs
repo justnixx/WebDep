@@ -456,11 +456,7 @@ pub(crate) async fn delete_release_handler(
         .bind(release_id)
         .execute(&mut *tx)
         .await;
-    let _ = sqlx::query("DELETE FROM backups WHERE release_id = $1 AND project_id = $2")
-        .bind(release_id)
-        .bind(id)
-        .execute(&mut *tx)
-        .await;
+    // Backups stay when a release goes.
     let _ = sqlx::query("UPDATE backups SET release_id = NULL WHERE release_id = $1")
         .bind(release_id)
         .execute(&mut *tx)
@@ -616,7 +612,7 @@ mod tests {
         let sent = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
         let ClusterWsMessage::RpcRequest { req_id, op, params } = sent else { panic!("not a request") };
         assert_eq!((op.as_str(), params["project"]["id"].as_i64()), ("project.deploy", Some(p.id)));
-        assert_eq!(params["concurrency"], 1);
+        assert_eq!(params["concurrency"], 0, "no limit by default");
         state.cluster.resolve_rpc(&req_id, true, 200, serde_json::json!({}), None).await;
         let dep_id = push.await.unwrap().unwrap().expect("started");
         assert!(state.deployer.has_active_deployment(p.id).await);

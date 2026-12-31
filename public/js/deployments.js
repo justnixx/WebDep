@@ -7,6 +7,7 @@ import { icon } from './icons.js';
 import {
   state,
   getSelectedProject,
+  claimForProject,
   getSelectedDatabase,
   DB_PIPELINE_STAGES,
   paginateAndRender,
@@ -52,11 +53,13 @@ async function loadGithubView() {
   // Load Commits
   const tbody = document.getElementById('github-commits-table');
   const commitsPath = `/api/projects/${p.id}/commits`;
-  if (!hasCachedApi(commitsPath)) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 24px;">Loading commits from mirror</td></tr>';
-  }
+  const loading = '<tr><td colspan="6" style="text-align: center; padding: 24px;">Loading commits from mirror</td></tr>';
+  const isOpen = claimForProject(tbody, p, loading);
+  syncFetchButton();
+  if (!hasCachedApi(commitsPath)) tbody.innerHTML = loading;
   try {
     const commits = await api(commitsPath, { noCache: true });
+    if (!isOpen()) return;
     if (!commits.length) {
       tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 24px;">No commits found. Click "Fetch Updates" above to sync with GitHub.</td></tr>';
       const bar = document.getElementById('github-commits-pagination');
@@ -89,6 +92,7 @@ async function loadGithubView() {
       }).join('');
     });
   } catch (err) {
+    if (!isOpen()) return;
     tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger); padding: 24px;">${escapeHtml(err.message)}</td></tr>`;
   }
 }
@@ -99,12 +103,20 @@ document.getElementById('github-fetch-btn')?.addEventListener('click', async () 
   await fetchProjectUpdates(p.id);
 });
 
+/** Apps whose commits are being fetched. Only their own button is busy. */
+const fetchingApps = new Set();
+
+function syncFetchButton() {
+  const btn = document.getElementById('github-fetch-btn');
+  if (!btn) return;
+  const busy = fetchingApps.has(state.selectedProjectId);
+  btn.disabled = busy;
+  btn.classList.toggle('loading', busy);
+}
+
 async function fetchProjectUpdates(projectId) {
-  const fetchBtn = document.getElementById('github-fetch-btn');
-  if (fetchBtn) {
-    fetchBtn.disabled = true;
-    fetchBtn.classList.add('loading');
-  }
+  fetchingApps.add(projectId);
+  syncFetchButton();
   toast('Fetching latest commits from GitHub', 'info');
   try {
     const res = await api(`/api/projects/${projectId}/fetch`, { method: 'POST', timeoutMs: 30000 });
@@ -123,10 +135,8 @@ async function fetchProjectUpdates(projectId) {
   } catch (err) {
     toast(`Fetch failed: ${err.message}`, 'error');
   } finally {
-    if (fetchBtn) {
-      fetchBtn.disabled = false;
-      fetchBtn.classList.remove('loading');
-    }
+    fetchingApps.delete(projectId);
+    syncFetchButton();
   }
 }
 
@@ -264,7 +274,7 @@ async function loadDeploymentsView() {
   if (dbDetailsCard) dbDetailsCard.style.display = 'none';
 
   const p = getSelectedProject();
-  const query = p ? `?project=${p.id}&limit=5` : '?limit=50';
+  const query = p ? `?project=${p.id}&limit=50` : '?limit=50';
   const tbody = document.getElementById('deployments-table-body');
   const drawPipeline = (stage, status, depId = null) => {
     renderPipelineStages('main-pipeline-track', stage, status, depId, undefined, p ? `project:${p.id}` : null);
@@ -289,6 +299,7 @@ async function loadDeploymentsView() {
 
   try {
     const deployments = await api(`/api/deployments${query}`, { noCache: true });
+    if (p && getSelectedProject()?.id !== p.id) return; // another app was opened meanwhile
 
     const active = deployments.find((d) => d.status === 'running' || d.status === 'pending' || d.status === 'in_progress');
     state.activeDeployment = active || null;

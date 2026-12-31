@@ -383,7 +383,7 @@ pub(crate) async fn update_settings_handler(
         if crate::deployer::queue::parse_concurrency(&text).is_none() {
             return Err((
                 StatusCode::BAD_REQUEST,
-                format!("Deploys at the same time must be 1 to {}.", crate::deployer::queue::MAX_CONCURRENCY),
+                format!("Deploys at the same time must be 0 (no limit) to {}.", crate::deployer::queue::MAX_CONCURRENCY),
             ));
         }
     }

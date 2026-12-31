@@ -99,6 +99,9 @@ fn parse_cli_options() -> Result<CliOptions, String> {
     Ok(opts)
 }
 
+/// Apps started at the same time after the panel starts.
+const RESUME_AT_ONCE: usize = 4;
+
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // `webdep --log-relay <socket> -- <command>`: run as an app's log relay (runtime/relay.rs).
@@ -376,7 +379,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             resume_databases.watch_for_crashes(resume_cache.clone());
             if let Ok(list) = resume_projects.list().await {
-                for p in list.into_iter().filter(|p| p.node_id.is_none_or(|n| local_node_ids.contains(&n))) {
+                let mine = list.into_iter().filter(|p| p.node_id.is_none_or(|n| local_node_ids.contains(&n)));
+                let (resume_runtime, resume_projects, resume_logs) = (&resume_runtime, &resume_projects, &resume_logs);
+                // Several at once, so one slow app doesn't keep the others offline.
+                let resume_one = |p: crate::projects::Project| async move {
                     let _ = resume_runtime.ensure_container(&p).await;
                     if p.app_status == "running" {
                         // Check if the workload is ALREADY running from before the panel restart
@@ -399,7 +405,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                     "info",
                                     &format!("Reconnected to '{}' after the panel restarted; it kept running", p.name),
                                 );
-                                continue;
+                                return;
                             }
                             // Otherwise its stdout/stderr were pipes into the previous panel and are now
                             // closed: logs are lost and many servers fail on their next write (Python's
@@ -441,12 +447,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             }
                         }
                     }
-                }
+                };
+                futures_util::StreamExt::for_each_concurrent(futures_util::stream::iter(mine), RESUME_AT_ONCE, resume_one).await;
             }
         });
     }
 
-    // Enforce max-5 deployment retention cleanup across existing projects at startup.
+    // Enforce the deployment retention cleanup across existing projects at startup.
     let keep = crate::deployer::limits::configured_keep(&db).await;
     crate::deployer::retention::prune_all_projects(&db, keep).await;
 

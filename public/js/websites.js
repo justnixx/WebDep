@@ -413,7 +413,6 @@ async function openEditWebsiteModal(projectId) {
   document.getElementById('website-build-cmd').value = p.build_cmd || '';
   document.getElementById('website-start-cmd').value = p.start_cmd || '';
   document.getElementById('website-auto-deploy').checked = Boolean(p.auto_deploy);
-  document.getElementById('website-auto-backup').checked = Boolean(p.auto_backup);
 
   const detectBtn = document.getElementById('website-detect-btn');
   if (detectBtn) detectBtn.style.display = 'inline-flex';
@@ -597,7 +596,6 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
     build_cmd: document.getElementById('website-build-cmd')?.value.trim() || '',
     start_cmd: startCmd,
     auto_deploy: Boolean(document.getElementById('website-auto-deploy')?.checked),
-    auto_backup: Boolean(document.getElementById('website-auto-backup')?.checked),
   };
   if (!id && selectedNodeVal) {
     payload.node_id = Number(selectedNodeVal);
