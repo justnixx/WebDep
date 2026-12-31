@@ -8,7 +8,7 @@ UPDATE settings SET value = '14400' WHERE key = 'deploy_timeout_s' AND value = '
 DELETE FROM backups
 WHERE note LIKE 'Auto-snapshot%'
   AND size_bytes = 5242880
-  AND archive_path = ''
-  AND core_backup_path = ''
-  AND created_by = ''
+  AND length(archive_path) = 0
+  AND length(core_backup_path) = 0
+  AND length(created_by) = 0
   AND NOT locked;
