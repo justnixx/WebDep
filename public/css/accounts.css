@@ -280,6 +280,11 @@
 .lim-table .lim-port { width: 96px; }
 .lim-table .lim-extra { width: 150px; }
 .lim-table .limits-disk select { height: 30px; padding: 2px 6px; font-size: 12.5px; width: 64px; }
+/* Save stays in view when the table is wider than the page. */
+@media (min-width: 901px) {
+  .lim-table th:last-child, .lim-table td:last-child { position: sticky; right: 0; background: var(--bg-card); box-shadow: -1px 0 0 var(--border-subtle); }
+}
+.load-error { grid-column: 1 / -1; padding: 24px; text-align: center; color: var(--danger-light); background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); }
 @media (max-width: 560px) { .limits-grid { grid-template-columns: 1fr; } }
 
 /* Backups card */

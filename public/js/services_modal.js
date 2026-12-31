@@ -37,8 +37,8 @@ export function setServiceSourceMode(mode) {
     if (infoBox) infoBox.style.display = 'block';
     if (gridRow) gridRow.style.gridTemplateColumns = '1fr';
   } else {
-    if (repoGroup) repoGroup.style.display = 'block';
-    if (branchGroup) branchGroup.style.display = 'block';
+    if (repoGroup) repoGroup.style.display = 'flex';
+    if (branchGroup) branchGroup.style.display = 'flex';
     if (infoBox) infoBox.style.display = 'none';
     if (gridRow) gridRow.style.gridTemplateColumns = '2fr 1fr';
   }
@@ -92,6 +92,7 @@ export function openAddServiceModal() {
   resetBranchField('service');
   const instEl = document.getElementById('service-install-cmd');
   if (instEl) instEl.value = '';
+  document.getElementById('service-build-cmd').value = '';
   const startEl = document.getElementById('service-start-cmd');
   if (startEl) startEl.value = '';
 
@@ -225,6 +226,7 @@ export function openEditServiceModal(id) {
   if (dirEl) dirEl.value = p.deploy_dir || '';
   const instEl = document.getElementById('service-install-cmd');
   if (instEl) instEl.value = p.install_cmd || '';
+  document.getElementById('service-build-cmd').value = p.build_cmd || '';
   const startEl = document.getElementById('service-start-cmd');
   if (startEl) startEl.value = p.start_cmd || '';
 
@@ -374,19 +376,19 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
     deploy_method: 'managed',
     deploy_dir: document.getElementById('service-deploy-dir')?.value.trim() || `./data/services/${slug}`,
     install_cmd: document.getElementById('service-install-cmd')?.value.trim() || '',
-    build_cmd: '',
+    build_cmd: document.getElementById('service-build-cmd').value.trim(),
     start_cmd: startCmd,
-    health_url: '',
     port: svcPort,
     domains: domainVal ? [domainVal] : [],
     access_mode: accessMode,
     allowed_ips: allowedIps,
-    auto_deploy: false,
   };
   if (!id && selectedNodeVal) {
     payload.node_id = Number(selectedNodeVal);
   }
   if (!id) {
+    payload.health_url = '';
+    payload.auto_deploy = false;
     payload.git_credential_id = isManual ? null : credentialForCreate('service-git-credential');
     const l = readLimitFields('service');
     Object.assign(payload, { cpu_limit: l.cpu, memory_limit_mb: l.memoryMb, disk_limit_mb: l.diskMb, backup_limit: l.backups });

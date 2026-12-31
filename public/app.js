@@ -36,6 +36,9 @@ import './js/sidebar.js';
 import './js/table_cards.js';
 import './js/accounts.js';
 import './js/git_connections.js';
+import { addPresetIcons } from './js/app_stack.js';
+
+addPresetIcons();
 
 // ============================================================================
 // Global Polling & Live Updates (Low Resource & Page Visibility Aware)

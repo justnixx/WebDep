@@ -7,6 +7,21 @@ import { state, clientCache, inflightGets, persistCacheToSession, getCacheTtlMs,
 import { animateToastEnter, animateToastExit } from './motion_ui.js';
 
 
+let panelReachable = true;
+
+/** Keeps the pill in the header honest: green only while the panel answers. */
+function setPanelReachable(reachable) {
+  if (reachable === panelReachable) return;
+  panelReachable = reachable;
+  const dot = document.getElementById('server-status-dot');
+  dot?.classList.toggle('online', reachable);
+  dot?.classList.toggle('offline', !reachable);
+  const text = document.getElementById('server-status-text');
+  if (text) text.textContent = reachable ? 'Server Online' : 'Server Offline';
+}
+
+export const isPanelReachable = () => panelReachable;
+
 async function networkFetch(path, options = {}) {
   const headers = {
     'Accept': 'application/json',
@@ -40,11 +55,17 @@ async function networkFetch(path, options = {}) {
     const isJson = (res.headers.get('content-type') || '').includes('application/json');
     data = isJson ? await res.json() : await res.text();
   } catch (err) {
-    if (err.name !== 'AbortError') throw err;
+    if (err.name !== 'AbortError') {
+      setPanelReachable(false);
+      throw new Error('The panel cannot be reached. Check your connection or the server.');
+    }
     throw new Error('The server took too long to answer. The change may still be running; reload in a moment.');
   } finally {
     clearTimeout(timeoutId);
   }
+
+  // A reverse proxy in front of a stopped panel answers in its place, without a message.
+  setPanelReachable(!([502, 503, 504].includes(res.status) && !data));
 
   if (
     res.status === 401

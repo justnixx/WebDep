@@ -5,6 +5,7 @@
 
 import { fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort } from './create_form.js';
 import { icon } from './icons.js';
+import { appStack } from './app_stack.js';
 import {
   state,
   getSelectedProject,
@@ -24,7 +25,7 @@ import {
   appNodeBadgeHtml,
   isGameServer,
 } from './state.js';
-import { api, toast } from './api.js';
+import { api, toast, isPanelReachable } from './api.js';
 import { cleanDomainList } from './settings.js';
 import { toggleDatabaseAccessIpFields } from './databases_modal.js';
 import { readLimitFields, resetLimitFields, setLimitFieldsVisible } from './limits_fields.js';
@@ -77,7 +78,8 @@ async function loadProjects(force = false) {
     }
     window.leaveMissingEntity?.('project', force);
   } catch (err) {
-    toast(`Failed to load projects: ${err.message}`, 'error');
+    // The pill in the header already says when the whole panel is down.
+    if (isPanelReachable()) toast(`Failed to load projects: ${err.message}`, 'error');
   }
 }
 
@@ -162,37 +164,8 @@ function renderProjectsList() {
       accessBadge = `<span class="badge badge-warning" style="font-size: 10px;">${icon('globe', { size: 10 })} Public</span>`;
     }
 
-    const pt = (p.project_type || '').toLowerCase();
-    const sc = (p.start_cmd || '').toLowerCase();
     const iconColor = 'var(--text-main)';
-    // Prefer the template the site was created with; fall back to sniffing the start command.
-    const TYPE_LABELS = {
-      node: ['nodejs', 'Node.js App'],
-      express: ['nodejs', 'Express App'],
-      nextjs: ['typescript', 'Next.js App'],
-      vite: ['typescript', 'Vite / React App'],
-      python: ['python', 'Python Web'],
-      java: ['java', 'Java App'],
-      go: ['go', 'Go Web App'],
-      rust: ['rust', 'Rust Web App'],
-      php: ['php', 'PHP Site'],
-      ruby: ['ruby', 'Ruby Web App'],
-      docker: ['docker', 'Docker Container'],
-    };
-    const fromCommand = () => {
-      if (sc.includes('python') || sc.includes('.py') || sc.includes('gunicorn') || sc.includes('uvicorn')) return ['python', 'Python Web'];
-      if (sc.includes('java') || sc.includes('.jar')) return ['java', 'Java App'];
-      if (sc.includes('go run') || /(^|\s)\.\/[\w-]+$/.test(sc)) return ['go', 'Go Web App'];
-      if (sc.includes('cargo')) return ['rust', 'Rust Web App'];
-      if (sc.includes('php')) return ['php', 'PHP Site'];
-      if (sc.includes('ruby') || sc.includes('rails')) return ['ruby', 'Ruby Web App'];
-      if (sc.includes('docker')) return ['docker', 'Docker Container'];
-      if (/\b(node|npm|yarn|pnpm|bun)\b/.test(sc)) return ['nodejs', 'Node.js App'];
-      return null;
-    };
-    const detected = (pt !== 'custom' && TYPE_LABELS[pt]) || fromCommand();
-    const typeIconName = detected ? detected[0] : 'globe';
-    const typeName = pt === 'custom' ? 'Custom App' : (detected ? detected[1] : 'Website Application');
+    const { icon: typeIconName, name: typeName } = appStack(p);
 
     const subTitle = typeName;
 

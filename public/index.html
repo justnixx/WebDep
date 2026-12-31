@@ -478,7 +478,7 @@
         <div class="header-right">
           <div class="server-pill">
             <span class="status-dot online" id="server-status-dot"></span>
-            <span id="server-status-text">Server Online</span>
+            <span id="server-status-text" role="status">Server Online</span>
           </div>
         </div>
       </header>
@@ -2779,13 +2779,13 @@
         <!-- Application Presets (Compact Single-Row Pill Bar); only when creating -->
         <div class="create-only" style="margin-bottom: 12px;">
           <div class="preset-selector" id="preset-buttons">
-            <button type="button" class="preset-chip active" data-type="node">Node.js</button>
-            <button type="button" class="preset-chip" data-type="express">Express</button>
-            <button type="button" class="preset-chip" data-type="nextjs">Next.js</button>
-            <button type="button" class="preset-chip" data-type="vite">Vite / React</button>
-            <button type="button" class="preset-chip" data-type="python">Python</button>
-            <button type="button" class="preset-chip" data-type="java">Java</button>
-            <button type="button" class="preset-chip" data-type="custom">Custom</button>
+            <button type="button" class="preset-chip active" data-type="node" data-icon="nodejs">Node.js</button>
+            <button type="button" class="preset-chip" data-type="express" data-icon="nodejs">Express</button>
+            <button type="button" class="preset-chip" data-type="nextjs" data-icon="nextjs">Next.js</button>
+            <button type="button" class="preset-chip" data-type="vite" data-icon="vitejs">Vite / React</button>
+            <button type="button" class="preset-chip" data-type="python" data-icon="python">Python</button>
+            <button type="button" class="preset-chip" data-type="java" data-icon="java">Java</button>
+            <button type="button" class="preset-chip" data-type="custom" data-icon="terminal">Custom</button>
           </div>
         </div>
 
@@ -2917,11 +2917,11 @@
         <div class="svc-only create-only" style="margin-bottom: 12px;">
           <span class="form-label" style="display: block; margin-bottom: 6px;">Service Template Preset</span>
           <div class="preset-selector preset-selector--single-row" id="service-preset-buttons">
-            <button type="button" class="preset-chip active" data-service-preset="lavalink">Lavalink (Java)</button>
-            <button type="button" class="preset-chip" data-service-preset="node-service">Node.js Service</button>
-            <button type="button" class="preset-chip" data-service-preset="python-service">Python Service</button>
-            <button type="button" class="preset-chip" data-service-preset="worker-py">Queue Worker</button>
-            <button type="button" class="preset-chip" data-service-preset="custom">Custom Daemon</button>
+            <button type="button" class="preset-chip active" data-service-preset="lavalink" data-icon="java">Lavalink (Java)</button>
+            <button type="button" class="preset-chip" data-service-preset="node-service" data-icon="nodejs">Node.js Service</button>
+            <button type="button" class="preset-chip" data-service-preset="python-service" data-icon="python">Python Service</button>
+            <button type="button" class="preset-chip" data-service-preset="worker-py" data-icon="cpu">Queue Worker</button>
+            <button type="button" class="preset-chip" data-service-preset="custom" data-icon="terminal">Custom Daemon</button>
           </div>
         </div>
 
@@ -3008,7 +3008,7 @@
 
           <!-- Row 3: Install & Start Commands (for games: filled in by the catalog, shown on request) -->
           <div class="modal-grid-2 svc-cmds"
-            style="display: grid; grid-template-columns: 1fr 1.2fr; gap: 12px; margin-bottom: 12px;">
+            style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
             <div class="form-group" style="margin-bottom: 0;">
               <label class="form-label" for="service-install-cmd">Install Command <span
                   style="color:var(--text-dim); font-weight:400;">(optional)</span></label>
@@ -3016,6 +3016,12 @@
                 placeholder="Install command">
             </div>
             <div class="form-group" style="margin-bottom: 0;">
+              <label class="form-label" for="service-build-cmd">Build Command <span
+                  style="color:var(--text-dim); font-weight:400;">(optional)</span></label>
+              <input type="text" id="service-build-cmd" class="form-control"
+                placeholder="Build command">
+            </div>
+            <div class="form-group" style="margin-bottom: 0; grid-column: 1 / -1;">
               <label class="form-label" for="service-start-cmd">Start Command *</label>
               <input type="text" id="service-start-cmd" class="form-control"
                 placeholder="Start command" required>
@@ -3605,10 +3611,10 @@
             <span class="form-label" style="display: block; margin-bottom: 6px;">Database Engine</span>
             <input type="hidden" id="db-create-engine" value="postgres">
             <div class="preset-selector preset-selector--single-row" id="db-engine-buttons" role="group" aria-label="Database Engine">
-              <button type="button" class="preset-chip active" data-db-engine="postgres">PostgreSQL</button>
-              <button type="button" class="preset-chip" data-db-engine="mysql">MySQL</button>
-              <button type="button" class="preset-chip" data-db-engine="mariadb">MariaDB</button>
-              <button type="button" class="preset-chip" data-db-engine="redis">Redis / Valkey</button>
+              <button type="button" class="preset-chip active" data-db-engine="postgres" data-icon="postgres">PostgreSQL</button>
+              <button type="button" class="preset-chip" data-db-engine="mysql" data-icon="mysql">MySQL</button>
+              <button type="button" class="preset-chip" data-db-engine="mariadb" data-icon="mariadb">MariaDB</button>
+              <button type="button" class="preset-chip" data-db-engine="redis" data-icon="redis">Redis / Valkey</button>
             </div>
             <span class="form-hint" id="db-create-engine-hint"></span>
           </div>

@@ -4,6 +4,7 @@
  */
 
 import { icon } from './icons.js';
+import { appStack } from './app_stack.js';
 import { engineMeta } from './db_engines.js';
 import { gameForType, gameIconName, gameMarkHtml } from './games.js';
 import {
@@ -324,79 +325,20 @@ function getWorkloadIconInfo(r) {
     || (state.overview?.projects || []).map((x) => x.project).find((x) => x && String(x.id) === String(pId))
     || {};
 
-  const pt = ((r.projectType || r.project_type || p.project_type || '')).toLowerCase();
-  const sc = ((r.startCmd || r.start_cmd || p.start_cmd || '')).toLowerCase();
-  const name = ((r.name || p.name || '')).toLowerCase();
-  const isService = r.kind === 'service' || p.project_kind === 'service';
-
-  if (isService) {
-    if (pt === 'game' || pt.startsWith('game:')) {
-      const game = gameForType(pt);
-      return { name: gameIconName(game), color: 'var(--text-main)', typeName: game ? game.name : 'Game Server', isGame: true, game };
-    }
-    if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java') || name.includes('lavalink')) {
-      return { name: 'java', color: 'var(--text-main)', typeName: 'Java Daemon' };
-    }
-    if (pt.includes('python') || sc.includes('python') || sc.includes('.py') || sc.startsWith('py ') || name.includes('python')) {
-      return { name: 'python', color: 'var(--text-main)', typeName: 'Python Daemon' };
-    }
-    if (pt.includes('rust') || sc.includes('cargo') || sc.includes('.rs')) {
-      return { name: 'rust', color: 'var(--text-main)', typeName: 'Rust Daemon' };
-    }
-    if (pt.includes('go') || sc.includes('go run') || sc.includes('.go')) {
-      return { name: 'go', color: 'var(--text-main)', typeName: 'Go Daemon' };
-    }
-    if (pt.includes('node') || sc.includes('node') || sc.includes('npm') || sc.includes('yarn') || sc.includes('pnpm') || sc.includes('bun')) {
-      return { name: 'nodejs', color: 'var(--text-main)', typeName: 'Node.js Daemon' };
-    }
-    if (pt.includes('php') || sc.includes('php')) {
-      return { name: 'php', color: 'var(--text-main)', typeName: 'PHP Daemon' };
-    }
-    if (pt.includes('ruby') || sc.includes('ruby') || sc.includes('rails') || sc.includes('puma')) {
-      return { name: 'ruby', color: 'var(--text-main)', typeName: 'Ruby Daemon' };
-    }
-    if (pt.includes('docker') || sc.includes('docker')) {
-      return { name: 'docker', color: 'var(--text-main)', typeName: 'Docker Daemon' };
-    }
-    if (pt.includes('discord') || sc.includes('discord') || name.includes('discord')) {
-      return { name: 'nodejs', color: 'var(--text-main)', typeName: 'Backend Service' };
-    }
-    if (pt.includes('telegram') || sc.includes('telegram') || name.includes('telegram')) {
-      return { name: 'python', color: 'var(--text-main)', typeName: 'Backend Service' };
-    }
-    return { name: 'terminal', color: 'var(--text-main)', typeName: 'Backend Service' };
+  const app = {
+    project_kind: r.kind === 'service' ? 'service' : p.project_kind,
+    project_type: r.projectType || r.project_type || p.project_type || '',
+    start_cmd: r.startCmd || r.start_cmd || p.start_cmd || '',
+    build_cmd: p.build_cmd,
+    install_cmd: p.install_cmd,
+  };
+  const type = app.project_type.toLowerCase();
+  if (app.project_kind === 'service' && (type === 'game' || type.startsWith('game:'))) {
+    const game = gameForType(type);
+    return { name: gameIconName(game), color: 'var(--text-main)', typeName: game ? game.name : 'Game Server', isGame: true, game };
   }
-
-  // Website kind
-  if (pt.includes('node') || pt.includes('express') || sc.includes('node') || sc.includes('npm') || sc.includes('yarn') || sc.includes('pnpm') || sc.includes('bun')) {
-    return { name: 'nodejs', color: 'var(--text-main)', typeName: 'Node.js App' };
-  }
-  if (pt.includes('next')) {
-    return { name: 'typescript', color: 'var(--text-main)', typeName: 'Next.js App' };
-  }
-  if (pt.includes('react') || pt.includes('typescript')) {
-    return { name: 'typescript', color: 'var(--text-main)', typeName: 'React / TS App' };
-  }
-  if (pt.includes('python') || sc.includes('python') || sc.includes('.py')) {
-    return { name: 'python', color: 'var(--text-main)', typeName: 'Python Web' };
-  }
-  if (pt.includes('go') || sc.includes('go run') || sc.includes('.go')) {
-    return { name: 'go', color: 'var(--text-main)', typeName: 'Go Web App' };
-  }
-  if (pt.includes('rust') || sc.includes('cargo') || sc.includes('.rs')) {
-    return { name: 'rust', color: 'var(--text-main)', typeName: 'Rust Web App' };
-  }
-  if (pt.includes('php') || sc.includes('php')) {
-    return { name: 'php', color: 'var(--text-main)', typeName: 'PHP Site' };
-  }
-  if (pt.includes('ruby') || sc.includes('ruby') || sc.includes('rails')) {
-    return { name: 'ruby', color: 'var(--text-main)', typeName: 'Ruby Web App' };
-  }
-  if (pt.includes('docker') || sc.includes('docker')) {
-    return { name: 'docker', color: 'var(--text-main)', typeName: 'Docker Container' };
-  }
-
-  return { name: 'globe', color: 'var(--text-main)', typeName: p.project_type || 'Website' };
+  const stack = appStack(app);
+  return { name: stack.icon, color: 'var(--text-main)', typeName: stack.name };
 }
 
 // ============================================================================
@@ -573,9 +515,9 @@ function renderResourceBreakdown(resources) {
       subtitle = `<span style="color:var(--text-dim)">${engineMeta((state.databases || []).find((d) => d.id === Number(r.id))).instance}</span>${nodeTag}`;
     } else if (r.kind === 'service') {
       const sha = r.commitSha ? `<span class="sha-pill" style="font-size:10px; margin-left:4px;">${shortSha(r.commitSha)}</span>` : '';
-      subtitle = `<span style="color:var(--text-dim)">${iconInfo.isGame ? 'Game Server' : 'Backend Service'}</span>${sha}${nodeTag}`;
+      subtitle = `<span style="color:var(--text-dim)">${iconInfo.isGame ? 'Game Server' : iconInfo.typeName}</span>${sha}${nodeTag}`;
     } else {
-      const dom = r.domain ? `<a href="http://${escapeHtml(r.domain)}" target="_blank" class="domain-badge" style="font-size:11px;" onclick="event.stopPropagation()">${escapeHtml(r.domain)}</a>` : `<span style="color:var(--text-dim)">${r.port ? 'Website' : 'Local only'}</span>`;
+      const dom = r.domain ? `<a href="http://${escapeHtml(r.domain)}" target="_blank" class="domain-badge" style="font-size:11px;" onclick="event.stopPropagation()">${escapeHtml(r.domain)}</a>` : `<span style="color:var(--text-dim)">${iconInfo.typeName}</span>`;
       const sha = r.commitSha ? `<span class="sha-pill" style="font-size:10px; margin-left:4px;">${shortSha(r.commitSha)}</span>` : '';
       subtitle = `${dom}${sha}${nodeTag}`;
     }

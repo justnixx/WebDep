@@ -245,8 +245,8 @@ async function loadDatabaseOverviewSection(db) {
         </div>
       </div>
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--bg-alt); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 8px 12px;">
-        <div style="min-width: 0; flex: 1;">
-          <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 2px;">PostgreSQL CLI Command &bull; Data Dir: <code>${escapeHtml(dataDir)}</code></div>
+        <div style="min-width: 0; flex: 1 1 260px;">
+          <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 2px;">PostgreSQL CLI Command &bull; Data Dir: <code style="overflow-wrap: anywhere;">${escapeHtml(dataDir)}</code></div>
           <code style="font-size: 12px; color: var(--text-main); word-break: break-all;">${escapeHtml(psqlCmd)}</code>
         </div>
         <div style="display: flex; gap: 6px; flex-shrink: 0;">

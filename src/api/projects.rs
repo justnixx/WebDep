@@ -416,13 +416,28 @@ pub(crate) fn sanitize_domains<I: IntoIterator<Item = String>>(domains: I) -> Ve
         .collect()
 }
 
+/// The settings as sent. What a form leaves out keeps its saved value instead of being reset.
+fn with_saved_fields(saved: Option<&Project>, sent: serde_json::Value) -> Result<Project, (StatusCode, String)> {
+    let invalid = |e: serde_json::Error| (StatusCode::UNPROCESSABLE_ENTITY, format!("Invalid settings: {e}"));
+    let mut all = match saved {
+        Some(p) => serde_json::to_value(p).map_err(invalid)?,
+        None => serde_json::json!({}),
+    };
+    match (all.as_object_mut(), sent) {
+        (Some(all), serde_json::Value::Object(sent)) => all.extend(sent),
+        _ => return Err((StatusCode::UNPROCESSABLE_ENTITY, "Invalid settings: not an object".into())),
+    }
+    serde_json::from_value(all).map_err(invalid)
+}
+
 pub(crate) async fn update_project_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     AxPath(id): AxPath<i64>,
-    Json(mut p): Json<Project>,
+    Json(sent): Json<serde_json::Value>,
 ) -> Result<Json<Project>, (StatusCode, String)> {
     let prev = state.projects.get(id).await.ok().flatten();
+    let mut p = with_saved_fields(prev.as_ref(), sent)?;
     let existing_kind = prev
         .as_ref()
         .map(|old| old.project_kind.as_str())
@@ -1075,5 +1090,32 @@ import /etc/passwd", "a b.com", "*", "{env.X}", "a.com;b.com", "[zzz]",
         ] {
             assert_eq!(normalize_domain(bad), "", "{bad:?} must be refused");
         }
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn a_save_changes_only_what_it_sends() {
+        let saved: Project = serde_json::from_value(serde_json::json!({
+            "id": 7, "name": "bot", "slug": "bot", "repo_url": "https://example.com/a.git", "branch": "live",
+            "install_cmd": "npm ci", "build_cmd": "npm run build", "start_cmd": "node .", "health_url": "http://127.0.0.1:{{PORT}}/up",
+            "health_timeout_s": 90, "stability_s": 9, "auto_deploy": true, "ssl_email": "ops@example.com",
+            "domains": ["a.example.com"], "port": 8100, "access_mode": "public"
+        }))
+        .unwrap();
+        let sent = serde_json::json!({ "name": "robot", "slug": "bot", "repo_url": "https://example.com/a.git", "install_cmd": "" });
+        let p = with_saved_fields(Some(&saved), sent).unwrap();
+        assert_eq!((p.name.as_str(), p.install_cmd.as_str()), ("robot", ""), "sent values win, empty ones too");
+        assert_eq!((p.build_cmd.as_str(), p.start_cmd.as_str(), p.branch.as_str()), ("npm run build", "node .", "live"));
+        assert_eq!((p.health_url.as_str(), p.health_timeout_s, p.stability_s), ("http://127.0.0.1:{{PORT}}/up", 90, 9));
+        assert_eq!((p.auto_deploy, p.ssl_email.as_str(), p.port), (true, "ops@example.com", Some(8100)));
+        assert_eq!((p.domains, p.access_mode.as_str()), (vec!["a.example.com".to_string()], "public"));
+
+        assert!(with_saved_fields(Some(&saved), serde_json::json!([1])).is_err());
+        assert!(with_saved_fields(Some(&saved), serde_json::json!({ "port": "x" })).is_err());
+        assert!(with_saved_fields(None, serde_json::json!({ "name": "x" })).is_err(), "nothing saved to fall back on");
     }
 }

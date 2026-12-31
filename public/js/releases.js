@@ -52,7 +52,7 @@ async function loadReleasesView() {
             <td>${formatDate(r.deployed_at || r.created_at)}</td>
             <td><span class="badge ${r.build_status === 'success' ? 'badge-success' : 'badge-neutral'}">${escapeHtml(r.build_status ? r.build_status.charAt(0).toUpperCase() + r.build_status.slice(1) : '')}</span></td>
             <td><span class="badge ${r.health_status === 'ok' ? 'badge-success' : 'badge-neutral'}">${escapeHtml(r.health_status ? r.health_status.charAt(0).toUpperCase() + r.health_status.slice(1) : '')}</span></td>
-            <td>${isLive ? '<span class="badge badge-success">Live</span>' : '<span class="badge badge-neutral">Retained</span>'}</td>
+            <td>${releaseBadge(r)}</td>
             <td>
               <div style="display: flex; gap: 6px;">
                 ${hasPower('deploy') && !isLive && r.status === 'succeeded' ? `<button class="btn btn-primary btn-sm" onclick="rollbackToRelease(${p.id}, ${r.id})">Rollback</button>` : ''}
@@ -68,6 +68,13 @@ async function loadReleasesView() {
     if (!isOpen()) return;
     tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--danger); padding: 24px;">${escapeHtml(err.message)}</td></tr>`;
   }
+}
+
+function releaseBadge(r) {
+  if (r.live) return '<span class="badge badge-success">Live</span>';
+  if (r.status === 'succeeded') return '<span class="badge badge-neutral">Retained</span>';
+  if (r.status === 'failed') return '<span class="badge badge-danger" title="It never went live, so you can\'t roll back to it">Not deployed</span>';
+  return '<span class="badge badge-warning">In progress</span>';
 }
 
 async function loadRollbacksView() {

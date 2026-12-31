@@ -24,6 +24,9 @@ import { consumePendingViewStagger, staggerElements } from './motion_ui.js';
 export * from './databases_modal.js';
 export { DB_PIPELINE_STAGES };
 
+/** Why the last load failed, or empty. */
+let loadError = '';
+
 export async function loadDatabases(force = false) {
   if (typeof window.hasAnyPower === 'function' && !window.hasAnyPower(['databases', 'databases_manage']) && !window.canCreate?.('database')) {
     state.databases = [];
@@ -34,6 +37,7 @@ export async function loadDatabases(force = false) {
   try {
     const list = await api('/api/databases', force ? { noCache: true } : {});
     const incoming = Array.isArray(list) ? list : [];
+    loadError = '';
     const pendingSet = state.pendingLifecycleDatabases;
     if (!force && pendingSet && pendingSet.size > 0 && Array.isArray(state.databases)) {
       const prevById = new Map(state.databases.map((d) => [d.id, d]));
@@ -53,10 +57,9 @@ export async function loadDatabases(force = false) {
     if (badge) badge.textContent = state.databases.length;
     window.leaveMissingEntity?.('database', force);
   } catch (err) {
+    // Keep what is on screen: a request that failed doesn't mean the databases are gone.
     console.warn('Failed to load databases:', err);
-    state.databases = [];
-    const badge = document.getElementById('badge-databases-count');
-    if (badge) badge.textContent = 0;
+    loadError = err.message;
   }
 }
 
@@ -164,6 +167,11 @@ export function renderDatabasesList() {
       (d.db_name || '').toLowerCase().includes(q) ||
       (d.db_user || '').toLowerCase().includes(q);
   });
+
+  if (!list.length && loadError) {
+    setHtmlIfChanged(container, `<div class="load-error">Could not load databases: ${escapeHtml(loadError)}</div>`);
+    return;
+  }
 
   if (!filtered.length) {
     setHtmlIfChanged(container, `
