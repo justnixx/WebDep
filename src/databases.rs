@@ -54,6 +54,7 @@ pub struct ManagedDatabase {
 pub struct DatabaseOverviewSummary {
     pub id: i64,
     pub name: String,
+    pub engine: String,
     pub port: u16,
     pub domain: String,
     pub status: String,
@@ -421,7 +422,7 @@ impl Databases {
 
     pub async fn list_overview_summaries(&self) -> Result<Vec<DatabaseOverviewSummary>, String> {
         let rows = sqlx::query(
-            "SELECT d.id, d.name, d.port, d.domain, d.status, d.container_id, d.data_dir, d.linked_project_id, d.node_id \
+            "SELECT d.id, d.name, d.port, d.domain, d.status, d.container_id, d.data_dir, d.linked_project_id, d.node_id, d.engine \
              FROM databases d ORDER BY d.id DESC",
         )
         .fetch_all(&self.db)
@@ -440,6 +441,7 @@ impl Databases {
                     data_dir: r.try_get(6).map_err(|e| e.to_string())?,
                     linked_project_id: r.try_get(7).map_err(|e| e.to_string())?,
                     node_id: r.try_get(8).map_err(|e| e.to_string())?,
+                    engine: r.try_get(9).map_err(|e| e.to_string())?,
                 })
             })
             .collect()

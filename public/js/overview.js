@@ -311,9 +311,16 @@ if (typeof document !== 'undefined') {
   });
 }
 
+// The engine of a database row. The server sends it with the row (row ids look like "database-5").
+function rowEngine(r) {
+  const dbId = Number(r.databaseId ?? r.database_id);
+  const db = (state.databases || []).find((d) => Number(d.id) === dbId);
+  return engineMeta(db || r.projectType || r.project_type);
+}
+
 function getWorkloadIconInfo(r) {
   if (r.kind === 'database') {
-    const meta = engineMeta((state.databases || []).find((d) => d.id === Number(r.id)));
+    const meta = rowEngine(r);
     return { name: meta.icon, color: 'var(--text-main)', typeName: meta.instance };
   }
   if (r.kind === 'panel') {
@@ -512,7 +519,7 @@ function renderResourceBreakdown(resources) {
     if (r.kind === 'panel') {
       subtitle = `<span style="color:var(--text-dim)">Core Platform Daemon</span>${nodeTag}`;
     } else if (r.kind === 'database') {
-      subtitle = `<span style="color:var(--text-dim)">${engineMeta((state.databases || []).find((d) => d.id === Number(r.id))).instance}</span>${nodeTag}`;
+      subtitle = `<span style="color:var(--text-dim)">${rowEngine(r).instance}</span>${nodeTag}`;
     } else if (r.kind === 'service') {
       const sha = r.commitSha ? `<span class="sha-pill" style="font-size:10px; margin-left:4px;">${shortSha(r.commitSha)}</span>` : '';
       subtitle = `<span style="color:var(--text-dim)">${iconInfo.isGame ? 'Game Server' : iconInfo.typeName}</span>${sha}${nodeTag}`;

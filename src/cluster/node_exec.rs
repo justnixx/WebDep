@@ -2612,8 +2612,16 @@ pub async fn execute_rpc(
         }
         // Uninstall and update share their shape: built-in ids go to the package manager, then
         // the node re-detects its modules. Custom modules have no update path.
-        "modules.uninstall" | "modules.update" => {
+        "modules.uninstall" | "modules.update" | "modules.version.install" | "modules.version.use" | "modules.version.remove" => {
+            use crate::cluster::module_versions::VersionAction;
             let updating = op == "modules.update";
+            let uninstalling = op == "modules.uninstall";
+            let version_action = match op.as_str() {
+                "modules.version.install" => Some(VersionAction::Install),
+                "modules.version.use" => Some(VersionAction::Use),
+                "modules.version.remove" => Some(VersionAction::Remove),
+                _ => None,
+            };
             let module_ids: Vec<String> = params["moduleIds"]
                 .as_array()
                 .map(|arr| {
@@ -2631,7 +2639,7 @@ pub async fn execute_rpc(
                 None,
                 "system",
                 "info",
-                &format!("{} VPS modules [{ids_log}]...", if updating { "Updating" } else { "Uninstalling" }),
+                &format!("{} VPS modules [{ids_log}]...", if uninstalling { "Uninstalling" } else if updating { "Updating" } else { "Changing version of" }),
             );
             let custom = crate::cluster::modules::custom_modules_from_params(&params);
             let res = tokio::task::spawn_blocking(move || {
@@ -2640,12 +2648,14 @@ pub async fn execute_rpc(
                     .partition(|id| id.starts_with(crate::cluster::modules::CUSTOM_MODULE_PREFIX));
                 let mut results = if builtin_ids.is_empty() {
                     Vec::new()
+                } else if let Some(action) = version_action {
+                    crate::cluster::module_versions::apply_sync(&builtin_ids, action)
                 } else if updating {
                     crate::cluster::module_updates::update_node_modules_sync(&builtin_ids)
                 } else {
                     crate::cluster::modules::uninstall_node_modules_sync(&builtin_ids).0
                 };
-                if !updating {
+                if uninstalling {
                     results.extend(crate::cluster::modules::apply_custom_modules_sync(&custom, &custom_ids, false));
                 }
                 let mut caps = detect_capabilities_with_p2p(port_opt);
@@ -2667,7 +2677,7 @@ pub async fn execute_rpc(
                         }),
                     )
                 }
-                Err(e) => err_resp(req_id, 500, format!("Module {} worker panicked: {e}", if updating { "update" } else { "uninstall" })),
+                Err(e) => err_resp(req_id, 500, format!("Module {} worker panicked: {e}", if uninstalling { "uninstall" } else { "update" })),
             }
         }
         other => err_resp(req_id, 404, format!("Unknown remote RPC op '{other}'")),

@@ -135,6 +135,7 @@ pub fn detect_java_exe() -> Option<(PathBuf, PathBuf)> {
         // 3. Otherwise the newest JDK/JRE installed in the standard folders. Taking the first one
         //    found picked Java 21 over 25 depending on directory order, and new Minecraft needs 25.
         let search_dirs = [
+            crate::cluster::module_versions::JAVA_STORE,
             "/usr/lib/jvm",
             "/usr/java",
             "/opt/java",

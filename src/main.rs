@@ -508,6 +508,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // the Uptime page (see api/uptime.rs).
         tokio::spawn(crate::api::uptime::run(state.clone()));
         tokio::spawn(crate::api::backup_schedules::run(state.clone()));
+        // New versions of the VPS modules are looked for once a day (see api/module_watch.rs).
+        tokio::spawn(crate::api::module_watch::run(state.clone()));
 
         // Expired restore undo copies are cleaned up every 5 minutes.
         let state = state.clone();

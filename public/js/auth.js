@@ -374,6 +374,8 @@ export async function onAuthenticated(isFreshLogin = false) {
   ]).catch((err) => {
     console.warn('Initial project/db load warning:', err);
   });
+  // Fills the "updates available" count in the menu; nothing waits for it.
+  if (isAdmin()) void window.loadModulesView?.();
 
   const loginView = document.getElementById('login-view');
   const appEl = document.getElementById('app');

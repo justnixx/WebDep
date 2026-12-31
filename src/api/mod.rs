@@ -17,6 +17,7 @@ pub mod limit_watch;
 pub mod uptime;
 pub mod git_credentials;
 pub mod backup_schedules;
+pub(crate) mod module_watch;
 pub mod db_backups;
 pub mod db_move;
 
@@ -288,6 +289,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/cluster/nodes/:id/modules/update",
             post(update_node_modules_handler),
+        )
+        .route(
+            "/api/cluster/nodes/:id/modules/version",
+            post(module_version_handler),
         )
         .route("/api/cluster/fleet-update", post(fleet_update_handler))
         // Live App Shifting (`Move to Node`)

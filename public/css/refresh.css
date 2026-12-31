@@ -197,7 +197,7 @@ select.form-control {
   background: var(--danger-bg, rgba(239, 68, 68, 0.12));
 }
 
-/* "Update to x.y" pill next to a module's name */
+/* "Update available" pill next to a module's name */
 .modules-update-btn {
   flex-shrink: 1;
   min-width: 0;
@@ -206,7 +206,10 @@ select.form-control {
   border: 1px solid var(--info-border, rgba(59, 130, 246, 0.4));
   background: var(--info-bg, rgba(59, 130, 246, 0.12));
   color: var(--info-light, #93c5fd);
-  font: 600 10.5px/1.6 var(--font-mono);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.6;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -217,11 +220,34 @@ select.form-control {
   background: var(--info-border, rgba(59, 130, 246, 0.25));
 }
 .modules-update-btn:disabled { opacity: 0.6; cursor: progress; }
-.modules-update-btn.is-static { cursor: default; font-family: inherit; }
+.modules-update-btn.is-static { cursor: default; }
+.modules-tile-status .modules-versions-btn { width: auto; flex-shrink: 0; padding: 2px 8px; font-size: 10.5px; }
+.modules-latest { font-size: 11px; line-height: 1.35; color: var(--text-dim); }
+.modules-latest.is-new, .modules-updates-found { color: var(--info-light, #93c5fd); font-weight: 600; }
+
+/* Versions window */
+.module-versions-heading { margin: 0 0 8px; font-size: 12.5px; font-weight: 600; color: var(--text-main); }
+.module-versions-list + .module-versions-heading,
+.module-versions-empty + .module-versions-heading { margin-top: 20px; }
+.module-versions-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+.module-version-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; }
+.module-version-row + .module-version-row { border-top: 1px solid var(--border-subtle); }
+.module-version-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.module-version-number { font: 600 13px/1.4 var(--font-mono); color: var(--text-main); }
+.module-version-note, .module-versions-empty { font-size: 11.5px; color: var(--text-dim); overflow-wrap: anywhere; }
+.module-versions-empty { margin: 0; }
+.module-versions-list + .module-versions-empty { margin-top: 14px; }
+.module-version-tag { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-medium); font-size: 10.5px; color: var(--text-normal); }
+.module-version-tag.is-new { border-color: var(--info-border, rgba(59, 130, 246, 0.4)); color: var(--info-light, #93c5fd); }
+.module-version-actions { display: flex; gap: 6px; }
 
 @media (max-width: 640px) {
   .modules-node-card { padding: 12px 14px; }
   .modules-node-grid { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 8px; }
+  /* The name and "Update available" do not fit side by side: the label goes below. */
+  .modules-tile-top { flex-wrap: wrap; justify-content: flex-start; }
+  .modules-tile-name { max-width: 100%; }
+  .modules-update-btn { flex-shrink: 0; }
 }
 
 button.preset-chip { font-family: inherit; line-height: 1.5; }

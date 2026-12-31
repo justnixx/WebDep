@@ -1104,7 +1104,8 @@ fn compute_overview_bytes_sync(
             node_id: Some(eff_node_id),
             commit_sha: None,
             domain: if db.domain.is_empty() { None } else { Some(db.domain) },
-            project_type: Some("postgres".to_string()),
+            // The engine, so the page shows the right logo and name (Redis, MariaDB, PostgreSQL).
+            project_type: Some(db.engine),
             start_cmd: None,
         });
     }

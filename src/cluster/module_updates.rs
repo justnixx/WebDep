@@ -194,6 +194,25 @@ mod sys {
         super::super::modules::run_pkg_cmd(use_sudo, pm, &args, envs)
     }
 
+    /// Removes the package that owns `<dir>/<command>`.
+    pub fn remove_owning_package(pm: &str, dir: &str, command: &str) -> Result<String, String> {
+        let path = format!("{dir}/{command}");
+        let pkg = owning_package(pm, &path)
+            .ok_or_else(|| format!("{path} was not installed with {pm}, so it can't be removed from here."))?;
+        let use_sudo = !super::super::modules::is_effective_root();
+        let (args, envs): (Vec<&str>, &[(&str, &str)]) = match pm {
+            "apt-get" => (vec!["-o", "DPkg::Lock::Timeout=120", "remove", "-y", &pkg], &[("DEBIAN_FRONTEND", "noninteractive")]),
+            "dnf" | "yum" => (vec!["remove", "-y", &pkg], &[]),
+            _ => return Err(format!("Removing this copy from the panel is not supported with {pm}")),
+        };
+        super::super::modules::run_pkg_cmd(use_sudo, pm, &args, envs)?;
+        if std::path::Path::new(&path).exists() {
+            Err(format!("{pkg} was removed, but {path} is still there"))
+        } else {
+            Ok(format!("Package {pkg} removed"))
+        }
+    }
+
     pub fn update_modules(pm: &str, ids: &[String]) -> Vec<ModuleInstallResult> {
         let catalog = super::super::modules::module_catalog();
         let mut index_refreshed = false;
@@ -282,6 +301,9 @@ pub fn refresh_package_index(pm: &str, force: bool) -> Result<(), String> {
         Ok(())
     }
 }
+
+#[cfg(unix)]
+pub use sys::remove_owning_package;
 
 /// Updates the given built-in modules through the package manager.
 pub fn update_node_modules_sync(ids: &[String]) -> Vec<ModuleInstallResult> {

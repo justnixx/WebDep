@@ -30,6 +30,9 @@ pub struct NodeModuleStatus {
     /// Newer version the package manager offers for `package` (empty when up to date or unknown).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub update_available: String,
+    /// Every installed version, for languages with version choices (see `module_versions`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<super::module_versions::ModuleCopy>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -572,6 +575,9 @@ pub fn detect_node_modules_sync() -> NodeModulesSnapshot {
         .map(|entry| check_single_module(&entry.id))
         .collect();
     super::module_updates::fill_updates(&pm, &mut modules);
+    for st in &mut modules {
+        st.copies = super::module_versions::copies(&st.id);
+    }
     NodeModulesSnapshot {
         package_manager: pm,
         modules,
@@ -977,13 +983,19 @@ pub fn uninstall_node_modules_sync(module_ids: &[String]) -> (Vec<ModuleInstallR
                 continue;
             }
 
+            // Versions the panel installed go first: they would keep the module detected.
+            if let Err(e) = super::module_versions::remove_all(&id) {
+                results.push(ModuleInstallResult::new(id, false, true, format!("Could not remove the installed versions: {e}"), String::new()));
+                continue;
+            }
+
             let current = check_single_module(&id);
             if !current.installed {
                 results.push(ModuleInstallResult::new(
                     id,
                     true,
                     false,
-                    "Already not installed".to_string(),
+                    "Not installed any more".to_string(),
                     String::new(),
                 ));
                 continue;

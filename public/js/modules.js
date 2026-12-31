@@ -3,6 +3,9 @@
  * Displays cross-VPS installation readiness for required tools (unrar, git)
  * and language runners (Node.js, Python, Java, Go, Rust, PHP, Ruby, .NET),
  * and installs or removes modules on each VPS. Nothing is shown as "missing": operators install what they need.
+ *
+ * The panel looks for new versions once a day and only reports them. Node.js, Java, Go, Rust and .NET can have
+ * several versions on one Linux server: the Versions window installs, switches and removes them.
  */
 
 import {
@@ -14,6 +17,7 @@ import {
   nodeLabel,
   openModal,
   closeModal,
+  formatRelativeTime,
 } from './state.js';
 import { api, toast } from './api.js';
 
@@ -52,6 +56,9 @@ function shortVersion(ver) {
   // "go version go1.26.0 darwin/arm64"): show just the version number, full text stays in the tooltip.
   const version = findVersionNumber(s);
   if (version) return version;
+  // Some releases have no dot: 'openjdk version "25" 2025-09-16'.
+  const plain = s.match(/\d+/);
+  if (plain && /version/i.test(s)) return plain[0];
   const cleaned = s.replace(/^"|"$/g, '');
   return cleaned.length > 16 ? `${cleaned.slice(0, 15)}…` : cleaned;
 }
@@ -67,6 +74,7 @@ export async function loadModulesView(force = false) {
     if (res && Array.isArray(res.nodes)) {
       modulesData = res;
       renderModulesView();
+      renderVersionsModal();
     }
   } catch (err) {
     console.warn('Failed loading VPS modules:', err);
@@ -155,6 +163,7 @@ export async function installNodeModules(nodeId, moduleIds = [], label = '') {
   } finally {
     setInstallBusy(key, false);
     renderModulesView();
+    renderVersionsModal();
   }
 }
 
@@ -193,6 +202,7 @@ export async function uninstallNodeModules(nodeId, moduleId, moduleName = '', no
   } finally {
     setInstallBusy(key, false);
     renderModulesView();
+    renderVersionsModal();
   }
 }
 
@@ -229,10 +239,227 @@ export async function updateNodeModule(nodeId, moduleId, moduleName = '', nodeNa
   } finally {
     setInstallBusy(key, false);
     renderModulesView();
+    renderVersionsModal();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// New versions
+// ---------------------------------------------------------------------------
+
+/** The version this module can be updated to, or '' when it is up to date. */
+function newerVersion(st) {
+  return st.installed ? (st.newRelease || st.updateAvailable || '') : '';
+}
+
+/** Whether an admin can install that newer version from this page. */
+function canUpdate(st) {
+  return Boolean(st.installed && (st.updateAvailable || (st.newRelease && st.versionChoices)));
+}
+
+function updatesOn(node) {
+  return (node.modules || []).filter(canUpdate).length;
+}
+
+function renderUpdatesBadge() {
+  const badge = document.getElementById('badge-modules-updates');
+  if (!badge) return;
+  const count = state.user?.isAdmin ? (modulesData?.nodes || []).reduce((sum, n) => sum + updatesOn(n), 0) : 0;
+  badge.textContent = String(count);
+  badge.style.display = count ? '' : 'none';
+  badge.title = count === 1 ? '1 module update available' : `${count} module updates available`;
+}
+
+// The "Update available" pill. A click opens the versions, or updates directly when the package
+// manager is the only choice.
+function updatePill(n, entry, st, label, isMainAdmin) {
+  if (!canUpdate(st)) return '';
+  const version = st.versionChoices ? newerVersion(st) : st.updateAvailable;
+  const title = `Update available: ${entry.name} ${version}`;
+  if (!isMainAdmin || !isNodeReachable(n)) {
+    return `<span class="modules-update-btn is-static" title="${escapeHtml(title)}">Update available</span>`;
+  }
+  const updating = activeInstalls.has(`update:${n.nodeId}:${entry.id}`);
+  const onClick = st.versionChoices
+    ? `window.openModuleVersions(${n.nodeId}, ${jsArg(entry.id)})`
+    : `window.updateNodeModule(${n.nodeId}, ${jsArg(entry.id)}, ${jsArg(entry.name)}, ${jsArg(label)}, ${jsArg(st.updateAvailable)})`;
+  return `<button type="button" class="modules-update-btn" ${updating ? 'disabled' : ''} title="${escapeHtml(title)}" onclick="${onClick}">${updating ? 'Updating…' : 'Update available'}</button>`;
+}
+
+// One quiet line under the installed version: the newest version, or that this is it.
+function latestLine(n, st) {
+  if (!st.latestRelease && !st.updateAvailable) return '';
+  const newer = newerVersion(st);
+  if (!st.installed) return `<div class="modules-latest">Latest ${escapeHtml(st.latestRelease)}</div>`;
+  if (!newer) {
+    // No number to compare (a tool that does not answer its version question).
+    const known = /\d/.test(st.version || '');
+    return `<div class="modules-latest">${known ? 'Up to date' : `Latest ${escapeHtml(st.latestRelease)}`}</div>`;
+  }
+  if (canUpdate(st)) {
+    if (st.versionChoices) return `<div class="modules-latest is-new">Latest ${escapeHtml(newer)}</div>`;
+    // Only the package manager's version can be installed here, which can be older than the newest.
+    const title = st.newRelease ? `The newest release is ${st.newRelease}; this server's packages offer ${st.updateAvailable}.` : '';
+    return `<div class="modules-latest is-new" title="${escapeHtml(title)}">Packages offer ${escapeHtml(st.updateAvailable)}</div>`;
+  }
+  const fromPackages = ['apt-get', 'dnf', 'yum', 'apk'].includes(n.packageManager);
+  const why = fromPackages ? "This server's package source does not offer it yet." : 'Update it the way it was installed.';
+  return `<div class="modules-latest" title="${escapeHtml(`${newer} is out. ${why}`)}">${escapeHtml(newer)} is out${fromPackages ? ', not in packages yet' : ''}</div>`;
+}
+
+const isNodeReachable = (n) => Boolean(n.isLocal || n.status === 'online' || n.status === 'draining');
+
+let versionsTarget = null;
+
+export function openModuleVersions(nodeId, moduleId) {
+  versionsTarget = { nodeId: Number(nodeId), moduleId };
+  renderVersionsModal();
+  openModal('modal-module-versions');
+}
+
+function renderVersionsModal() {
+  const body = document.getElementById('module-versions-body');
+  if (!versionsTarget || !body) return;
+  const { nodeId, moduleId } = versionsTarget;
+  const node = (modulesData?.nodes || []).find((n) => Number(n.nodeId) === nodeId);
+  const entry = (modulesData?.catalog || []).find((c) => c.id === moduleId);
+  const st = (node?.modules || []).find((m) => m.id === moduleId);
+  if (!node || !entry || !st) return;
+
+  const title = document.getElementById('module-versions-title');
+  if (title) title.textContent = `${entry.name} on ${moduleNodeLabel(node)}`;
+
+  const copies = Array.isArray(st.copies) ? st.copies : [];
+  const busy = [...activeInstalls].some((k) => k.startsWith(`version:${nodeId}:`))
+    || activeInstalls.has(`node:${nodeId}:${moduleId}`)
+    || activeInstalls.has(`update:${nodeId}:${moduleId}`);
+  const off = busy ? 'disabled' : '';
+  const act = (action, version, shown) => `window.changeModuleVersion(${nodeId}, ${jsArg(moduleId)}, ${jsArg(version)}, ${jsArg(action)}, ${jsArg(shown)})`;
+  const working = (action, version, text, busyText) => (activeInstalls.has(`version:${nodeId}:${moduleId}:${action}:${version}`) ? busyText : text);
+
+  const installedRows = copies.map((c) => {
+    const target = c.source === 'system' ? 'system' : c.version;
+    const shown = c.version || shortVersion(st.version);
+    const canUpgrade = c.source === 'system' && c.active && st.updateAvailable;
+    return `
+      <li class="module-version-row">
+        <div class="module-version-info">
+          <span class="module-version-number">${escapeHtml(shown)}</span>
+          ${c.active ? '<span class="badge badge-success">In use</span>' : ''}
+          <span class="module-version-note">${c.source === 'system' ? 'From the system packages' : 'Installed by the panel'}</span>
+        </div>
+        <div class="module-version-actions">
+          ${canUpgrade ? `<button type="button" class="btn btn-secondary btn-sm" ${off} onclick="window.updateNodeModule(${nodeId}, ${jsArg(moduleId)}, ${jsArg(entry.name)}, ${jsArg(moduleNodeLabel(node))}, ${jsArg(st.updateAvailable)})">Update to ${escapeHtml(st.updateAvailable)}</button>` : ''}
+          ${c.active ? '' : `<button type="button" class="btn btn-secondary btn-sm" ${off} onclick="${act('use', target, shown)}">${working('use', target, 'Use', 'Switching…')}</button>`}
+          <button type="button" class="btn btn-secondary btn-sm modules-uninstall-btn" ${off} onclick="${act('remove', target, shown)}">${working('remove', target, 'Remove', 'Removing…')}</button>
+        </div>
+      </li>`;
+  });
+  // A copy the panel did not install and no package owns, such as rustup or nvm.
+  if (st.installed && !copies.some((c) => c.active)) {
+    installedRows.unshift(`
+      <li class="module-version-row">
+        <div class="module-version-info">
+          <span class="module-version-number">${escapeHtml(shortVersion(st.version))}</span>
+          <span class="badge badge-success">In use</span>
+          <span class="module-version-note">Installed by hand: ${escapeHtml(st.binaryPath || '')}</span>
+        </div>
+      </li>`);
+  }
+
+  const releases = Array.isArray(modulesData?.releases?.[moduleId]) ? modulesData.releases[moduleId] : [];
+  const have = new Set(copies.filter((c) => c.source === 'panel').map((c) => c.version));
+  const availableRows = releases.filter((r) => !have.has(r.version)).map((r) => `
+      <li class="module-version-row">
+        <div class="module-version-info">
+          <span class="module-version-number">${escapeHtml(r.version)}</span>
+          ${r.version === st.latestRelease ? '<span class="module-version-tag is-new">Recommended</span>' : ''}
+          ${r.lts ? '<span class="module-version-tag" title="Long-term support">LTS</span>' : ''}
+          ${r.released ? `<span class="module-version-note">Released ${escapeHtml(r.released)}</span>` : ''}
+        </div>
+        <div class="module-version-actions">
+          <button type="button" class="btn btn-secondary btn-sm" ${off} onclick="${act('install', r.version, r.version)}">${working('install', r.version, 'Install', 'Installing…')}</button>
+        </div>
+      </li>`);
+  if (!st.installed) {
+    availableRows.push(`
+      <li class="module-version-row">
+        <div class="module-version-info">
+          <span class="module-version-number">System packages</span>
+          <span class="module-version-note">The version this server's package source offers</span>
+        </div>
+        <div class="module-version-actions">
+          <button type="button" class="btn btn-secondary btn-sm" ${off} onclick="window.installNodeModules(${nodeId}, [${jsArg(moduleId)}], ${jsArg(`Install ${entry.name}`)})">${activeInstalls.has(`node:${nodeId}:${moduleId}`) ? 'Installing…' : 'Install'}</button>
+        </div>
+      </li>`);
+  }
+
+  setHtmlIfChanged(body, `
+    <h4 class="module-versions-heading">On this server</h4>
+    ${installedRows.length ? `<ul class="module-versions-list">${installedRows.join('')}</ul>` : '<p class="module-versions-empty">Not installed yet.</p>'}
+    <h4 class="module-versions-heading">Available</h4>
+    ${availableRows.length ? `<ul class="module-versions-list">${availableRows.join('')}</ul>` : `<p class="module-versions-empty">${releases.length ? 'Every current version is installed.' : 'The version list has not been read yet. Click Rescan on the server.'}</p>`}
+    <p class="module-versions-empty">Running apps keep their version until they restart. Old versions stay until you remove them.</p>`);
+}
+
+export async function changeModuleVersion(nodeId, moduleId, version, action, shown = version) {
+  const key = `version:${nodeId}:${moduleId}:${action}:${version}`;
+  if ([...activeInstalls].some((k) => k.startsWith(`version:${nodeId}:`))) return;
+  const node = (modulesData?.nodes || []).find((n) => Number(n.nodeId) === Number(nodeId));
+  const st = (node?.modules || []).find((m) => m.id === moduleId);
+  const name = (modulesData?.catalog || []).find((c) => c.id === moduleId)?.name || moduleId;
+  const host = node ? moduleNodeLabel(node) : `Node #${nodeId}`;
+  const copies = st?.copies || [];
+  const removing = copies.find((c) => (c.source === 'system' ? 'system' : c.version) === version);
+  const last = copies.length < 2;
+  const texts = {
+    install: {
+      title: `Install ${name} ${shown}?`,
+      message: `Install ${name} ${shown} on ${host} and use it for new starts and deployments? ${st?.installed ? 'The version you have now stays installed, and you can switch back.' : 'You can remove it at any time.'}`,
+      confirmText: 'Install',
+    },
+    use: {
+      title: `Use ${name} ${shown}?`,
+      message: `Use ${name} ${shown} on ${host} for new starts and deployments? Running apps change when they restart.`,
+      confirmText: 'Use this version',
+    },
+    remove: {
+      title: `Remove ${name} ${shown}?`,
+      message: `Remove ${name} ${shown} from ${host}? ${
+        removing?.active && last ? 'It is the only version here: apps that need it will stop working.'
+          : removing?.active ? 'It is in use now. Another installed version takes over, and running apps should be restarted.'
+            : 'Apps still running on it should be restarted first.'}`,
+      confirmText: 'Remove',
+      danger: true,
+    },
+  };
+  if (!(await showConfirmDialog(texts[action]))) return;
+
+  setInstallBusy(key, true);
+  renderModulesView();
+  renderVersionsModal();
+  try {
+    const res = await api(`/api/cluster/nodes/${nodeId}/modules/version`, {
+      method: 'POST',
+      body: { moduleId, version, action },
+      timeoutMs: 600000,
+    });
+    appendInstallLog(`${texts[action].confirmText} ${name} ${shown} on ${host}`, res);
+    const message = res?.results?.[0]?.message || '';
+    toast(res?.ok ? `${name}: ${message}` : message || `Could not change ${name}`, res?.ok ? 'success' : 'error');
+    await loadModulesView(true);
+  } catch (err) {
+    appendInstallLog(`Version change on ${host}`, { nodes: [{ nodeId, nodeName: host, error: err.message }] });
+    toast(err.message, 'error');
+  } finally {
+    setInstallBusy(key, false);
+    renderModulesView();
+    renderVersionsModal();
   }
 }
 
 export function renderModulesView() {
+  renderUpdatesBadge();
   const data = modulesData;
   const wrap = document.getElementById('modules-matrix-container');
   if (!wrap) return;
@@ -256,7 +483,7 @@ export function renderModulesView() {
 
   const nodeCardsHtml = nodes
     .map((n) => {
-      const isReachable = Boolean(n.isLocal || n.status === 'online' || n.status === 'draining');
+      const isReachable = isNodeReachable(n);
       const label = moduleNodeLabel(n);
       const scanBusy = activeInstalls.has(`refresh:${n.nodeId}`);
 
@@ -268,7 +495,9 @@ export function renderModulesView() {
           if (st.installed) {
             action = `
               <span class="badge badge-success module-version" title="${escapeHtml(st.version || '')}">${escapeHtml(shortVersion(st.version))}</span>
-              ${isMainAdmin && isReachable ? `
+              ${isMainAdmin && isReachable && st.versionChoices ? `
+                <button type="button" class="btn btn-secondary btn-sm modules-versions-btn"
+                  onclick="window.openModuleVersions(${n.nodeId}, ${jsArg(entry.id)})">Versions</button>` : isMainAdmin && isReachable ? `
                 <button type="button" class="btn btn-secondary btn-sm modules-uninstall-btn" ${busy ? 'disabled' : ''}
                   onclick="window.uninstallNodeModules(${n.nodeId}, ${jsArg(entry.id)}, ${jsArg(entry.name)}, ${jsArg(label)})">
                   ${busy ? 'Removing…' : 'Remove'}
@@ -277,23 +506,16 @@ export function renderModulesView() {
           } else if (isMainAdmin && isReachable) {
             action = `
               <button type="button" class="btn btn-secondary btn-sm" ${busy ? 'disabled' : ''}
-                onclick="window.installNodeModules(${n.nodeId}, [${jsArg(entry.id)}], ${jsArg(`Install ${entry.name} on ${label}`)})">
+                onclick="${st.versionChoices
+    ? `window.openModuleVersions(${n.nodeId}, ${jsArg(entry.id)})`
+    : `window.installNodeModules(${n.nodeId}, [${jsArg(entry.id)}], ${jsArg(`Install ${entry.name} on ${label}`)})`}">
                 ${busy ? 'Installing…' : 'Install'}
               </button>`;
           } else {
             action = '<span class="modules-not-installed">Not installed</span>';
           }
           const isCustom = entry.category === 'custom';
-          // A newer version in the node's package index: admins get a one-click update.
-          const updating = activeInstalls.has(`update:${n.nodeId}:${entry.id}`);
-          const update = st.installed && st.updateAvailable
-            ? (isMainAdmin && isReachable
-              ? `<button type="button" class="modules-update-btn" ${updating ? 'disabled' : ''}
-                  title="Update available: ${escapeHtml(st.package || entry.name)} ${escapeHtml(st.updateAvailable)}"
-                  onclick="window.updateNodeModule(${n.nodeId}, ${jsArg(entry.id)}, ${jsArg(entry.name)}, ${jsArg(label)}, ${jsArg(st.updateAvailable)})">
-                  ${updating ? 'Updating…' : `Update to ${escapeHtml(st.updateAvailable)}`}</button>`
-              : `<span class="modules-update-btn is-static" title="Update available: ${escapeHtml(st.updateAvailable)}">Update available</span>`)
-            : '';
+          const update = updatePill(n, entry, st, label, isMainAdmin);
           // Database engines keep their full name ("MariaDB / MySQL"); other modules show their first word.
           const tileName = isCustom
             ? entry.name
@@ -308,6 +530,7 @@ export function renderModulesView() {
                 ${isCustom ? `<span class="modules-custom-tag">Custom</span>${isMainAdmin ? `<button type="button" class="modules-edit-btn" title="Edit ${escapeHtml(entry.name)}" aria-label="Edit ${escapeHtml(entry.name)}" onclick="window.openCustomModuleEditor(${jsArg(entry.id)})"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>` : ''}` : ''}
               </div>
               <div class="modules-tile-status">${action}</div>
+              ${latestLine(n, st)}
             </div>
           `;
         })
@@ -320,6 +543,7 @@ export function renderModulesView() {
               <span class="status-dot ${isReachable ? 'online' : 'offline'}"></span>
               <strong style="color:var(--text-main); font-size:14px;">${escapeHtml(label)}</strong>
               <span class="modules-node-meta" style="font-family:var(--font-mono);">${escapeHtml(n.os || '?')}/${escapeHtml(n.arch || '?')}</span>
+              <span class="modules-node-meta">${updateSummary(n)}</span>
             </div>
             ${isReachable ? `
               <button type="button" class="btn btn-secondary btn-sm" ${scanBusy ? 'disabled' : ''}
@@ -334,6 +558,15 @@ export function renderModulesView() {
 
   setHtmlIfChanged(wrap, `<div class="modules-fleet-list">${nodeCardsHtml}</div>`);
   renderModulesLogs();
+}
+
+// "2 updates available · checked 3h ago"
+function updateSummary(n) {
+  const count = updatesOn(n);
+  const checked = Math.min(...[n.updatesCheckedAt, modulesData?.releasesCheckedAt].map((t) => Number(t) || 0));
+  const found = count ? `<strong class="modules-updates-found">${count} update${count === 1 ? '' : 's'} available</strong>` : (checked ? 'No updates to install' : '');
+  const when = checked ? `checked ${escapeHtml(formatRelativeTime(checked))}` : 'first version check is still to come';
+  return [found, when].filter(Boolean).join(' · ');
 }
 
 function renderModulesLogs() {
@@ -431,3 +664,5 @@ window.refreshNodeModules = refreshNodeModules;
 window.installNodeModules = installNodeModules;
 window.uninstallNodeModules = uninstallNodeModules;
 window.updateNodeModule = updateNodeModule;
+window.openModuleVersions = openModuleVersions;
+window.changeModuleVersion = changeModuleVersion;

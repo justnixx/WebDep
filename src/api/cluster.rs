@@ -8,6 +8,7 @@ use serde::Deserialize;
 use tokio::sync::mpsc;
 
 use super::common::*;
+use crate::cluster::module_versions::VersionAction;
 use crate::cluster::ws::{accept_ws_upgrade, http_base_to_ws_url, WsMessage};
 use crate::cluster::{
     ClusterNode, ClusterWsMessage, CreateEnrollTokenInput, CreateEnrollTokenResponse,
@@ -894,7 +895,9 @@ fn align_node_modules(
 fn build_node_modules_view(
     node: &ClusterNode,
     catalog: &[crate::cluster::modules::ModuleCatalogEntry],
+    watch: &super::module_watch::ModuleWatch,
 ) -> serde_json::Value {
+    use crate::cluster::{module_releases, module_versions};
     let aligned = align_node_modules(catalog, &node.capabilities.modules);
     let mut required_missing: Vec<String> = Vec::new();
     let mut installed_count = 0usize;
@@ -917,6 +920,23 @@ fn build_node_modules_view(
         node.capabilities.package_manager.clone()
     };
 
+    // What each module could be updated to, and whether the panel can install it on this server.
+    let caps = &node.capabilities;
+    let modules: Vec<serde_json::Value> = aligned
+        .iter()
+        .map(|m| {
+            let releases = module_releases::releases_for(&watch.releases, &m.id, &m.version);
+            let mut v = serde_json::to_value(m).unwrap_or_default();
+            if m.installed {
+                let newer = module_releases::newer_release(&m.version, releases).map(|r| r.version.as_str());
+                v["newRelease"] = serde_json::json!(newer.unwrap_or(""));
+            }
+            v["latestRelease"] = serde_json::json!(module_releases::recommended(releases).map(|r| r.version.as_str()).unwrap_or(""));
+            v["versionChoices"] = serde_json::json!(module_versions::supported(&m.id, &caps.os, &caps.arch, &pm));
+            v
+        })
+        .collect();
+
     serde_json::json!({
         "nodeId": node.id,
         "name": node.name,
@@ -931,7 +951,8 @@ fn build_node_modules_view(
         "requiredMissing": required_missing,
         "requiredMissingCount": required_missing.len(),
         "allRequiredReady": required_missing.is_empty(),
-        "modules": aligned,
+        "modules": modules,
+        "updatesCheckedAt": watch.nodes.get(&node.id).copied().unwrap_or(0),
         "lastSeenAt": node.last_seen_at,
     })
 }
@@ -1029,7 +1050,7 @@ pub(crate) async fn delete_custom_module_handler(
 
 /// Re-detects a node's modules. `refresh_index` first refreshes its package index (Rescan), so
 /// newly published versions show up as updates.
-async fn refresh_single_node_caps(
+pub(crate) async fn refresh_single_node_caps(
     state: &AppState,
     node: &ClusterNode,
     refresh_index: bool,
@@ -1089,6 +1110,8 @@ enum ModuleAction {
     Install,
     Uninstall,
     Update,
+    /// Install, switch to or remove one version; ids look like `node@26.15.1`.
+    Version(crate::cluster::module_versions::VersionAction),
 }
 
 impl ModuleAction {
@@ -1097,6 +1120,9 @@ impl ModuleAction {
             ModuleAction::Install => "install",
             ModuleAction::Uninstall => "uninstall",
             ModuleAction::Update => "update",
+            ModuleAction::Version(VersionAction::Install) => "version install",
+            ModuleAction::Version(VersionAction::Use) => "version switch",
+            ModuleAction::Version(VersionAction::Remove) => "version removal",
         }
     }
 
@@ -1105,6 +1131,9 @@ impl ModuleAction {
             ModuleAction::Install => "modules.install",
             ModuleAction::Uninstall => "modules.uninstall",
             ModuleAction::Update => "modules.update",
+            ModuleAction::Version(VersionAction::Install) => "modules.version.install",
+            ModuleAction::Version(VersionAction::Use) => "modules.version.use",
+            ModuleAction::Version(VersionAction::Remove) => "modules.version.remove",
         }
     }
 
@@ -1124,10 +1153,11 @@ impl ModuleAction {
                 ModuleAction::Install => crate::cluster::modules::install_node_modules_sync(&builtin_ids).0,
                 ModuleAction::Uninstall => crate::cluster::modules::uninstall_node_modules_sync(&builtin_ids).0,
                 ModuleAction::Update => crate::cluster::module_updates::update_node_modules_sync(&builtin_ids),
+                ModuleAction::Version(action) => crate::cluster::module_versions::apply_sync(&builtin_ids, action),
             }
         };
         // Custom modules have no update path of their own: their package lines are the admin's.
-        if !matches!(self, ModuleAction::Update) {
+        if matches!(self, ModuleAction::Install | ModuleAction::Uninstall) {
             results.extend(crate::cluster::modules::apply_custom_modules_sync(
                 custom,
                 &custom_ids,
@@ -1169,7 +1199,14 @@ async fn apply_modules_action(
                 serde_json::json!({ "moduleIds": target_ids, "customModules": custom }),
                 std::time::Duration::from_secs(600),
             )
-            .await?;
+            .await
+            .map_err(|(code, msg)| {
+                if matches!(action, ModuleAction::Version(_)) && msg.contains("Unknown remote RPC op") {
+                    (StatusCode::CONFLICT, format!("WebDep on '{}' is too old for this. Update that server first.", node.name))
+                } else {
+                    (code, msg)
+                }
+            })?;
         let results: Vec<crate::cluster::modules::ModuleInstallResult> =
             serde_json::from_value(rpc_res["results"].clone()).unwrap_or_default();
         let caps = serde_json::from_value::<crate::cluster::models::NodeCapabilities>(
@@ -1219,7 +1256,7 @@ async fn apply_modules_action(
         "nodeName": node.name,
         "skipped": false,
         "results": results,
-        "node": build_node_modules_view(&refreshed_node, catalog),
+        "node": build_node_modules_view(&refreshed_node, catalog, &super::module_watch::load(state).await),
     }))
 }
 
@@ -1257,7 +1294,7 @@ async fn run_install_on_single_node(
             "nodeName": node.name,
             "skipped": true,
             "results": [],
-            "node": build_node_modules_view(node, catalog),
+            "node": build_node_modules_view(node, catalog, &super::module_watch::load(state).await),
         }));
     }
 
@@ -1290,15 +1327,18 @@ pub(crate) async fn list_cluster_modules_handler(
         }
     }
 
+    let watch = super::module_watch::load(&state).await;
     let node_views: Vec<serde_json::Value> = nodes
         .iter()
-        .map(|n| build_node_modules_view(n, &catalog))
+        .map(|n| build_node_modules_view(n, &catalog, &watch))
         .collect();
 
     Ok(Json(serde_json::json!({
         "catalog": catalog,
         "nodes": node_views,
         "customModules": custom,
+        "releases": watch.releases,
+        "releasesCheckedAt": watch.checked_at,
     })))
 }
 
@@ -1316,10 +1356,12 @@ pub(crate) async fn refresh_node_modules_handler(
         .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Node #{node_id} not found")))?;
     let caps = refresh_single_node_caps(&state, &node, true).await?;
     node.capabilities = caps;
+    super::module_watch::after_rescan(&state, node_id).await;
+    let watch = super::module_watch::load(&state).await;
     let catalog = full_module_catalog(&state).await;
     Ok(Json(serde_json::json!({
         "ok": true,
-        "node": build_node_modules_view(&node, &catalog),
+        "node": build_node_modules_view(&node, &catalog, &watch),
     })))
 }
 
@@ -1408,6 +1450,47 @@ pub(crate) async fn update_node_modules_handler(
         return Err((StatusCode::BAD_REQUEST, "No moduleIds specified for update".to_string()));
     }
     let res = apply_modules_action(&state, &actor.username, &node, &catalog, &target_ids, ModuleAction::Update).await?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ModuleVersionInput {
+    module_id: String,
+    /// A version number, or `system` for the package manager's copy.
+    version: String,
+    /// `install`, `use` or `remove`.
+    action: String,
+}
+
+/// Installs, switches to or removes one version of a language on one server.
+pub(crate) async fn module_version_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxPath(node_id): AxPath<i64>,
+    Json(input): Json<ModuleVersionInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = verify_admin(&state, &headers).await?;
+    let action = match input.action.as_str() {
+        "install" => VersionAction::Install,
+        "use" => VersionAction::Use,
+        "remove" => VersionAction::Remove,
+        _ => return Err((StatusCode::BAD_REQUEST, "Unknown action".into())),
+    };
+    let target = format!("{}@{}", input.module_id.trim(), input.version.trim());
+    if crate::cluster::module_versions::parse_target(&target).is_none() {
+        return Err((StatusCode::BAD_REQUEST, "Unknown module or version".into()));
+    }
+    if action == VersionAction::Install {
+        let watch = super::module_watch::load(&state).await;
+        let known = watch.releases.get(input.module_id.trim()).is_some_and(|l| l.iter().any(|r| r.version == input.version.trim()));
+        if !known {
+            return Err((StatusCode::BAD_REQUEST, "This version is not in the list of current releases. Rescan and try again.".into()));
+        }
+    }
+    let node = reachable_node(&state, node_id).await?;
+    let catalog = full_module_catalog(&state).await;
+    let res = apply_modules_action(&state, &actor.username, &node, &catalog, &[target], ModuleAction::Version(action)).await?;
     Ok(Json(res))
 }
 
