@@ -103,9 +103,9 @@ Report problems with the beta in [issues](https://github.com/justnixx/WebDep/iss
 
 ## Contributing to this branch
 
-- Open pull requests against `develop`. CI runs the tests, frontend checks and release builds, and never publishes from a pull request.
-- A push to `develop` publishes the next beta. Add `[skip ci]` to documentation-only commits.
-- When a beta is ready, `develop` is promoted to `main` and becomes a stable release. See [CONTRIBUTING.md](CONTRIBUTING.md).
+- Open pull requests against `develop`. CI does not check these, so run the tests locally first.
+- A push to `develop` builds Linux `aarch64` only and publishes the next beta, without running the tests. Add `[skip ci]` to documentation-only commits.
+- When a beta is ready, a pull request from `develop` to `main` runs the tests, frontend checks and all release builds. Merging it publishes a stable release. Nothing is pushed to `main` directly. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Branches
 
