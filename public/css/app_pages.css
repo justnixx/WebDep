@@ -123,7 +123,6 @@ fieldset.access-pick { display: grid; gap: 8px; margin: 0 0 14px; padding: 0; bo
 .more-details textarea { margin-top: 8px; }
 
 /* ---------- Admin: users, ports, limits ---------- */
-#view-users, #view-limits, #view-ips { --tone-wash: color-mix(in srgb, var(--tone) calc(3% + 11% * var(--colour)), transparent); }
 .setting-card .is-unset { color: var(--text-muted); font-weight: 500; }
 .user-card .acct-person { flex: 1; }
 .setting-card.is-main-admin { --tone: #e8b93c; border-color: color-mix(in srgb, #e8b93c 75%, transparent); }
