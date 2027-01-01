@@ -49,9 +49,80 @@ const state = {
 
 function setHtmlIfChanged(el, html) {
   if (!el) return;
-  if (el._lastHtml === html) return;
+  if (el._lastHtml === html && el._drawn === el.firstChild) return;
+  // Something else wrote into this element since (a "Loading" line, an error): draw it in full.
+  const before = el._drawn === el.firstChild ? el._lastHtml : undefined;
   el._lastHtml = html;
-  el.innerHTML = html;
+  // Only the parts that differ are touched. Rebuilding a whole list for one new number made it
+  // flicker: logos loaded again and the row under the mouse lost its highlight.
+  if (before === undefined || !el.firstChild) el.innerHTML = html;
+  else patchChildren(el, parseFor(el, before), parseFor(el, html));
+  el._drawn = el.firstChild;
+}
+
+function parseFor(el, html) {
+  const box = document.createElement(el.tagName);
+  box.innerHTML = html;
+  return box;
+}
+
+const sameKind = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName && (a.id || '') === (b.id || '');
+
+/**
+ * Brings `live` from what was drawn last (`was`) to what should be drawn now (`next`). What a
+ * script changed on the page since then (a chart's line, a typed value) stays, unless that very
+ * part is different now.
+ */
+function patchChildren(live, was, next) {
+  const a = [...was.childNodes];
+  const b = [...next.childNodes];
+  const own = [...live.childNodes];
+  if (a.length !== b.length || own.length !== a.length || a.some((n, i) => !sameKind(n, b[i]) || !sameKind(n, own[i]))) {
+    if (was.innerHTML !== next.innerHTML) patchList(live, a, b, own);
+    return;
+  }
+  a.forEach((n, i) => patchNode(own[i], n, b[i]));
+}
+
+/** A list got longer, shorter or reordered: rows that are still there are kept. */
+function patchList(live, a, b, own) {
+  const aligned = own.length === a.length && a.every((n, i) => sameKind(n, own[i]));
+  const free = new Map();
+  if (aligned) {
+    a.forEach((n, i) => {
+      const key = n.nodeType === 1 ? n.id || n.outerHTML : null;
+      if (key && !free.has(key)) free.set(key, [n, own[i]]);
+    });
+  }
+  let at = live.firstChild;
+  b.forEach((n) => {
+    const key = n.nodeType === 1 ? n.id || n.outerHTML : null;
+    const hit = key && free.get(key);
+    const node = hit && sameKind(hit[0], n) ? hit[1] : n;
+    if (node !== n) {
+      free.delete(key);
+      patchNode(node, hit[0], n);
+    }
+    // Rows already in their place are not taken out and put back.
+    if (node === at) at = at.nextSibling;
+    else live.insertBefore(node, at);
+  });
+  while (at) {
+    const gone = at;
+    at = at.nextSibling;
+    gone.remove();
+  }
+}
+
+function patchNode(live, was, next) {
+  if (was.isEqualNode(next)) return;
+  if (live.nodeType !== 1) {
+    live.nodeValue = next.nodeValue;
+    return;
+  }
+  for (const { name } of [...was.attributes]) if (!next.hasAttribute(name)) live.removeAttribute(name);
+  for (const { name, value } of [...next.attributes]) if (was.getAttribute(name) !== value) live.setAttribute(name, value);
+  patchChildren(live, was, next);
 }
 
 /**
@@ -279,7 +350,6 @@ function getCacheTtlMs(path) {
 function hasCachedApi(path) {
   return clientCache.has(path);
 }
-window.hasCachedApi = hasCachedApi;
 
 function invalidateClientCache(prefix = '') {
   cacheEpoch += 1;
@@ -390,6 +460,7 @@ const DATABASE_WORKSPACE_TABS = new Set([
   'backups',
   'audit',
   'access',
+  'app-settings',
 ]);
 
 // ============================================================================
@@ -584,27 +655,27 @@ const LIMIT_DIALOG_INFO = {
   disk: {
     title: 'Disk limit reached',
     why: 'This app uses more disk space than its limit allows, so it is stopped and cannot be started until space is freed.',
-    fix: 'Delete files or old releases, or ask an admin to raise the limit in Admin Panel > App Configs.',
+    fix: 'Delete files or old releases, or ask an admin to raise the limit in Admin > App Configs.',
   },
   ram_start: {
     title: 'Memory limit too low to start',
     why: 'The app stopped right after it started while a memory limit is set. A limit smaller than the app needs to start makes it crash straight away.',
-    fix: 'Raise the memory limit (admins: Admin Panel > App Configs) and start the app again. Check its Logs to confirm.',
+    fix: 'Raise the memory limit (admins: Admin > App Configs) and start the app again. Check its Logs to confirm.',
   },
   ram: {
     title: 'Memory limit reached',
     why: 'This app is using almost all of the memory its limit allows. Past the limit it is slowed down, its memory requests fail and it may crash.',
-    fix: 'Reduce what the app keeps in memory, or ask an admin to raise the limit in Admin Panel > App Configs.',
+    fix: 'Reduce what the app keeps in memory, or ask an admin to raise the limit in Admin > App Configs.',
   },
   cpu: {
     title: 'CPU limit reached',
     why: 'This app is using as much CPU as its limit allows, so it is being slowed down to stay at the limit.',
-    fix: 'Reduce its workload, or ask an admin to raise the limit in Admin Panel > App Configs.',
+    fix: 'Reduce its workload, or ask an admin to raise the limit in Admin > App Configs.',
   },
   backups: {
     title: 'Backup limit reached',
     why: 'This app already holds the maximum number of backups its limit allows, so no new backup was made.',
-    fix: 'Delete an old backup (locked backups count too), or ask an admin to raise the limit in Admin Panel > App Configs.',
+    fix: 'Delete an old backup (locked backups count too), or ask an admin to raise the limit in Admin > App Configs.',
   },
 };
 
@@ -832,9 +903,7 @@ function getFilesEntityContext() {
 }
 
 window.state = state;
-window.PAGE_SIZE = PAGE_SIZE;
 window.goToTablePage = goToTablePage;
-window.hasCachedApi = hasCachedApi;
 window.invalidateClientCache = invalidateClientCache;
 window.copyTextToClipboard = copyTextToClipboard;
 window.openModal = openModal;
@@ -865,13 +934,13 @@ function matchesNodeFilter(item) {
 // The name to show for a node: the operator's display name when set, otherwise the node's own name.
 function nodeLabel(node) {
   if (!node) return '';
-  return String(node.displayName || '').trim() || node.name || `Node #${node.id}`;
+  return String(node.displayName || '').trim() || node.name || `Server ${node.id}`;
 }
 
 function getNodeDisplayName(nodeId) {
   if (nodeId === null || nodeId === undefined) return '';
   const found = (state.nodes || []).find((n) => String(n.id) === String(nodeId));
-  return found ? nodeLabel(found) : `Node #${nodeId}`;
+  return found ? nodeLabel(found) : `Server ${nodeId}`;
 }
 
 // Node label for an app or database. A missing node id means it runs on the control (local) node.
@@ -885,7 +954,7 @@ function getAppNodeLabel(nodeId) {
 function appNodeBadgeHtml(nodeId) {
   const label = getAppNodeLabel(nodeId);
   if (!label) return '';
-  return `<span class="badge badge-neutral app-node-tag" title="Runs on node ${escapeHtml(label)}">${icon('server', { size: 10 })} ${escapeHtml(label)}</span>`;
+  return `<span class="badge badge-neutral app-node-tag" title="Runs on ${escapeHtml(label)}">${icon('server', { size: 10 })} ${escapeHtml(label)}</span>`;
 }
 
 function isPrivateOrLocalIp(ip) {

@@ -7,6 +7,7 @@ mod module_sources;
 pub mod module_updates;
 pub mod module_versions;
 pub mod modules;
+pub mod progress;
 pub mod node_agent;
 pub mod node_exec;
 pub mod node_ips;

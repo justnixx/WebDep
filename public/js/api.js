@@ -219,7 +219,6 @@ function prefetchDatabaseWorkspace(dbId) {
     }
   }, 10);
 }
-window.prefetchDatabaseWorkspace = prefetchDatabaseWorkspace;
 
 // ============================================================================
 // Toasts
@@ -239,9 +238,7 @@ export function toast(message, type = 'info', duration = 4000) {
 
 
 
-window.networkFetch = networkFetch;
 window.api = api;
-window.prefetchWebsiteWorkspace = prefetchWebsiteWorkspace;
 window.toast = toast;
 
 // For work that can take minutes. The panel answers with a task id when it is not done soon, so no

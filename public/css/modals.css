@@ -95,26 +95,6 @@
   text-overflow: ellipsis;
 }
 
-.minimal-details { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; }
-.minimal-details summary {
-  padding: 8px 12px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-muted);
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.minimal-details summary::-webkit-details-marker { display: none; }
-.minimal-details summary::after { content: '▾'; font-size: 12px; color: var(--text-dim); transition: transform var(--transition-fast); }
-.minimal-details[open] summary::after { transform: rotate(180deg); }
-.minimal-details summary:hover { color: var(--text-main); }
-.minimal-details-body { padding: 12px 16px 16px; border-top: 1px solid var(--border-subtle); }
-
-
 /* Game server catalog (New Service > Game Server; public/js/game_picker.js) */
 .game-picker { margin-bottom: 12px; }
 .game-picker-bar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }

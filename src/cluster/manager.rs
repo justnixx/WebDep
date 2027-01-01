@@ -1114,7 +1114,7 @@ impl ClusterManager {
                 return Err((
                     StatusCode::CONFLICT,
                     format!(
-                        "Web-Node #{node_id} runs an older WebDep that doesn't support '{op}'. Update it with Update Fleet in Admin Panel > Nodes, then try again."
+                        "Web-Node #{node_id} runs an older WebDep that doesn't support '{op}'. Update it in Admin > Servers, then try again."
                     ),
                 ));
             }

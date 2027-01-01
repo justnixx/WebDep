@@ -1,7 +1,7 @@
 //! Housekeeping owned by Web-Core: audit retention, scheduled control-database backups, and
 //! webhook notifications.
 //!
-//! Settings (Platform Settings › Maintenance):
+//! Settings (without a page of their own, except the backups):
 //! - `audit_retention_days` (default 365; 0 keeps everything)
 //! - `db_backup_keep` daily backups to keep (default 7; 0 turns daily backups off)
 //! - `notify_webhook_url` (empty: no notifications). Discord and Slack webhooks work as-is:
@@ -276,7 +276,7 @@ pub async fn check_port_pools(db: &DbPool) {
                 &format!("ports-low-{id}"),
                 6 * 3_600_000,
                 "ports.low",
-                format!("WebDep: {label} has only {free} free port(s) left out of {open} open. Add or open more in Admin Panel > Port Config."),
+                format!("WebDep: {label} has only {free} free port(s) left out of {open} open. Add or open more in Admin > Port Config."),
             )
             .await;
         }

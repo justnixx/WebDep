@@ -7,7 +7,7 @@
  * when it starts the process. The install command runs on every deploy, start and restart, which
  * keeps SteamCMD games on the current version (clients must match the server).
  *
- * Commands are POSIX shell: game servers run on Linux nodes.
+ * Commands are POSIX shell: Game servers run on Linux.
  */
 
 import { DEVICONS, icon } from './icons.js';

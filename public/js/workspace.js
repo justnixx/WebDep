@@ -5,9 +5,17 @@
 
 import { icon } from './icons.js';
 import { appStack } from './app_stack.js';
+import { cardTones } from './tones.js';
+import { renderAppHealth, renderServerHealth } from './health.js';
+import { renderAdminHome } from './home.js';
+import { loadPanelBackups } from './panel_backups.js';
+import { syncPhoneBar } from './nav.js';
+import { renderPushDeploys } from './push_deploys.js';
+import { hideEmptySteps } from './steps.js';
 import { engineMeta } from './db_engines.js';
-import { loadAccountsView, syncSidebarMode, guardView } from './accounts.js';
+import { loadAccountsView, syncAdminMenu, guardView, isAdminView } from './accounts.js';
 import { databaseScope } from './permissions.js';
+import { renderDatabaseAccess } from './db_access.js';
 import {
   state,
   WEBSITE_WORKSPACE_TABS,
@@ -22,7 +30,6 @@ import {
   isProjectOnline,
   isProjectMaintenance,
   isDatabaseRunning,
-  nodeLabel,
 } from './state.js';
 import { prefetchWebsiteWorkspace, prefetchDatabaseWorkspace } from './api.js';
 import {
@@ -111,6 +118,8 @@ function navigateTo(viewName, entityParam = null) {
     showLogin();
     return;
   }
+  // The one settings page became a page per topic under Admin.
+  if (viewName === 'settings') viewName = 'admin';
   state.currentView = viewName;
 
   if (viewName === 'overview') {
@@ -183,6 +192,7 @@ function handleHashRoute() {
 
   const parts = (rawPath || 'overview').split('/').filter(Boolean);
   let view = parts[0] || 'overview';
+  if (view === 'settings') view = 'admin';
 
   let routeParam = parts[1] || null;
   if (view === 'overview') {
@@ -228,65 +238,23 @@ window.addEventListener('pageshow', (e) => {
   }
 });
 
+/** Names the browser tab after what is open. */
 function updateBreadcrumbs() {
-  const secEl = document.getElementById('breadcrumb-section');
-  if (!secEl) return;
+  const inside = WEBSITE_WORKSPACE_TABS.has(state.currentView);
+  const open = inside ? (state.selectedEntityKind === 'database' ? getSelectedDatabase() : getSelectedProject()) : null;
+  const heading = document.querySelector(`#view-${state.currentView} h1`)?.textContent.trim();
+  const name = open?.name || (state.currentView === 'overview' ? '' : heading);
+  document.title = name ? `${name} · WebDep` : 'WebDep — VPS Manager';
+}
 
-  const isInsideCard = WEBSITE_WORKSPACE_TABS.has(state.currentView);
-  const tabLabels = {
-    deployments: 'Overview',
-    github: 'GitHub & Commits',
-    logs: 'Live Logs',
-    env: 'Environment (.env)',
-    files: 'Files',
-    dependencies: 'Dependencies',
-    releases: 'Releases',
-    backups: 'Backups',
-    rollbacks: 'Rollbacks',
-    monitor: 'Monitoring',
-    audit: 'Activity',
-    access: 'Permissions',
-    'app-settings': 'Settings',
-  };
-
-  if (isInsideCard && state.selectedEntityKind === 'database') {
-    const db = getSelectedDatabase();
-    if (db) {
-      secEl.innerHTML = `<span style="cursor:pointer; color:var(--text-muted);" onclick="navigateTo('databases')">Databases</span> &rsaquo; <strong style="color:var(--text-main);">${escapeHtml(db.name)}</strong> &rsaquo; <span style="color:var(--accent-light);">${escapeHtml(tabLabels[state.currentView] || state.currentView)}</span>`;
-      return;
-    }
-  }
-
-  const p = getSelectedProject();
-  if (isInsideCard && p) {
-    const parentView = isGameServer(p) ? 'games' : p.project_kind === 'service' ? 'services' : 'projects';
-    const parentLabel = isGameServer(p) ? 'Games' : p.project_kind === 'service' ? 'Services' : 'Websites';
-    secEl.innerHTML = `<span style="cursor:pointer; color:var(--text-muted);" onclick="navigateTo('${parentView}')">${parentLabel}</span> &rsaquo; <strong style="color:var(--text-main);">${escapeHtml(p.name)}</strong> &rsaquo; <span style="color:var(--accent-light);">${escapeHtml(tabLabels[state.currentView] || state.currentView)}</span>`;
-  } else if (state.currentView === 'overview' && state.overviewInspectNodeId) {
-    const nodeList = Array.isArray(state.overview?.nodes) && state.overview.nodes.length ? state.overview.nodes : (state.nodes || []);
-    const node = nodeList.find((n) => Number(n.id) === Number(state.overviewInspectNodeId));
-    const inspectLabel = node ? nodeLabel(node) : `VPS ${state.overviewInspectNodeId}`;
-    secEl.innerHTML = `<span style="cursor:pointer; color:var(--text-muted);" onclick="navigateTo('overview')">System Overview</span> &rsaquo; <strong style="color:var(--text-main);">${escapeHtml(inspectLabel)}</strong>`;
-  } else {
-    const globalLabels = {
-      overview: 'System Overview',
-      projects: 'Hosted Websites',
-      services: 'Backend Services',
-      games: 'Game Servers',
-      databases: 'Managed Databases',
-      uptime: 'Uptime',
-      nodes: 'Cluster Nodes',
-      modules: 'VPS Modules',
-      settings: 'Platform Settings',
-      account: 'My Account',
-      users: 'Admin Panel › Users',
-      requests: 'Admin Panel › Requests',
-      'admin-audit': 'Admin Panel › Audit',
-      ips: 'Admin Panel › Port Config',
-      moves: 'Admin Panel › Move Apps',
-      limits: 'Admin Panel › App Configs',
-    };
-    secEl.textContent = globalLabels[state.currentView] || state.currentView;
+/** Logo and colour of the open app, the same as on its card. */
+function paintHero(tone, mark) {
+  const hero = document.getElementById('ws-hero');
+  const box = document.getElementById('ws-project-icon');
+  document.getElementById('website-workspace-banner')?.style.setProperty('--tone', tone);
+  if (hero && box && box.dataset.mark !== mark) {
+    box.dataset.mark = mark;
+    box.innerHTML = mark;
   }
 }
 
@@ -310,13 +278,12 @@ function renderDatabaseWorkspaceHeader(banner) {
   const title = document.getElementById('ws-project-title');
   if (title) title.textContent = d.name;
 
-  const breadcrumbSlug = document.getElementById('ws-breadcrumb-slug');
-  if (breadcrumbSlug) breadcrumbSlug.textContent = d.name;
+  paintHero(cardTones(state.databases, 'database')[d.id], icon(engineMeta(d).icon, { size: 30 }));
 
   const backCrumb = document.querySelector('.ws-back-crumb');
   if (backCrumb) {
     backCrumb.setAttribute('onclick', "navigateTo('databases')");
-    backCrumb.setAttribute('title', 'Back to Managed Databases');
+    backCrumb.setAttribute('title', 'Back to Databases');
     const s = backCrumb.querySelector('span');
     if (s) s.textContent = 'Databases';
   }
@@ -448,6 +415,7 @@ function renderDatabaseWorkspaceHeader(banner) {
     audit: ['databases', 'databases_manage', 'audit', 'activity'],
     backups: ['databases_manage', 'backups'],
     access: ['access_manage'],
+    'app-settings': ['databases_manage'],
   };
 
   const tabsBar = document.getElementById('ws-tabs-bar');
@@ -519,20 +487,19 @@ function renderWebsiteWorkspaceHeader() {
   const title = document.getElementById('ws-project-title');
   if (title) title.textContent = p.name;
 
-  const breadcrumbSlug = document.getElementById('ws-breadcrumb-slug');
-  if (breadcrumbSlug) breadcrumbSlug.textContent = p.name;
+  paintHero(cardTones(state.projects)[p.id], isGameServer(p) ? gameMarkHtml(gameForType(p.project_type), 38) : icon(appStack(p).icon, { size: 30 }));
 
   const backCrumb = document.querySelector('.ws-back-crumb');
   if (backCrumb) {
     if (isService) {
       const game = isGameServer(p);
       backCrumb.setAttribute('onclick', game ? "navigateTo('games')" : "navigateTo('services')");
-      backCrumb.setAttribute('title', game ? 'Back to Game Servers' : 'Back to Backend Services');
+      backCrumb.setAttribute('title', game ? 'Back to Games' : 'Back to Services');
       const s = backCrumb.querySelector('span');
       if (s) s.textContent = game ? 'Games' : 'Services';
     } else {
       backCrumb.setAttribute('onclick', "navigateTo('projects')");
-      backCrumb.setAttribute('title', 'Back to Hosted Websites');
+      backCrumb.setAttribute('title', 'Back to Websites');
       const s = backCrumb.querySelector('span');
       if (s) s.textContent = 'Websites';
     }
@@ -688,7 +655,7 @@ function renderWebsiteWorkspaceHeader() {
 
       actions.innerHTML = `
         <div class="ws-actions-group">
-          ${canDeploy ? `<button class="btn btn-sm btn-icon ws-btn-deploy" onclick="deployProject(${p.id})" title="${localSource ? 'Deploy the files uploaded in the Files tab' : 'Pull the latest commit and deploy it'}" aria-label="Deploy">${I.deploy}</button>` : ''}
+          ${canDeploy ? `<button class="btn btn-primary ws-btn-deploy" onclick="deployProject(${p.id})" title="${localSource ? 'Deploy the files uploaded in the Files tab' : 'Pull the latest commit and deploy it'}" aria-label="Deploy">${I.deploy}<span>Deploy</span></button>` : ''}
           ${canProcess ? `
             ${isOnline || isMaintenance
               ? `<button class="btn btn-sm btn-icon ws-btn-stop" onclick="stopProject(${p.id})" title="Stop the process" aria-label="Stop">${I.stop}</button>`
@@ -711,11 +678,10 @@ function renderWebsiteWorkspaceHeader() {
     env: ['env'],
     backups: ['backups'],
     audit: ['audit', 'activity'],
-    monitor: ['monitor'],
+    rollbacks: ['deploy'],
     access: ['access_manage'],
     'app-settings': ['projects_manage', 'services_manage', 'domains'],
   };
-  const hiddenSecondaryTabs = new Set(['rollbacks', 'monitor']);
 
   const depTabLabel = document.getElementById('ws-tab-deployments-label');
   if (depTabLabel) {
@@ -737,7 +703,7 @@ function renderWebsiteWorkspaceHeader() {
       btn.style.display = 'none';
     } else if (tab === 'env' && isService) {
       btn.style.display = 'none';
-    } else if ((reqPowers && !hasAnyPower(reqPowers)) || (hiddenSecondaryTabs.has(tab) && !isActive)) {
+    } else if (reqPowers && !hasAnyPower(reqPowers)) {
       btn.style.display = 'none';
     } else {
       btn.style.display = '';
@@ -818,7 +784,8 @@ function renderCurrentView() {
   state.currentView = guardView(state.currentView);
   // The Settings tab shows the app's editors inline; anywhere else they are pop-ups again.
   if (state.currentView !== 'app-settings') restoreEmbeddedModals();
-  syncSidebarMode();
+  syncAdminMenu();
+  syncPhoneBar();
   updateBreadcrumbs();
   renderWebsiteWorkspaceHeader();
 
@@ -831,26 +798,24 @@ function renderCurrentView() {
     window.stopOverviewNetPoller();
   }
 
-  // Close mobile sidebar if open
-  document.querySelector('.sidebar')?.classList.remove('mobile-open');
-  document.getElementById('sidebar-backdrop')?.classList.remove('active');
-
-  // Update sidebar active classes (highlight 'projects', 'services', or 'databases' when inside a workspace)
+  // Mark where we are in the menus (highlight 'projects', 'services', or 'databases' when inside a workspace)
   const isInsideCard = WEBSITE_WORKSPACE_TABS.has(state.currentView);
-  let activeSidebarView = state.currentView;
+  let activeMenuView = isAdminView(state.currentView) ? 'admin' : state.currentView;
   if (isInsideCard) {
     if (state.selectedEntityKind === 'database') {
-      activeSidebarView = 'databases';
+      activeMenuView = 'databases';
     } else {
       const curP = getSelectedProject();
-      activeSidebarView = isGameServer(curP) ? 'games' : (curP && curP.project_kind === 'service') ? 'services' : 'projects';
+      activeMenuView = isGameServer(curP) ? 'games' : (curP && curP.project_kind === 'service') ? 'services' : 'projects';
     }
   }
   document.querySelectorAll('.nav-item, .user-snippet[data-view]').forEach((item) => {
-    item.classList.toggle('active', item.getAttribute('data-view') === activeSidebarView);
+    const here = item.getAttribute('data-view') === activeMenuView;
+    item.classList.toggle('active', here);
+    if (here) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
   });
   document.querySelectorAll('#mobile-bottom-nav .mobile-nav-item[data-mobile-view]').forEach((item) => {
-    item.classList.toggle('active', item.getAttribute('data-mobile-view') === activeSidebarView);
+    item.classList.toggle('active', item.getAttribute('data-mobile-view') === activeMenuView);
   });
 
   // Switch view section visibility
@@ -886,11 +851,19 @@ function renderCurrentView() {
     case 'logs': void loadLogsView(); break;
     case 'env': void loadEnvView(); break;
     case 'files': void loadFilesView(); break;
-    case 'monitor': void loadMonitorView(); break;
-    case 'settings':
+    case 'monitor': renderAppHealth(); void loadOverview().then(renderAppHealth); break;
+    case 'admin': renderAdminHome(); void window.loadNodes?.().then(renderAdminHome); break;
+    case 'server-health': renderServerHealth(); void loadOverview().then(renderServerHealth); break;
+    case 'panel-backups': void loadPanelBackups(); break;
+    case 'panel-update':
+    case 'signin-rules':
+    case 'deploy-defaults':
+    case 'theme':
+    case 'panel-database':
+    case 'restart-panel':
       // Settings content is static: the view fade is its only entrance (a second card stagger on
       // top of it made the page jitter).
-      consumePendingViewStagger('settings');
+      consumePendingViewStagger(state.currentView);
       void loadSettingsView();
       break;
     case 'audit': void loadAuditView(); break;
@@ -919,6 +892,16 @@ function renderCurrentView() {
  */
 function renderAppSettingsView() {
   const wrap = document.getElementById('app-settings-content');
+  const isDatabase = state.selectedEntityKind === 'database';
+  const subtitle = document.getElementById('app-settings-subtitle');
+  if (subtitle) subtitle.textContent = isDatabase ? 'Who can reach this database, and its domain' : "This app's configuration and domains";
+  if (isDatabase) {
+    const d = getSelectedDatabase();
+    if (!wrap || !d) return;
+    restoreEmbeddedModals();
+    renderDatabaseAccess(wrap, d, window.hasAnyPower(['databases_manage'], databaseScope(d)));
+    return;
+  }
   const p = getSelectedProject();
   if (!wrap || !p) return;
   const isService = p.project_kind === 'service';
@@ -931,7 +914,7 @@ function renderAppSettingsView() {
   }
   // Hosts stay in place across re-renders, so an embedded editor is not torn down while in use.
   if (!wrap.querySelector('#app-settings-general')) {
-    wrap.innerHTML = '<div id="app-settings-general"></div><div id="app-settings-domains"></div>';
+    wrap.innerHTML = '<div id="app-settings-general"></div><div id="app-settings-domains"></div><div id="app-settings-push"></div>';
   }
   const generalHost = wrap.querySelector('#app-settings-general');
   const domainsHost = wrap.querySelector('#app-settings-domains');
@@ -949,6 +932,8 @@ function renderAppSettingsView() {
     embedModal('modal-nginx', domainsHost);
     void window.openNginxModal?.(p.id);
   }
+  setTimeout(() => hideEmptySteps(generalHost), 0);
+  renderPushDeploys(wrap.querySelector('#app-settings-push'), p, canManage && hasPower('deploy'));
 }
 
 window.renderWebsiteWorkspaceHeader = renderWebsiteWorkspaceHeader;

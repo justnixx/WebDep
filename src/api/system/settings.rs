@@ -288,8 +288,9 @@ fn redact_sensitive_settings(map: &mut HashMap<String, String>) {
     }
 }
 
-const DEFAULT_THEME_ID: &str = "midnight-ink";
+const DEFAULT_THEME_ID: &str = "charcoal";
 const ALLOWED_THEME_IDS: &[&str] = &[
+    "charcoal",
     "midnight-ink",
     "obsidian-carbon",
     "nordic-frost",
@@ -439,7 +440,7 @@ pub(crate) async fn update_settings_handler(
 }
 
 // ---------------------------------------------------------------------------
-// Control database backups (Platform Settings › Maintenance)
+// Control database backups (Admin › Panel Backups)
 // ---------------------------------------------------------------------------
 
 pub(crate) async fn list_db_backups_handler(
@@ -607,11 +608,11 @@ mod tests {
 
     #[test]
     fn test_normalize_theme_id_and_asset_parity() {
-        assert_eq!(ALLOWED_THEME_IDS.len(), 15);
+        assert_eq!(ALLOWED_THEME_IDS.len(), 16);
         assert_eq!(normalize_theme_id("nordic-frost"), "nordic-frost");
         assert_eq!(normalize_theme_id(" DAYLIGHT-CRISP "), "daylight-crisp");
-        assert_eq!(normalize_theme_id("unknown-theme"), "midnight-ink");
-        assert_eq!(normalize_theme_id(""), "midnight-ink");
+        assert_eq!(normalize_theme_id("unknown-theme"), "charcoal");
+        assert_eq!(normalize_theme_id(""), "charcoal");
 
         let css = std::fs::read_to_string("public/css/themes.css").expect("public/css/themes.css");
         let js = std::fs::read_to_string("public/js/themes.js").expect("public/js/themes.js");
@@ -620,8 +621,9 @@ mod tests {
         assert!(html.contains("id=\"settings-theme-grid\""));
 
         for id in ALLOWED_THEME_IDS {
+            // The default theme is what variables.css sets without any selector.
             assert!(
-                css.contains(&format!("data-theme=\"{}\"", id)),
+                *id == DEFAULT_THEME_ID || css.contains(&format!("data-theme=\"{}\"", id)),
                 "Missing CSS selector for theme '{}'",
                 id
             );

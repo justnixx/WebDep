@@ -1,3 +1,4 @@
+use super::progress;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -533,6 +534,10 @@ pub(super) fn check_single_module(id: &str) -> NodeModuleStatus {
 }
 
 pub fn detect_node_modules_sync() -> NodeModulesSnapshot {
+    // One after the other: when two installs end together, the later look must see both, because its
+    // result is stored last.
+    static LOOKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = LOOKING.lock().unwrap_or_else(|p| p.into_inner());
     let pm = detect_package_manager();
     let mut modules: Vec<NodeModuleStatus> = module_catalog()
         .into_iter()
@@ -563,12 +568,64 @@ pub(super) fn is_effective_root() -> bool {
         .unwrap_or(false)
 }
 
+/// What a command printed: its last lines, and the first ones that name an error.
+#[derive(Default)]
+struct Output(std::sync::Mutex<(std::collections::VecDeque<String>, Vec<String>)>);
+
+impl Output {
+    fn read(&self, pipe: Option<impl std::io::Read>, listener: Option<&progress::Listener>) {
+        use std::io::BufRead;
+        let Some(pipe) = pipe else { return };
+        let mut reader = std::io::BufReader::new(pipe);
+        let mut bytes = Vec::new();
+        while reader.read_until(b'\n', &mut bytes).is_ok_and(|n| n > 0) {
+            let line = String::from_utf8_lossy(&bytes).trim_end().to_string();
+            bytes.clear();
+            if let Some(l) = listener {
+                l(&line);
+            }
+            let mut kept = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            let lower = line.to_ascii_lowercase();
+            if kept.1.len() < 8 && (lower.contains("error:") || lower.contains("error ") || line.starts_with("E: ")) {
+                kept.1.push(line.clone());
+            }
+            if kept.0.len() == 35 {
+                kept.0.pop_front();
+            }
+            kept.0.push_back(line);
+        }
+    }
+
+    /// The last lines, and a short text that says what went wrong when errors were named.
+    fn end(self) -> (String, String) {
+        let (last, errors) = self.0.into_inner().unwrap_or_else(|p| p.into_inner());
+        let last: Vec<String> = last.into();
+        let why = if errors.is_empty() {
+            String::new()
+        } else {
+            let end = last[last.len().saturating_sub(6)..].iter().filter(|l| !errors.contains(l)).cloned();
+            errors.iter().cloned().chain(end).collect::<Vec<_>>().join("\n")
+        };
+        (last.join("\n"), why)
+    }
+}
+
 pub(super) fn run_pkg_cmd(
     use_sudo: bool,
     program: &str,
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Result<String, String> {
+    // Modules are installed side by side, but a package manager allows only one run at a time, and
+    // not every command of it waits for the others.
+    static PACKAGES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let packages = ["apt-get", "dnf", "yum", "apk", "pacman"].contains(&program);
+    let _turn = packages.then(|| {
+        PACKAGES.try_lock().unwrap_or_else(|_| {
+            progress::say("Waiting for another package install to finish...");
+            PACKAGES.lock().unwrap_or_else(|p| p.into_inner())
+        })
+    });
     let mut cmd = if use_sudo {
         let mut c = Command::new("sudo");
         c.arg("-n").arg(program);
@@ -580,24 +637,30 @@ pub(super) fn run_pkg_cmd(
     for (k, v) in envs {
         cmd.env(k, v);
     }
-    let out = cmd
-        .output()
+    if packages {
+        progress::say(&format!("$ {program} {}", args.join(" ")));
+    }
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("Failed executing '{program}': {e}"))?;
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let tail: Vec<&str> = combined.lines().rev().take(35).collect();
-    let snippet: String = tail.into_iter().rev().collect::<Vec<&str>>().join("\n");
-    if out.status.success() {
+    let output = Output::default();
+    let (stdout, stderr, listener) = (child.stdout.take(), child.stderr.take(), progress::listener());
+    std::thread::scope(|threads| {
+        threads.spawn(|| output.read(stderr, listener.as_ref()));
+        output.read(stdout, listener.as_ref());
+    });
+    let status = child.wait().map_err(|e| format!("Failed executing '{program}': {e}"))?;
+    let (snippet, why) = output.end();
+    if status.success() {
         Ok(snippet)
+    } else if !why.is_empty() {
+        Err(why)
+    } else if snippet.trim().is_empty() {
+        Err(format!("{program} exited with status {status}"))
     } else {
-        Err(if snippet.trim().is_empty() {
-            format!("{program} exited with status {}", out.status)
-        } else {
-            snippet
-        })
+        Err(snippet)
     }
 }
 

@@ -821,6 +821,10 @@ pub(crate) async fn node_ws_handler(
                                 message,
                                 ..
                             } => {
+                                if let Some(run) = channel.strip_prefix(crate::cluster::progress::CHANNEL) {
+                                    super::module_log::line(run, node_id, &message);
+                                    continue;
+                                }
                                 // A node may only write logs for its own apps (or node-level ones).
                                 let key = (project_id, deployment_id);
                                 let owned = match log_owner_cache.get(&key) {
@@ -1164,8 +1168,36 @@ impl ModuleAction {
     }
 }
 
-/// Runs a module install/uninstall on one node (locally or over RPC), stores the refreshed
-/// capabilities, writes the audit line and returns the node's updated module view.
+/// `Install Python 3.15.3`, for the list of logs.
+fn module_run_title(action: ModuleAction, catalog: &[crate::cluster::modules::ModuleCatalogEntry], target_ids: &[String]) -> String {
+    let verb = match action {
+        ModuleAction::Install | ModuleAction::Version(VersionAction::Install) => "Install",
+        ModuleAction::Uninstall | ModuleAction::Version(VersionAction::Remove) => "Remove",
+        ModuleAction::Update => "Update",
+        ModuleAction::Version(VersionAction::Use) => "Use",
+    };
+    let names: Vec<String> = target_ids
+        .iter()
+        .map(|target| {
+            let (id, version) = target.split_once('@').unwrap_or((target, ""));
+            let name = match catalog.iter().find(|c| c.id == id) {
+                Some(c) if c.category == "custom" => c.name.as_str(),
+                Some(c) if c.category == "database" => c.name.trim_end_matches(" database engine"),
+                Some(c) => c.name.split(' ').next().unwrap_or(id),
+                None => id,
+            };
+            match version {
+                "" => name.to_string(),
+                crate::cluster::module_versions::SYSTEM => format!("{name} (system packages)"),
+                crate::cluster::module_versions::MANUAL => format!("{name} (installed by hand)"),
+                v => format!("{name} {v}"),
+            }
+        })
+        .collect();
+    format!("{verb} {}", names.join(", "))
+}
+
+/// Runs a module action and keeps its output as a log.
 async fn apply_modules_action(
     state: &AppState,
     actor_username: &str,
@@ -1174,12 +1206,40 @@ async fn apply_modules_action(
     target_ids: &[String],
     action: ModuleAction,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
+    let data_dir = state.cluster.data_dir();
+    let log = super::module_log::start(data_dir, node.id, &node.name, module_run_title(action, catalog, target_ids), target_ids, actor_username);
+    let res = run_modules_action(state, actor_username, node, catalog, target_ids, action, log.clone()).await;
+    if let Some(log) = log {
+        match &res {
+            Ok(v) => {
+                let results: Vec<crate::cluster::modules::ModuleInstallResult> = serde_json::from_value(v["results"].clone()).unwrap_or_default();
+                super::module_log::finish(data_dir, &log, Ok(&results));
+            }
+            Err((_, e)) => super::module_log::finish(data_dir, &log, Err(e)),
+        }
+    }
+    res
+}
+
+/// Runs a module install/uninstall on one node (locally or over RPC), stores the refreshed
+/// capabilities, writes the audit line and returns the node's updated module view.
+async fn run_modules_action(
+    state: &AppState,
+    actor_username: &str,
+    node: &ClusterNode,
+    catalog: &[crate::cluster::modules::ModuleCatalogEntry],
+    target_ids: &[String],
+    action: ModuleAction,
+    log: Option<String>,
+) -> Result<serde_json::Value, (StatusCode, String)> {
     let custom = load_custom_modules(state).await;
     let (results, updated_caps) = if node.is_local {
         let ids_c = target_ids.to_vec();
         let p2p_port = node.capabilities.p2p_port;
+        let node_id = node.id;
+        let listener = log.map(|log| std::sync::Arc::new(move |line: &str| super::module_log::line(&log, node_id, line)) as crate::cluster::progress::Listener);
         tokio::task::spawn_blocking(move || {
-            let results = action.run_local(&ids_c, &custom);
+            let results = crate::cluster::progress::listen(listener, || action.run_local(&ids_c, &custom));
             let mut caps = crate::cluster::mesh::detect_capabilities_with_p2p(p2p_port);
             crate::cluster::modules::merge_custom_statuses(&mut caps.modules, &custom);
             (results, caps)
@@ -1192,7 +1252,7 @@ async fn apply_modules_action(
             .call_node(
                 node.id,
                 action.rpc_method(),
-                serde_json::json!({ "moduleIds": target_ids, "customModules": custom }),
+                serde_json::json!({ "moduleIds": target_ids, "customModules": custom, "logId": log }),
                 // Compiling a version on a small server can take most of an hour.
                 std::time::Duration::from_secs(if matches!(action, ModuleAction::Version(VersionAction::Install)) { 3600 } else { 600 }),
             )

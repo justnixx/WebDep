@@ -396,7 +396,7 @@ async function loadDeploymentsView() {
       const emptyDesc = isService
         ? 'Service is supervised and managed via daemon lifecycle. New builds or rollbacks will appear here.'
         : 'No deployments triggered yet. Deploy from GitHub or click Deploy to record build history.';
-      tbody.innerHTML = `
+      setHtmlIfChanged(tbody, `
         <tr class="deployments-empty-row">
           <td colspan="7">
             <div class="deployments-empty-state">
@@ -412,7 +412,7 @@ async function loadDeploymentsView() {
             </div>
           </td>
         </tr>
-      `;
+      `);
       const bar = document.getElementById('deployments-pagination');
       if (bar) bar.innerHTML = '';
       return;
@@ -612,9 +612,7 @@ async function openDeploymentDetails(depId) {
 
 // Window bindings
 window.loadGithubView = loadGithubView;
-window.fetchProjectUpdates = fetchProjectUpdates;
 window.loadDeploymentsView = loadDeploymentsView;
-window.renderDeploymentRow = renderDeploymentRow;
 window.deployProject = deployProject;
 window.cancelDeployment = cancelDeployment;
 window.openDeploymentDetails = openDeploymentDetails;

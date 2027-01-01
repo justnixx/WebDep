@@ -450,22 +450,6 @@ document.getElementById('logs-download-btn')?.addEventListener('click', () => {
   window.open(`/api/logs/download?project=${p.id}`, '_blank');
 });
 
-// Tail application supervisor logs
-document.getElementById('logs-app-tail-btn')?.addEventListener('click', async () => {
-  const p = getSelectedProject();
-  if (!p) return;
-  try {
-    const res = await api(`/api/projects/${p.id}/app-logs?lines=300`);
-    const terminal = document.getElementById('log-terminal-output');
-    terminal.innerHTML = `\n===== Application Logs for ${escapeHtml(p.name)} (${res.lines.length} lines) =====\n` +
-      res.lines.map((l) => `<div class="log-line"><span class="log-lvl-info">${escapeHtml(l)}</span></div>`).join('');
-    terminal.scrollTop = terminal.scrollHeight;
-  } catch (err) {
-    toast(`Failed to load app logs: ${err.message}`, 'error');
-  }
-});
-
 window.loadLogsView = loadLogsView;
-window.formatLogLine = formatLogLine;
 
 export { loadLogsView, formatLogLine };

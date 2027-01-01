@@ -126,7 +126,7 @@ async fn announce(state: &AppState) {
             current.insert(key);
         }
         if !fresh.is_empty() {
-            state.logs.add(None, None, "system", "info", &format!("New module versions for '{}': {}. See VPS Modules.", node.name, fresh.join(", ")));
+            state.logs.add(None, None, "system", "info", &format!("New module versions for '{}': {}. See Admin > Modules.", node.name, fresh.join(", ")));
         }
     }
     if current != watch.announced {

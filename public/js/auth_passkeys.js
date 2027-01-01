@@ -313,6 +313,4 @@ window.loadPasskeysList = loadPasskeysList;
 window.registerNewPasskey = registerNewPasskey;
 window.deletePasskey = deletePasskey;
 window.loginWithPasskey = loginWithPasskey;
-window.base64UrlToUint8Array = base64UrlToUint8Array;
-window.bufferToBase64Url = bufferToBase64Url;
 

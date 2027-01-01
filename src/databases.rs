@@ -226,6 +226,9 @@ struct RawDatabaseRow {
     updated_at: i64,
     started_at_db: Option<i64>,
     node_id: Option<i64>,
+    /// Public address of the server it runs on, when known.
+    node_ip: String,
+    on_this_server: bool,
 }
 
 impl Databases {
@@ -361,6 +364,8 @@ impl Databases {
             updated_at: r.try_get(17)?,
             started_at_db: r.try_get(18)?,
             node_id: r.try_get(19)?,
+            node_ip: r.try_get::<Option<String>, _>(20)?.unwrap_or_default(),
+            on_this_server: r.try_get::<Option<bool>, _>(21)?.unwrap_or(true),
         })
     }
 
@@ -374,10 +379,15 @@ impl Databases {
             None
         };
 
+        // The address outsiders use: the domain, else the server it runs on. PUBLIC_IP speaks for
+        // this server only.
+        let node_ip = row.node_ip.trim();
         let host = if !row.domain.trim().is_empty() {
             row.domain.trim()
-        } else {
+        } else if node_ip.is_empty() || (row.on_this_server && self.public_ip != "127.0.0.1") {
             &self.public_ip
+        } else {
+            node_ip
         };
         let engine = Engine::from_db(&row.engine);
         let (db_password, internal_url, external_url) = if include_secrets {
@@ -388,7 +398,8 @@ impl Databases {
         } else {
             (None, String::new(), String::new())
         };
-        let psql_command = engines::client_command(engine, host, row.port, &row.db_user, &row.db_name);
+        let client_host = if row.access_mode == "local" && row.domain.trim().is_empty() { "127.0.0.1" } else { host };
+        let psql_command = engines::client_command(engine, client_host, row.port, &row.db_user, &row.db_name);
 
         ManagedDatabase {
             id: row.id,
@@ -460,9 +471,10 @@ impl Databases {
         let base_sql = "SELECT d.id, d.name, d.engine, d.db_name, d.db_user, d.db_password, d.port, \
                                d.is_superuser, d.access_mode, d.allowed_ips, d.status, d.container_id, \
                                d.data_dir, d.linked_project_id, p.name, d.domain, d.created_at, d.updated_at, \
-                               d.started_at, d.node_id \
+                               d.started_at, d.node_id, n.public_ip, n.is_local \
                         FROM databases d \
-                        LEFT JOIN projects p ON p.id = d.linked_project_id";
+                        LEFT JOIN projects p ON p.id = d.linked_project_id \
+                        LEFT JOIN nodes n ON n.id = COALESCE(d.node_id, (SELECT id FROM nodes WHERE is_local ORDER BY id LIMIT 1))";
 
         let rows = if let Some(id) = filter_id {
             sqlx::query(&format!("{} WHERE d.id = $1 LIMIT 1", base_sql))
@@ -528,9 +540,11 @@ impl Databases {
         let engine = Engine::parse(input.engine.as_deref().unwrap_or(""))?;
         let (db_name, db_user, db_password) = validate_credentials(engine, &input.db_name, &input.db_user, &input.db_password)?;
         let (db_name, db_user, db_password) = (db_name.as_str(), db_user.as_str(), db_password.as_str());
-        let access_mode = input.access_mode.unwrap_or_else(|| "local".to_string());
-        let allowed_ips = input.allowed_ips.unwrap_or_default().trim().to_string();
-        let domain = input.domain.unwrap_or_default().trim().to_string();
+        let security::DatabaseAccess { mode: access_mode, allowed_ips, domain } = security::DatabaseAccess::parse(
+            input.access_mode.as_deref().unwrap_or(""),
+            input.allowed_ips.as_deref().unwrap_or(""),
+            input.domain.as_deref().unwrap_or(""),
+        )?;
         let is_superuser = input.is_superuser.unwrap_or(false);
 
         // Nodes with a port range hand out their lowest open free port; others use the
@@ -1001,6 +1015,67 @@ impl Databases {
         if was_running {
             self.start(id).await?;
         }
+        Ok(())
+    }
+
+    /// Changes who can reach a database, and its domain. A new domain alone needs no restart; new
+    /// access rules are applied with one, which also ends connections that are no longer allowed.
+    /// If the database doesn't start with the new rules, it goes back to the old ones.
+    /// Returns whether it was restarted.
+    pub async fn set_access(&self, id: i64, access: &security::DatabaseAccess) -> Result<bool, String> {
+        let _hold = self.hold_if_free(id).ok_or("The database is busy with something else. Try again in a moment.")?;
+        let rec = self.get(id).await?.ok_or_else(|| "Database not found".to_string())?;
+        if rec.access_mode == access.mode && rec.allowed_ips == access.allowed_ips {
+            self.save_access(id, access).await?;
+            return Ok(false);
+        }
+        let was_running = rec.status == "running";
+        if was_running {
+            self.stop(id).await?;
+        }
+        let old = security::DatabaseAccess { mode: rec.access_mode.clone(), allowed_ips: rec.allowed_ips.clone(), domain: rec.domain.clone() };
+        let changed = match self.replace_access_rules(&rec, &rec.allowed_ips, access).await {
+            Ok(()) if was_running => self.start(id).await,
+            other => other,
+        };
+        if let Err(e) = changed {
+            let _ = self.save_access(id, &old).await;
+            let back = match self.replace_access_rules(&rec, &access.allowed_ips, &old).await {
+                Ok(()) if was_running => self.start(id).await,
+                other => other,
+            };
+            return Err(match back {
+                Ok(()) => format!("The access was not changed: {e}"),
+                Err(again) => format!("The access was not changed: {e}. The database is stopped and did not start again: {again}"),
+            });
+        }
+        Ok(was_running)
+    }
+
+    /// Takes away the firewall rules of a stopped database, saves the new access and, on this
+    /// server, adds the new rules. Another server adds them when it starts the database.
+    async fn replace_access_rules(&self, rec: &ManagedDatabase, old_ips: &str, access: &security::DatabaseAccess) -> Result<(), String> {
+        if let Some((cluster, nid)) = self.remote_node(rec.node_id).await {
+            let params = serde_json::json!({ "id": rec.id, "port": rec.port, "allowedIps": old_ips, "removeFirewall": true, "engine": rec.engine });
+            self.call_remote(&cluster, nid, "db.stop", params, 60).await?;
+            return self.save_access(rec.id, access).await;
+        }
+        Self::remove_firewall_rules(rec.port, old_ips).await;
+        self.save_access(rec.id, access).await?;
+        Self::sync_firewall_rules(rec.port, &access.mode, &access.allowed_ips).await;
+        Ok(())
+    }
+
+    async fn save_access(&self, id: i64, access: &security::DatabaseAccess) -> Result<(), String> {
+        sqlx::query("UPDATE databases SET access_mode = $1, allowed_ips = $2, domain = $3, updated_at = $4 WHERE id = $5")
+            .bind(&access.mode)
+            .bind(&access.allowed_ips)
+            .bind(&access.domain)
+            .bind(now())
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 

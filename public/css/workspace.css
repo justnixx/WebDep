@@ -3,14 +3,10 @@
  */
 /* ---------- Website workspace banner ---------- */
 .ws-banner { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); margin-bottom: 20px; overflow: hidden; }
-.ws-banner-header { padding: 16px 20px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .ws-banner-identity { display: flex; flex-direction: column; gap: 8px; min-width: 240px; }
 
-.ws-breadcrumbs { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
 .ws-back-crumb { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); cursor: pointer; text-decoration: none; font-weight: 500; }
 .ws-back-crumb:hover { color: var(--text-main); }
-.ws-crumb-sep { color: var(--text-dim); }
-.ws-crumb-current { color: var(--text-main); font-weight: 500; }
 
 .ws-title-row { display: flex; align-items: center; gap: 12px; }
 .ws-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: 0; color: var(--text-main); line-height: 1.25; }
@@ -72,7 +68,6 @@
 }
 .ws-tab-item.active svg { opacity: 1; stroke: var(--accent); }
 
-
 /* Inside a Website Workspace, the top banner already displays the site title & primary actions,
    so hide duplicate big H1 titles inside child tabs and keep only right-aligned action toolbars */
 #view-deployments .view-header,
@@ -85,7 +80,10 @@
 #view-releases .view-title-group,
 #view-logs .view-title-group,
 #view-env .view-title-group,
-#view-audit .view-title-group {
+#view-audit .view-title-group,
+#view-backups .view-title-group,
+#view-app-settings .view-header,
+#view-dependencies .view-title-group {
   display: none !important;
 }
 
@@ -110,8 +108,6 @@
   display: none;
 }
 
-
-
 /* Icon-only workspace actions: colour says what each does, the tooltip names it */
 .ws-btn-deploy { background: var(--accent-glow) !important; border: 1px solid var(--accent-border) !important; color: var(--accent-light) !important; }
 .ws-btn-deploy:hover:not(:disabled) { background: var(--accent) !important; color: #ffffff !important; }
@@ -121,22 +117,14 @@
 .ws-btn-stop:hover:not(:disabled) { background: var(--danger-bg) !important; }
 .ws-btn-maint { background: transparent !important; border: 1px solid var(--border-medium) !important; color: var(--text-muted) !important; }
 .ws-btn-maint:hover:not(:disabled), .ws-btn-maint.is-on { background: var(--warning-bg) !important; border-color: var(--warning-border) !important; color: var(--warning-light) !important; }
-.ws-btn-domains, .ws-btn-settings { background: transparent !important; border: 1px solid var(--border-medium) !important; color: var(--text-muted) !important; }
-.ws-btn-domains:hover:not(:disabled), .ws-btn-settings:hover:not(:disabled) { background: var(--bg-card-hover) !important; color: var(--text-main) !important; }
+.ws-btn-settings { background: transparent !important; border: 1px solid var(--border-medium) !important; color: var(--text-muted) !important; }
+.ws-btn-settings:hover:not(:disabled) { background: var(--bg-card-hover) !important; color: var(--text-main) !important; }
 .ws-btn-delete.btn-icon { padding: 0 !important; }
 .ws-actions-group .btn-icon { width: 30px; height: 30px; border-radius: var(--radius-sm); }
 .ws-actions-group .btn-icon svg { width: 15px; height: 15px; }
 
 /* ---------- App Settings tab ---------- */
 .app-settings-grid { display: grid; gap: 14px; max-width: 860px; }
-.app-settings-card { padding: 16px 18px; }
-.app-settings-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.app-settings-card-head h3 { font-size: 14px; margin: 0 0 2px; color: var(--text-main); }
-.app-settings-card-head p { font-size: 12px; margin: 0; color: var(--text-muted); }
-.app-settings-row { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--border-subtle); font-size: 12.5px; }
-.app-settings-row > span:first-child { color: var(--text-muted); flex-shrink: 0; }
-.app-settings-row > span:last-child { color: var(--text-main); text-align: right; min-width: 0; overflow-wrap: anywhere; }
-.app-settings-row code { font-family: var(--font-mono); font-size: 11.5px; }
 
 /* App Settings tab: the app's editors shown inline instead of as pop-ups (see embedModal). */
 .app-settings-grid > div[id^="app-settings-"]:not([hidden]) { margin-bottom: 16px; }

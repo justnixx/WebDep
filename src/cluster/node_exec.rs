@@ -313,6 +313,13 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// Sends the output of a module run to the panel, which asked for it with a log id.
+fn module_listener(ws_tx: &mpsc::UnboundedSender<ClusterWsMessage>, params: &serde_json::Value) -> Option<crate::cluster::progress::Listener> {
+    let channel = format!("{}{}", crate::cluster::progress::CHANNEL, params["logId"].as_str()?);
+    let ws_tx = ws_tx.clone();
+    Some(Arc::new(move |line: &str| send_log(&ws_tx, None, None, &channel, "info", line)))
+}
+
 fn send_log(
     ws_tx: &mpsc::UnboundedSender<ClusterWsMessage>,
     project_id: Option<i64>,
@@ -2423,7 +2430,7 @@ pub async fn execute_rpc(
                 Err(_) => err_resp(
                     req_id,
                     412,
-                    format!("{} is not installed on this node. Install the {} module in Admin Panel > VPS Modules.", engine.label(), engine.label()),
+                    format!("{} is not installed on this node. Install the {} module in Admin > Modules.", engine.label(), engine.label()),
                 ),
             }
         }
@@ -2578,7 +2585,8 @@ pub async fn execute_rpc(
                 &format!("Installing VPS modules [{ids_log}]..."),
             );
             let custom = crate::cluster::modules::custom_modules_from_params(&params);
-            let res = tokio::task::spawn_blocking(move || {
+            let listener = module_listener(&ws_tx, &params);
+            let res = tokio::task::spawn_blocking(move || crate::cluster::progress::listen(listener, || {
                 let (custom_ids, builtin_ids): (Vec<String>, Vec<String>) = module_ids
                     .into_iter()
                     .partition(|id| id.starts_with(crate::cluster::modules::CUSTOM_MODULE_PREFIX));
@@ -2591,7 +2599,7 @@ pub async fn execute_rpc(
                 let mut caps = detect_capabilities_with_p2p(port_opt);
                 crate::cluster::modules::merge_custom_statuses(&mut caps.modules, &custom);
                 (results, caps)
-            })
+            }))
             .await;
             match res {
                 Ok((results, caps)) => {
@@ -2642,7 +2650,8 @@ pub async fn execute_rpc(
                 &format!("{} VPS modules [{ids_log}]...", if uninstalling { "Uninstalling" } else if updating { "Updating" } else { "Changing version of" }),
             );
             let custom = crate::cluster::modules::custom_modules_from_params(&params);
-            let res = tokio::task::spawn_blocking(move || {
+            let listener = module_listener(&ws_tx, &params);
+            let res = tokio::task::spawn_blocking(move || crate::cluster::progress::listen(listener, || {
                 let (custom_ids, builtin_ids): (Vec<String>, Vec<String>) = module_ids
                     .into_iter()
                     .partition(|id| id.starts_with(crate::cluster::modules::CUSTOM_MODULE_PREFIX));
@@ -2661,7 +2670,7 @@ pub async fn execute_rpc(
                 let mut caps = detect_capabilities_with_p2p(port_opt);
                 crate::cluster::modules::merge_custom_statuses(&mut caps.modules, &custom);
                 (results, caps)
-            })
+            }))
             .await;
             match res {
                 Ok((results, caps)) => {

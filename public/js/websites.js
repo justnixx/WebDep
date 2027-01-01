@@ -6,6 +6,9 @@
 import { fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort } from './create_form.js';
 import { icon } from './icons.js';
 import { appStack } from './app_stack.js';
+import { accessFact, appCard, emptyCard, fact, usageNumbers } from './app_cards.js';
+import { cardTones } from './tones.js';
+import { showStepOf } from './steps.js';
 import {
   state,
   getSelectedProject,
@@ -132,109 +135,63 @@ function renderProjectsList() {
   });
 
   if (!filtered.length) {
-    setHtmlIfChanged(container, `
-      <div style="grid-column: 1 / -1; text-align: center; padding: 48px; background: var(--bg-card); border-radius: var(--radius-lg); border: 1px dashed var(--border-medium);">
-        <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">No hosted websites found</p>
-        <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">Add your first website to deploy it directly to your VM.</p>
-        ${window.canCreate('website') ? '<button class="btn btn-primary" onclick="openAddWebsiteModal()">Add New Website</button>' : ''}
-      </div>
-    `);
+    const searching = Boolean(websites.length);
+    setHtmlIfChanged(container, emptyCard(
+      searching ? 'Nothing found' : 'No websites yet',
+      searching ? 'No website matches your search or filter.' : 'Add your first website and deploy it to this server.',
+      !searching && window.canCreate('website') ? '<button class="btn btn-primary" onclick="openAddWebsiteModal()">New website</button>' : '',
+    ));
     return;
   }
 
   // Cards already on screen (return visit, background refresh) must not be faded in again:
   // the view itself fades in on navigation, and re-animating them looked like a second load.
   const hadCards = Boolean(container.querySelector('.project-card'));
+  const tones = cardTones(state.projects);
   setHtmlIfChanged(container, filtered.map((p) => {
     const resItem = resByProjId.get(p.id);
     const isOnline = isProjectOnline(p, resItem);
     const isMaintenance = isProjectMaintenance(p, resItem);
-
-    const shaText = p.deployed_sha ? shortSha(p.deployed_sha) : (p.deployedSha ? shortSha(p.deployedSha) : '');
-    const branchText = p.branch || 'main';
-
-    const diskStr = p.diskFormatted || p.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted;
-    const pidVal = (isOnline && (p.app_pid || p.status?.pid || resItem?.pid)) ? (p.app_pid || p.status?.pid || resItem?.pid) : null;
-
-    let accessBadge = `<span class="badge badge-neutral" style="font-size: 10px;">${icon('lock', { size: 10 })} Localhost</span>`;
-    if (p.access_mode === 'allowlist') {
-      const ipList = p.allowed_ips ? p.allowed_ips.split(/[,;\n]/).filter(Boolean).length : 0;
-      accessBadge = `<span class="badge badge-primary" style="font-size: 10px;">${icon('shield', { size: 10 })} Allowlist (${ipList})</span>`;
-    } else if (p.access_mode === 'public') {
-      accessBadge = `<span class="badge badge-warning" style="font-size: 10px;">${icon('globe', { size: 10 })} Public</span>`;
-    }
-
-    const iconColor = 'var(--text-main)';
-    const { icon: typeIconName, name: typeName } = appStack(p);
-
-    const subTitle = typeName;
-
-    return `
-      <div class="project-card website-card" id="project-card-${p.id}" style="cursor: pointer;" onclick="openWebsiteWorkspace(${p.id}, 'deployments')">
-        <!-- Header -->
-        <div class="project-card-header" style="min-height: 40px; display: flex; justify-content: space-between; align-items: center;">
-          <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-            <div class="project-card-icon" style="color: ${iconColor};">
-              ${icon(typeIconName, { size: 28 })}
-            </div>
-            <div style="min-width: 0;">
-              <div class="project-info-title" style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                <span class="status-dot ${isOnline ? 'online' : isMaintenance ? 'maintenance' : 'offline'}"></span>
-                <span>${escapeHtml(p.name)}</span>
-              </div>
-              <div style="font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;" title="${escapeHtml(subTitle)}">
-                ${escapeHtml(subTitle)}
-              </div>
-            </div>
-          </div>
-          <span class="badge ${isOnline ? 'badge-success' : isMaintenance ? 'badge-warning' : 'badge-danger'}" style="flex-shrink: 0; font-size: 11px; font-weight: 500; padding: 2px 8px;">
-            ${isOnline ? 'Online' : isMaintenance ? 'Maintenance' : 'Stopped'}
-          </span>
-        </div>
-
-        <!-- Command Line -->
-        <div style="background: var(--bg-alt); padding: 6px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); font-size: 11.5px; font-family: var(--font-mono); margin: 2px 0 0 0; display: flex; justify-content: space-between; align-items: center; overflow: hidden; height: 34px; box-sizing: border-box;">
-          <span style="color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; overflow: hidden; max-width: 78%;" title="${escapeHtml(p.start_cmd || 'npm start')}">
-            $ ${escapeHtml(p.start_cmd || 'npm start')}
-          </span>
-          ${pidVal ? `<span class="badge badge-neutral" style="font-size: 9.5px; padding: 1px 6px; flex-shrink: 0;">PID ${pidVal}</span>` : ''}
-        </div>
-
-        <!-- Badges & Telemetry Row -->
-        <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 24px;">
-          ${appNodeBadgeHtml(p.node_id)}
-          ${(!p.repo_url || p.repo_url === 'local')
-            ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px;" title="Files are uploaded in the Files tab">${icon('folder', { size: 10 })} Manual upload</span>`
-            : `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">
-            ${icon('git-branch', { size: 10 })} ${escapeHtml(branchText)}${shaText ? ' &bull; ' + escapeHtml(shaText) : ''}
-          </span>`}
-          ${p.port ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">Port ${p.port}</span>` : ''}
-          ${accessBadge}
-          ${diskStr ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);" title="On-Disk Storage">${icon('hard-drive', { size: 10 })} ${diskStr}</span>` : ''}
-          ${p.app_started_at && isOnline ? `<span class="badge badge-neutral" style="font-size: 10px; font-family: var(--font-mono);">${icon('clock', { size: 10 })} Started ${formatRelativeTime(p.app_started_at)}</span>` : ''}
-        </div>
-
-        <!-- Actions Footer -->
-        <div class="project-card-actions" onclick="event.stopPropagation()" style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 2px;">
-          <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-            ${hasPower('process', { projectId: p.id }) ? (isOnline
-        ? `<button class="btn btn-danger btn-sm" onclick="stopProject(${p.id})" style="padding: 4px 10px; font-size: 11.5px;">Stop</button>`
-        : `<button class="btn btn-success btn-sm" onclick="startProject(${p.id})" style="padding: 4px 10px; font-size: 11.5px;">Start</button>`
-      ) : ''}
-            ${hasAnyPower(['files', 'files_write'], { projectId: p.id }) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'files')" style="padding: 4px 10px; font-size: 11.5px;" title="Manage files">Files</button>` : ''}
-            ${hasPower('logs', { projectId: p.id }) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'logs')" style="padding: 4px 10px; font-size: 11.5px;" title="Live console logs">Logs</button>` : ''}
-            ${hasPower('projects_manage', { projectId: p.id }) ? `
-              <button class="btn btn-secondary btn-sm" onclick="openEditWebsiteModal(${p.id})" style="padding: 4px 8px; font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center;" title="Website Settings">
-                ${icon('settings', { size: 12 })}
-              </button>
-            ` : ''}
-          </div>
-          <button class="btn btn-primary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'deployments')" style="padding: 4px 12px; font-size: 11.5px; font-weight: 500; white-space: nowrap; flex-shrink: 0;">
-            Manage &rarr;
-          </button>
-        </div>
-      </div>
-    `;
+    const scope = { projectId: p.id };
+    const sha = p.deployed_sha || p.deployedSha;
+    const manual = !p.repo_url || p.repo_url === 'local';
+    const disk = p.diskFormatted || p.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted;
+    const domains = (p.domains || []).filter(Boolean);
+    const stack = appStack(p);
+    const open = `openWebsiteWorkspace(${p.id}, 'deployments')`;
+    return appCard({
+      domId: `project-card-${p.id}`,
+      kind: 'website',
+      tone: tones[p.id],
+      open,
+      mark: icon(stack.icon, { size: 28 }),
+      name: p.name,
+      sub: stack.name,
+      lead: domains.length
+        ? `<a href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(domains[0])}</a>${domains.length > 1 ? `<small>and ${domains.length - 1} more</small>` : ''}`
+        : '<small>No domain yet</small>',
+      dot: isOnline ? 'online' : isMaintenance ? 'maintenance' : 'offline',
+      status: isOnline ? 'Online' : isMaintenance ? 'Maintenance' : 'Stopped',
+      command: p.start_cmd || 'npm start',
+      pid: isOnline ? (p.app_pid || p.status?.pid || resItem?.pid) : null,
+      facts: [
+        appNodeBadgeHtml(p.node_id),
+        manual
+          ? fact('folder', 'Uploaded files', 'Files are uploaded in the Files tab')
+          : fact('git-branch', `${p.branch || 'main'}${sha ? ` · ${shortSha(sha)}` : ''}`, 'Branch and live commit'),
+        p.port ? fact('', `Port ${p.port}`) : '',
+        accessFact(p.access_mode, p.allowed_ips),
+        p.app_started_at && isOnline ? fact('clock', `Started ${formatRelativeTime(p.app_started_at)}`) : '',
+      ],
+      numbers: usageNumbers(resItem, isOnline, disk),
+      actions: `
+        ${hasPower('process', scope) ? (isOnline
+          ? `<button class="btn btn-danger btn-sm" onclick="stopProject(${p.id})">Stop</button>`
+          : `<button class="btn btn-success btn-sm" onclick="startProject(${p.id})">Start</button>`) : ''}
+        ${hasAnyPower(['files', 'files_write'], scope) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'files')">Files</button>` : ''}
+        ${hasPower('logs', scope) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'logs')">Logs</button>` : ''}
+        ${hasPower('projects_manage', scope) ? `<button class="btn btn-secondary btn-sm btn-icon" onclick="openEditWebsiteModal(${p.id})" title="Website settings" aria-label="Website settings">${icon('settings', { size: 14 })}</button>` : ''}`,
+    });
   }).join(''));
 
   if (consumePendingViewStagger('projects') && !hadCards) {
@@ -292,7 +249,7 @@ async function populateTargetNodeSelect(selectId, groupId, selectedNodeId = null
 
   select.innerHTML = eligible
     .map((n) => {
-      const roleTag = n.isLocal ? 'Local Core' : (n.meshIp || n.region || 'Remote Node');
+      const roleTag = n.isLocal ? 'this panel' : (n.meshIp || n.region || 'server');
       const statusTag = n.status && n.status !== 'online' ? ` · ${n.status}` : '';
       return `<option value="${escapeHtml(String(n.id))}">${escapeHtml(nodeLabel(n))} (${escapeHtml(roleTag)}${escapeHtml(statusTag)})</option>`;
     })
@@ -314,9 +271,9 @@ function openAddWebsiteModal() {
   resetLimitFields('website');
   setLimitFieldsVisible('website', true);
   const titleEl = document.getElementById('modal-website-title');
-  if (titleEl) titleEl.textContent = 'Add New Website';
+  if (titleEl) titleEl.textContent = 'New website';
   const submitBtn = document.getElementById('save-website-submit-btn');
-  if (submitBtn) submitBtn.textContent = 'Create Website';
+  if (submitBtn) submitBtn.textContent = 'Create website';
   const slugInput = document.getElementById('website-slug');
   if (slugInput) {
     slugInput.value = '';
@@ -355,13 +312,13 @@ async function openEditWebsiteModal(projectId) {
   if (form) form.reset();
   document.getElementById('website-form-id').value = String(p.id);
   setLimitFieldsVisible('website', false);
-  document.getElementById('modal-website-title').textContent = `Edit Website: ${p.name}`;
-  document.getElementById('save-website-submit-btn').textContent = 'Update Website';
+  document.getElementById('modal-website-title').textContent = `Settings of ${p.name}`;
+  document.getElementById('save-website-submit-btn').textContent = 'Save';
 
   document.getElementById('website-name').value = p.name || '';
   document.getElementById('website-slug').value = p.slug || '';
   document.getElementById('website-slug').readOnly = true;
-  document.getElementById('website-repo').value = p.repo_url || '';
+  document.getElementById('website-repo').value = p.repo_url === 'local' ? '' : (p.repo_url || '');
   void initCredentialSelect('website-git-credential', p.id);
   resetBranchField('website', p.branch || 'main');
   document.getElementById('website-domains').value = (p.domains || []).join(', ');
@@ -507,7 +464,8 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
   const id = document.getElementById('website-form-id')?.value;
   const name = document.getElementById('website-name')?.value.trim() || '';
   if (!name) {
-    toast('Please enter a Website Name', 'warning');
+    toast('Please enter a name for the website.', 'warning');
+    showStepOf(document.getElementById('website-name'));
     document.getElementById('website-name')?.focus();
     return;
   }

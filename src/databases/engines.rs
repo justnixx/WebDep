@@ -174,9 +174,9 @@ pub struct MariaBins {
 /// What to say when an engine is missing on this server.
 pub(super) fn not_installed(engine: Engine) -> String {
     match engine {
-        Engine::MariaDb => "MariaDB was not found on this server. Install it first in Admin Panel > VPS Modules.",
-        Engine::Redis => "Redis was not found on this server. Install it first in Admin Panel > VPS Modules.",
-        Engine::Postgres => "PostgreSQL was not found on this server. Install it first in Admin Panel > VPS Modules.",
+        Engine::MariaDb => "MariaDB was not found on this server. Install it first in Admin > Modules.",
+        Engine::Redis => "Redis was not found on this server. Install it first in Admin > Modules.",
+        Engine::Postgres => "PostgreSQL was not found on this server. Install it first in Admin > Modules.",
     }
     .to_string()
 }
@@ -616,7 +616,8 @@ pub fn redis_config(spec: &EngineSpec, data_dir: &Path, db_dir: &Path, mesh_ip: 
     let bind = match spec.access_mode.as_str() {
         "public" | "allowlist" => "* -::*".to_string(),
         _ => match mesh_ip {
-            Some(ip) => format!("127.0.0.1 -::1 {ip}"),
+            // "-": start without this address while the private network is not up (Redis 6.2 and newer).
+            Some(ip) => format!("127.0.0.1 -::1 {}{ip}", if at_least("6.2") { "-" } else { "" }),
             None => "127.0.0.1 -::1".to_string(),
         },
     };
@@ -816,7 +817,8 @@ mod tests {
         let conf = redis_config(&s, Path::new("/d/data"), Path::new("/d"), Some("10.200.0.1"), "8.2.1");
         assert!(!conf.contains("p@ss"));
         assert!(conf.contains(&format!("#{}", sha256_hex("p@ss'w\\ord"))));
-        assert!(conf.contains("bind 127.0.0.1 -::1 10.200.0.1"));
+        assert!(conf.contains("bind 127.0.0.1 -::1 -10.200.0.1"));
+        assert!(redis_config(&s, Path::new("/d/data"), Path::new("/d"), Some("10.200.0.1"), "6.0.16").contains("-::1 10.200.0.1"));
         assert!(conf.contains("user default off"));
         assert!(conf.contains("+@all -@admin"));
         s.access_mode = "public".into();

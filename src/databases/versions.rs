@@ -171,7 +171,7 @@ fn pick<'a>(engine: Engine, copies: &'a [EngineCopy], data: Option<&Written>) ->
             let have: Vec<&str> = copies.iter().map(|c| c.version.as_str()).collect();
             format!(
                 "This database was last used with {name} {}, but only {} is installed, which can't read its data. The data is safe and was not changed. \
-                 Install {name} {} again in Admin Panel > VPS Modules > Versions.",
+                 Install {name} {} again in Admin > Modules > Versions.",
                 data.version,
                 have.join(", "),
                 line(&data.version)

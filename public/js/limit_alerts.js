@@ -30,7 +30,7 @@ function writeSeen(id) {
 async function poll() {
   if (showing || document.hidden || !state.user || !state.csrf) return;
   // Never stack on top of another dialog; the events are still waiting on the server.
-  if (document.getElementById('dialog-modal')?.classList.contains('active')) return;
+  if (document.getElementById('modal-dialog')?.classList.contains('active')) return;
   const seen = readSeen();
   let res;
   try {

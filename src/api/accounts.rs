@@ -219,7 +219,7 @@ pub(crate) async fn register_handler(
             crate::maintenance::notify(
                 &state.db,
                 "account.request",
-                format!("WebDep: {username} ({email}) asked for an account. Review it in Admin Panel > Requests."),
+                format!("WebDep: {username} ({email}) asked for an account. Review it in Admin > Requests."),
             )
             .await;
         }

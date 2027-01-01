@@ -5,7 +5,7 @@
  */
 
 import { state, escapeHtml } from './state.js';
-import { GAMES, GAME_CATEGORIES, buildGame, supportsArch, gameIconName, gameMarkHtml } from './games.js';
+import { GAMES, GAME_CATEGORIES, buildGame, supportsArch, gameMarkHtml } from './games.js';
 import { icon } from './icons.js';
 
 const byId = (id) => document.getElementById(id);
@@ -25,6 +25,7 @@ function cardHtml(g) {
   const { arch } = nodeArch();
   const fits = supportsArch(g, arch);
   return `<button type="button" class="game-card${current?.id === g.id ? ' active' : ''}${fits ? '' : ' unsupported'}" role="option"
+      title="${escapeHtml(g.blurb)}${fits ? '' : ' Not for this CPU.'}"
       aria-selected="${current?.id === g.id}" data-game="${escapeHtml(g.id)}">
     <span class="game-card-head"><span class="game-card-icon">${gameMarkHtml(g, 26)}</span><span class="game-card-name">${escapeHtml(g.name)}</span></span>
     <span class="game-card-blurb">${escapeHtml(g.blurb)}</span>
@@ -44,7 +45,10 @@ function renderGrid() {
   const q = (byId('service-game-search')?.value || '').trim().toLowerCase();
   const list = GAMES.filter((g) => (category === 'All' || g.category === category)
     && (!q || `${g.name} ${g.blurb} ${g.category}`.toLowerCase().includes(q)));
-  grid.innerHTML = list.length ? list.map((g) => cardHtml(g)).join('') : '<p class="game-empty">No game matches that search.</p>';
+  const { arch } = nodeArch();
+  grid.innerHTML = list.length
+    ? list.map((g) => cardHtml(g)).join('') + (list.some((g) => !supportsArch(g, arch)) ? '<p class="game-note">Faded games have no version for the CPU of the chosen server.</p>' : '')
+    : '<p class="game-empty">No game matches that search.</p>';
 }
 
 function varField(v) {
@@ -83,7 +87,7 @@ function checkArch() {
   const { arch, os, name } = nodeArch();
   const problems = [];
   if (!supportsArch(current, arch)) {
-    problems.push(`${current.name} has no build for ${arch} CPUs, so it can't run on ${name}. Pick an ${current.arch.join(' or ')} node.`);
+    problems.push(`${current.name} has no build for ${arch} CPUs, so it can't run on ${name}. Pick an ${current.arch.join(' or ')} server.`);
   }
   if (os && os !== 'linux') problems.push(`Game servers run on Linux nodes; ${name} reports ${os}.`);
   warn.textContent = problems.join(' ');

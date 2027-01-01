@@ -72,7 +72,7 @@ export function resetLimitFields(prefix) {
   if (unit) unit.value = 'MB';
 }
 
-/** The fields only make sense when creating; editing happens in Admin Panel > App Configs. */
+/** The fields only make sense when creating; editing happens in Admin > App Configs. */
 export function setLimitFieldsVisible(prefix, visible) {
   const slot = document.getElementById(`${prefix}-limits-slot`);
   if (slot) slot.hidden = !visible;

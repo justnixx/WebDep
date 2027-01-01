@@ -19,6 +19,7 @@ pub mod git_credentials;
 pub mod backup_schedules;
 pub(crate) mod module_watch;
 pub(crate) mod long_task;
+pub(crate) mod module_log;
 pub mod db_backups;
 pub mod db_move;
 
@@ -252,6 +253,8 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/cluster/nodes/:id/evacuate", post(evacuate_cluster_node_handler))
         .route("/api/cluster/nodes/:id", delete(delete_cluster_node_handler).patch(update_cluster_node_handler))
         .route("/api/cluster/modules", get(list_cluster_modules_handler))
+        .route("/api/cluster/modules/logs", get(module_log::list_handler))
+        .route("/api/cluster/modules/logs/:id", get(module_log::read_handler))
         .route("/api/tasks/:id", get(long_task::task_handler))
         .route("/api/cluster/custom-modules", get(list_custom_modules_handler).post(save_custom_module_handler))
         .route("/api/cluster/custom-modules/:id", delete(delete_custom_module_handler))

@@ -222,7 +222,15 @@ impl Monitor {
                 interval.tick().await;
                 tick_count = tick_count.wrapping_add(1);
 
-                // Demand-driven telemetry: sample active project network every 1s and host stats every 4s
+                // Network traffic is measured every second, watched or not, so a graph always opens with
+                // its real past. Reading the counters costs next to nothing. Apps are measured for a while
+                // after someone looked at them, and the heavier host stats only while someone is looking.
+                let _ = tokio::task::spawn_blocking(|| {
+                    crate::monitor::record_network_sample();
+                    crate::monitor_net::sample_active_projects();
+                })
+                .await;
+
                 let idle_ms = epoch_ms().saturating_sub(mon.last_queried_ms.load(Ordering::Relaxed));
                 let is_active = idle_ms < 18_000;
 
@@ -234,10 +242,6 @@ impl Monitor {
                 let should_refresh_host = tick_count.is_multiple_of(4) || !is_active;
                 let refresh_disks = tick_count.is_multiple_of(32);
                 let _ = tokio::task::spawn_blocking(move || {
-                    if is_active {
-                        crate::monitor::record_network_sample();
-                        crate::monitor_net::sample_active_projects();
-                    }
                     if should_refresh_host {
                         m.refresh_now(is_active, refresh_disks);
                     }
@@ -513,7 +517,8 @@ impl Monitor {
     }
 }
 
-const NET_HISTORY_LIMIT: usize = 60;
+/// A little more than the 45 seconds a graph shows, and the time it lags behind.
+const NET_HISTORY_LIMIT: usize = 75;
 /// Longer than this between samples means the sampler was idle; see `sample_tracker`.
 const NET_SAMPLE_GAP: Duration = Duration::from_secs(5);
 
@@ -648,7 +653,8 @@ fn get_tracker() -> &'static Mutex<NetworkTracker> {
 
 fn sample_tracker(tracker: &mut NetworkTracker) {
     let elapsed = tracker.last_tick.elapsed();
-    if elapsed < Duration::from_millis(200) {
+    // The panel and the server agent in the same process both ask once a second.
+    if elapsed < Duration::from_millis(850) {
         return;
     }
 

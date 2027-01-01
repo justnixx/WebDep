@@ -284,7 +284,7 @@ pub(crate) async fn update_user_handler(
         return Err(forbidden("Only the main admin can change another admin's account."));
     }
     if target.id == actor.id && !actor.is_admin {
-        return Err(forbidden("Use My account to change your own details."));
+        return Err(forbidden("Use My Account to change your own details."));
     }
 
     let mut changes: Vec<&str> = Vec::new();

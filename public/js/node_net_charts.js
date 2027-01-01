@@ -72,9 +72,13 @@ function chartFor(nodeId) {
   return entry;
 }
 
-/** Network chart markup for one node card. Values are filled in by the poller, not baked in. */
+/**
+ * Network chart markup for one node card. The cards are rendered again every few seconds, so the
+ * last known numbers are put in right away instead of zeros until the next answer.
+ */
 export function nodeNetChartHtml(nodeId) {
   const p = idPrefix(nodeId);
+  const last = charts.get(String(nodeId))?.last || { in: '0 B/s', out: '0 B/s', totals: '↓ 0 B  ↑ 0 B', iface: '-- NICs' };
   const gradIn = `${p}-grad-in`;
   const gradOut = `${p}-grad-out`;
   const clip = `${p}-clip`;
@@ -88,8 +92,8 @@ export function nodeNetChartHtml(nodeId) {
           <span>Network</span>
         </div>
         <div class="app-net-legend">
-          <span class="app-net-pill net-in"><span class="app-net-dot"></span>In <strong id="${p}-in">0 B/s</strong></span>
-          <span class="app-net-pill net-out"><span class="app-net-dot"></span>Out <strong id="${p}-out">0 B/s</strong></span>
+          <span class="app-net-pill net-in"><span class="app-net-dot"></span>In <strong id="${p}-in">${last.in}</strong></span>
+          <span class="app-net-pill net-out"><span class="app-net-dot"></span>Out <strong id="${p}-out">${last.out}</strong></span>
         </div>
       </div>
       <div class="app-usage-net-chart overview-net-chart" id="${p}-chart">
@@ -123,8 +127,8 @@ export function nodeNetChartHtml(nodeId) {
         <span id="${p}-peak" class="app-net-scale-chip">Peak 0 B/s</span>
       </div>
       <div class="stat-meta overview-net-footer">
-        <span id="${p}-iface">-- NICs</span>
-        <span id="${p}-totals" class="app-net-totals">&darr; 0 B &nbsp;&uarr; 0 B</span>
+        <span id="${p}-iface">${last.iface}</span>
+        <span id="${p}-totals" class="app-net-totals">${last.totals}</span>
       </div>
     </div>
   `;
@@ -139,16 +143,22 @@ function applyNodeNet(nodeId, net, opts) {
   const entry = chartFor(nodeId);
   const { inBps, outBps, updated } = normalizeAndMergeNetState(entry.state, net, opts);
   if (!updated) return;
-  const p = idPrefix(nodeId);
-  if (entry.state.hoverRatio === null) {
-    setText(`${p}-in`, formatRate(inBps));
-    setText(`${p}-out`, formatRate(outBps));
-  }
   const rx = Number(net.totalRxBytes ?? net.total_rx_bytes ?? 0);
   const tx = Number(net.totalTxBytes ?? net.total_tx_bytes ?? 0);
-  setText(`${p}-totals`, `↓ ${formatBytesShort(rx)}  ↑ ${formatBytesShort(tx)}`);
   const ifaces = Number(net.interfaceCount ?? net.interface_count ?? 0);
-  if (ifaces > 0) setText(`${p}-iface`, `${ifaces} NIC${ifaces === 1 ? '' : 's'}`);
+  entry.last = {
+    in: formatRate(inBps),
+    out: formatRate(outBps),
+    totals: `↓ ${formatBytesShort(rx)}  ↑ ${formatBytesShort(tx)}`,
+    iface: ifaces > 0 ? `${ifaces} NIC${ifaces === 1 ? '' : 's'}` : (entry.last?.iface || '-- NICs'),
+  };
+  const p = idPrefix(nodeId);
+  if (entry.state.hoverRatio === null) {
+    setText(`${p}-in`, entry.last.in);
+    setText(`${p}-out`, entry.last.out);
+  }
+  setText(`${p}-totals`, entry.last.totals);
+  setText(`${p}-iface`, entry.last.iface);
 }
 
 function drawFrame(nowPerf = 0) {

@@ -1,4 +1,4 @@
-/** Admin Panel › App Configs: ports, CPU, memory, disk, and backup settings for every app. */
+/** Admin › App Configs: ports, CPU, memory, disk, and backup settings for every app. */
 
 import { state, escapeHtml, nodeLabel } from './state.js';
 import { api, toast } from './api.js';

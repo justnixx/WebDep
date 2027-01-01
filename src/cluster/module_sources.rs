@@ -8,6 +8,8 @@
 //! Compiling needs a compiler and development packages. They are installed with apt-get and stay
 //! afterwards, so these modules are offered on Debian and Ubuntu only.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::module_releases::{compare, fetch_text, fetch_text_up_to};
 use super::module_versions::{checksum_of, Download, ExtraFile};
 
@@ -98,20 +100,33 @@ pub(super) fn recipe(id: &str) -> Option<Recipe> {
 
 /// The command line that runs a recipe: gently, so running apps keep their processor time.
 pub(super) fn recipe_command(script: &str) -> String {
-    // The compiler's output goes to a file. After a failure only the lines that say why are shown.
-    format!(
-        r#"set -e
-umask 022
-export LC_ALL=C CC='{COMPILER}'
-log="$5/build.log"
-exec 3>&1 >"$log" 2>&1
-trap 'code=$?; [ "$code" = 0 ] || {{ grep -iE "error[: ]" "$log" | head -n 8 >&3; echo ... >&3; tail -n 6 "$log" >&3; }}; exit $code' EXIT
-{script}"#
-    )
+    format!("set -e\numask 022\nexport LC_ALL=C CC='{COMPILER}'\n{script}")
+}
+
+/// One module that is being compiled. Several at the same time share the server.
+pub(super) struct Compiling;
+
+static COMPILING: AtomicUsize = AtomicUsize::new(0);
+
+impl Compiling {
+    pub fn start() -> Self {
+        COMPILING.fetch_add(1, Ordering::SeqCst);
+        Compiling
+    }
+
+    pub fn jobs(&self) -> usize {
+        (jobs() / COMPILING.load(Ordering::SeqCst).max(1)).max(1)
+    }
+}
+
+impl Drop for Compiling {
+    fn drop(&mut self) {
+        COMPILING.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// How many files to compile at once: one per processor, but each can need 700 MB of memory.
-pub(super) fn jobs() -> usize {
+fn jobs() -> usize {
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
     let free_kb = std::fs::read_to_string("/proc/meminfo")
         .ok()
@@ -315,22 +330,6 @@ mod tests {
         assert_eq!(python_download(&list, "3.12.4", "aarch64").unwrap().checksum, "new");
         assert!(python_download(&list, "3.12.4", "x86_64").is_none());
         assert!(python_download(&list, "3.12", "aarch64").is_none());
-    }
-
-    #[test]
-    fn a_failed_build_says_why() {
-        let dir = std::env::temp_dir().join(format!("webdep-recipe-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let run = |script: &str| {
-            let d = dir.to_string_lossy();
-            std::process::Command::new("sh").args(["-c", &recipe_command(script), "sh", &d, &d, &d, "1", &d]).output().unwrap()
-        };
-        let failed = run("echo 'a.c:1: error: no such type'; seq 1 100; false; echo never");
-        let text = String::from_utf8_lossy(&failed.stdout).into_owned();
-        assert!(!failed.status.success());
-        assert!(text.contains("no such type") && text.contains("100") && !text.contains("\n50\n") && !text.contains("never"), "{text}");
-        assert!(run("set -- x; echo fine").status.success());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

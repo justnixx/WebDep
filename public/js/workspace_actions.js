@@ -209,5 +209,4 @@ window.startProject = startProject;
 window.stopProject = stopProject;
 window.toggleMaintenanceMode = toggleMaintenanceMode;
 window.restartProject = restartProject;
-window.refreshCurrentViewsAfterLifecycle = refreshCurrentViewsAfterLifecycle;
 

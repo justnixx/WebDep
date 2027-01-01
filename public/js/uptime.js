@@ -9,7 +9,7 @@ import { api } from './api.js';
 import { gameForType } from './games.js';
 
 const GROUPS = [
-  { kinds: ['panel', 'node'], title: 'Panel & nodes' },
+  { kinds: ['panel', 'node'], title: 'Panel and servers' },
   { kinds: ['website'], title: 'Websites' },
   { kinds: ['service'], title: 'Services' },
   { kinds: ['game'], title: 'Game servers' },
@@ -19,6 +19,7 @@ const GROUPS = [
 /** Game servers are services whose type is `game:<id>`: list them apart, under their game's name. */
 function asDisplayTarget(t) {
   const sub = String(t.sub || '');
+  if (t.kind === 'node' && sub === 'Node') return { ...t, sub: 'Server' };
   if (t.kind !== 'service' || !(sub === 'game' || sub.startsWith('game:'))) return t;
   return { ...t, kind: 'game', sub: gameForType(sub)?.name || 'Game server' };
 }

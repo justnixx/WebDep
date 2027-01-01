@@ -10,7 +10,7 @@ changed. Set `WEBDEP_SKIP_DB_BACKUP=1` only if you have your own backup.
 Installs that use an external `DATABASE_URL` are not backed up automatically: back that
 database up yourself first.
 
-Update every VPS together (**Admin Panel › Nodes › Update Fleet**). A worker running an older
+Update every VPS together (**Admin › Servers › Update all**). A worker running an older
 version shows **Update needed**; commands it doesn't understand fail with a message telling you
 to update it instead of failing silently.
 
@@ -29,7 +29,7 @@ cat data/control-pg/pgdata/PG_VERSION
 
 ### Moving the panel's data to the newer version
 
-Open **Platform Settings › Panel Database** and choose **Move to PostgreSQL …**. WebDep backs the
+Open **Admin › Panel Database** and choose **Move to PostgreSQL …**. WebDep backs the
 database up, restarts, copies the data with `pg_upgrade` and compares the rows of every table. The
 panel is unavailable meanwhile; your apps keep running. It needs free disk space for a second copy.
 

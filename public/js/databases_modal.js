@@ -53,9 +53,9 @@ document.querySelectorAll('#db-engine-buttons .preset-chip').forEach((chip) => {
 
 const ENGINE_HINTS = {
   postgres: '',
-  mysql: 'Runs the MySQL-compatible server installed on this node: MariaDB or MySQL 5.7 (MySQL 8 is not supported).',
-  mariadb: 'Runs the MariaDB server installed on this node. Also works for apps that expect MySQL.',
-  redis: 'Runs the Redis (or Valkey) server installed on this node. Needs version 6 or newer.',
+  mysql: 'Runs the MySQL-compatible server installed on this server: MariaDB or MySQL 5.7 (MySQL 8 is not supported).',
+  mariadb: 'Runs the MariaDB server installed on this server. Also works for apps that expect MySQL.',
+  redis: 'Runs the Redis (or Valkey) server installed on this server. Needs version 6 or newer.',
 };
 
 // Shows only the fields that make sense for the chosen engine and fills in its defaults.
@@ -368,7 +368,6 @@ window.openCreateDatabaseModal = openCreateDatabaseModal;
 window.generateRandomDbPassword = generateRandomDbPassword;
 window.togglePasswordVisibility = togglePasswordVisibility;
 window.toggleDatabaseAccessIpFields = toggleDatabaseAccessIpFields;
-window.applyCreateDatabaseEngine = applyCreateDatabaseEngine;
 window.handleCreateDatabaseSubmit = handleCreateDatabaseSubmit;
 window.showDatabaseDetails = showDatabaseDetails;
 window.deleteDatabase = deleteDatabase;

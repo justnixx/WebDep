@@ -1,6 +1,6 @@
 //! Moves the panel's own data to another PostgreSQL major version, newer or older.
 //!
-//! An admin asks for it in Platform Settings. The panel then backs its database up, leaves a request
+//! An admin asks for it in Admin › Panel Database. The panel then backs its database up, leaves a request
 //! next to the data and restarts: nothing uses the database during startup, so that is when it moves.
 //! To a newer version `pg_upgrade` copies the data into a new folder. It can't go back, so to an older
 //! version the data is written out with the newer version's tools and read into an empty database.
@@ -170,7 +170,7 @@ pub fn request(data_dir: &Path, to: u32) -> Result<(), String> {
 }
 
 /// Called at every start, before the panel's database is opened. Never stops the panel: a move that
-/// fails leaves the old data in place and is reported in Platform Settings.
+/// fails leaves the old data in place and is reported in Admin › Panel Database.
 pub async fn run_if_requested(data_dir: &Path) {
     let control = control_dir(data_dir);
     stop_unfinished_copy(&control).await;

@@ -139,19 +139,6 @@ export async function saveCaddyDomains() {
   }
 }
 
-// Attach event listeners
-document.getElementById('nginx-certbot-btn')?.addEventListener('click', async () => {
-  if (!activeNginxProjectId) return;
-  toast('Running Let\'s Encrypt Certbot. This may take up to 30 seconds.', 'info');
-  try {
-    await api(`/api/projects/${activeNginxProjectId}/nginx/certbot`, { method: 'POST' });
-    toast('SSL certificate provisioned with Let\'s Encrypt.', 'success');
-    await openNginxModal(activeNginxProjectId);
-  } catch (err) {
-    toast(`Certbot failed: ${err.message}`, 'error');
-  }
-});
-
 // Bind globals for onclick inline HTML handlers
 window.openNginxModal = openNginxModal;
 window.cleanDomainList = cleanDomainList;

@@ -22,6 +22,63 @@ pub fn parse_valid_ip_or_cidr(raw: &str) -> Option<String> {
     }
 }
 
+/// Who may reach a database, checked: the mode, its address list and its domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseAccess {
+    pub mode: String,
+    pub allowed_ips: String,
+    pub domain: String,
+}
+
+impl DatabaseAccess {
+    /// Checks what a person sent. An empty mode means `local`, the safest one. The address list is
+    /// kept only for the mode that uses it.
+    pub fn parse(mode: &str, allowed_ips: &str, domain: &str) -> Result<Self, String> {
+        let mode = match mode.trim() {
+            "" | "local" => "local",
+            "allowlist" => "allowlist",
+            "public" => "public",
+            _ => return Err("Choose who can reach the database: only this server, chosen addresses, or everyone.".into()),
+        };
+        let mut list: Vec<String> = Vec::new();
+        if mode == "allowlist" {
+            for raw in allowed_ips.split([',', '\n', ';']).map(str::trim).filter(|s| !s.is_empty()) {
+                let cidr = parse_valid_ip_or_cidr(raw).ok_or_else(|| format!("\"{raw}\" is not an IP address or a range like 203.0.113.0/24."))?;
+                if cidr.ends_with("/0") {
+                    return Err(format!("\"{raw}\" lets everyone in. Choose \"Everyone\" if that is what you want."));
+                }
+                if !list.iter().any(|l| l == raw) {
+                    list.push(raw.to_string());
+                }
+            }
+            if list.is_empty() {
+                return Err("Enter at least one IP address that may reach the database.".into());
+            }
+        }
+        Ok(Self { mode: mode.into(), allowed_ips: list.join(", "), domain: parse_database_domain(domain)? })
+    }
+}
+
+/// A host name without scheme, path or port: a database is reached by name and its own port.
+fn parse_database_domain(raw: &str) -> Result<String, String> {
+    let name = raw.trim().trim_end_matches(['/', '.']).to_lowercase();
+    if name.is_empty() {
+        return Ok(name);
+    }
+    let ok = name.len() <= 253
+        && name.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+    if ok {
+        Ok(name)
+    } else {
+        Err("Enter only the domain name, like db.example.com, without https:// or a port.".into())
+    }
+}
+
 /// Subnet of the WireGuard mesh between nodes.
 pub const MESH_SUBNET: &str = "10.200.0.0/16";
 
@@ -210,6 +267,27 @@ mod tests {
         assert!(text.starts_with("port = 5432\n"));
         assert_eq!(text.lines().filter(|l| l.trim() == TCP_ONLY_SETTING).count(), 1);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn database_access_is_checked_and_local_by_default() {
+        let parse = DatabaseAccess::parse;
+        assert_eq!(parse("", "", "").unwrap().mode, "local");
+        let chosen = parse("allowlist", "203.0.113.9\n10.0.0.0/8, 203.0.113.9", " DB.Example.com. ").unwrap();
+        assert_eq!((chosen.allowed_ips.as_str(), chosen.domain.as_str()), ("203.0.113.9, 10.0.0.0/8", "db.example.com"));
+        assert_eq!(parse("local", "nonsense", "").unwrap().allowed_ips, "");
+        for (mode, ips, domain) in [
+            ("open", "", ""),
+            ("allowlist", " ", ""),
+            ("allowlist", "1.2.3.4, all", ""),
+            ("allowlist", "0.0.0.0/0", ""),
+            ("local", "", "https://db.example.com"),
+            ("local", "", "db.example.com:5432"),
+            ("local", "", "*.example.com"),
+            ("local", "", "db example; rm"),
+        ] {
+            assert!(parse(mode, ips, domain).is_err(), "{mode} {ips} {domain}");
+        }
     }
 
     #[test]

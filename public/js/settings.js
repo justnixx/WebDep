@@ -9,7 +9,6 @@ import {
   escapeHtml,
   formatDate,
   formatRelativeTime,
-  formatDuration,
   setHtmlIfChanged,
   openModal,
   showConfirmDialog,
@@ -24,68 +23,6 @@ import { renderThemePicker, applyTheme, THEME_STORAGE_KEY } from './themes.js';
 export * from './settings_caddy.js';
 
 import { loadRegistrationSetting } from './accounts.js';
-
-// ============================================================================
-// View 10: Server Monitoring
-// ============================================================================
-export async function loadMonitorView() {
-  try {
-    const data = await api('/api/monitor');
-    const sys = data.system || {};
-
-    const monHost = document.getElementById('mon-hostname');
-    if (monHost) monHost.textContent = sys.hostname || 'Local Host';
-    const monPlat = document.getElementById('mon-platform');
-    if (monPlat) monPlat.textContent = sys.platform || '--';
-    const monUp = document.getElementById('mon-uptime');
-    if (monUp) monUp.textContent = formatDuration(sys.uptime);
-    const monCores = document.getElementById('mon-cpu-cores');
-    if (monCores) monCores.textContent = `${sys.cpu?.cores || 1} Cores (${sys.cpu?.pct || 0}% used)`;
-    const monLoad = document.getElementById('mon-cpu-load');
-    if (monLoad) monLoad.textContent = `Load avg: ${(sys.cpu?.load || []).map((x) => x.toFixed(2)).join(', ')}`;
-
-    // Nginx status
-    try {
-      const ng = await api('/api/nginx/status');
-      const ngStatus = document.getElementById('mon-nginx-status');
-      if (ngStatus) {
-        ngStatus.textContent = ng.running ? 'Active (Running)' : (ng.installed ? 'Stopped' : 'Not Installed');
-        ngStatus.style.color = ng.running ? 'var(--success)' : 'var(--danger)';
-      }
-      const ngVer = document.getElementById('mon-nginx-version');
-      if (ngVer) ngVer.textContent = `nginx/${ng.version}`;
-    } catch { /* ignore */ }
-
-    // Projects table (scoped to the active website card when inside a website workspace)
-    const activeProject = window.getSelectedProject?.();
-    const monProjects = activeProject
-      ? (data.projects || []).filter((p) => p.id === activeProject.id)
-      : (data.projects || []);
-    const tbody = document.getElementById('monitor-projects-table');
-    if (tbody) {
-      setHtmlIfChanged(tbody, monProjects.map((p) => {
-        const appSt = p.status?.appStatus || (p.status?.running ? 'running' : 'stopped');
-        const isOnline = appSt === 'running';
-        const isMaint = appSt === 'maintenance';
-        return `
-        <tr>
-          <td><strong>${escapeHtml(p.name)}</strong></td>
-          <td>
-            <span class="status-dot ${isOnline ? 'online' : isMaint ? 'maintenance' : 'offline'}"></span>
-            <span style="font-size:12px; font-weight:600; margin-left:6px; color:${isOnline ? 'var(--success)' : isMaint ? 'var(--warning)' : 'var(--text-muted)'};">${isOnline ? 'Online' : isMaint ? 'Maintenance' : 'Stopped'}</span>
-          </td>
-          <td>${p.status?.uptimeMs ? formatDuration(p.status.uptimeMs / 1000) : '--'}</td>
-          <td>${p.deployedSha ? `<span class="sha-pill">${shortSha(p.deployedSha)}</span>` : '--'}</td>
-          <td>${p.disk ? `${(p.disk.used / 1048576).toFixed(1)} MB` : '--'}</td>
-          <td><span class="badge ${p.deployStatus?.status === 'success' ? 'badge-success' : 'badge-neutral'}">${p.deployStatus?.status ? escapeHtml(p.deployStatus.status.charAt(0).toUpperCase() + p.deployStatus.status.slice(1)) : 'Idle'}</span></td>
-        </tr>
-      `;
-      }).join(''));
-    }
-  } catch (err) {
-    console.error('Monitor view error:', err);
-  }
-}
 
 // ============================================================================
 // View 11: Settings & Security Overview
@@ -141,15 +78,13 @@ export async function loadSettingsView() {
   const canSystem = hasPower('system_manage', 'panel');
 
   const globalCard = document.getElementById('settings-global-config-card');
-  const panelCard = document.getElementById('settings-panel-card');
   const updateCard = document.getElementById('settings-update-card');
   const restartBtn = document.getElementById('restart-panel-btn');
   const clearCacheBtn = document.getElementById('clear-cache-btn');
 
   if (globalCard) globalCard.style.display = canSettings ? '' : 'none';
-  if (panelCard) panelCard.style.display = (canSettings || canSystem) ? '' : 'none';
-  if (restartBtn) restartBtn.style.display = canSystem ? '' : 'none';
-  if (clearCacheBtn) clearCacheBtn.style.display = canSettings ? '' : 'none';
+  if (restartBtn) restartBtn.closest('.card').style.display = canSystem ? '' : 'none';
+  if (clearCacheBtn) clearCacheBtn.closest('.card').style.display = canSettings ? '' : 'none';
   if (updateCard) updateCard.style.display = canSystem ? '' : 'none';
   void loadRegistrationSetting();
   if (canSystem) loadSystemVersionInfo(true).catch(() => {});
@@ -201,7 +136,7 @@ document.getElementById('settings-form')?.addEventListener('submit', async (e) =
 
   try {
     await api('/api/settings', { method: 'PUT', body: payload });
-    toast('Global settings saved.', 'success');
+    toast('Deploy defaults saved.', 'success');
     await loadSettingsView();
   } catch (err) {
     toast(`Save failed: ${err.message}`, 'error');
@@ -341,7 +276,9 @@ async function loadPostgresCard() {
       s = await api('/api/system/postgres');
     } catch (_) { /* the card stays hidden */ }
   }
-  card.style.display = s?.managed && s.version ? '' : 'none';
+  const managed = Boolean(s?.managed && s.version);
+  card.style.display = managed ? '' : 'none';
+  document.getElementById('postgres-unmanaged').hidden = managed || !s;
   if (!s?.managed || !s.version) return;
 
   postgresVersion = s.version;
@@ -834,7 +771,6 @@ export async function pollReconnectionAfterUpdate(previousBoot = null, options =
 }
 
 // Bind globals for onclick inline HTML handlers
-window.loadMonitorView = loadMonitorView;
 window.loadSettingsView = loadSettingsView;
 window.renderSecurityStatusSummary = renderSecurityStatusSummary;
 window.loadAuditView = loadAuditView;

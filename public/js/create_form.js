@@ -163,4 +163,3 @@ for (const prefix of ['website', 'service']) {
 }
 
 window.refreshSuggestedPort = refreshSuggestedPort;
-window.fetchSuggestedPort = fetchSuggestedPort;

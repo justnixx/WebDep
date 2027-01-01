@@ -744,7 +744,7 @@ async fn reinstall_dependencies(state: &AppState, p: &crate::projects::Project) 
             Ok(_) => Ok(()),
             // Older Web-Node: start as before, without reinstalling.
             Err((StatusCode::CONFLICT, msg)) if msg.contains("project.install") => {
-                state.logs.add(Some(p.id), None, "build", "warn", "This Web-Node runs an older WebDep, so dependencies were not reinstalled. Update it with Update Fleet.");
+                state.logs.add(Some(p.id), None, "build", "warn", "This server runs an older WebDep, so dependencies were not reinstalled. Update it in Admin > Servers.");
                 Ok(())
             }
             Err(_) => Err((StatusCode::BAD_REQUEST, FAILED.to_string())),

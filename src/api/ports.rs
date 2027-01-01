@@ -1,4 +1,4 @@
-//! Admin Panel > Port Config: node port pools, app ports, and extra ports.
+//! Admin > Port Config: node port pools, app ports, and extra ports.
 //!
 //! Routes (admins only):
 //! - `GET    /api/cluster/nodes/:id/ports`           pool, open/closed state, who uses each port
@@ -68,6 +68,15 @@ async fn sync_ports(state: &AppState, node: &crate::cluster::ClusterNode, change
     }
     let (allow, deny) = ports::firewall_targets(&state.db, node.id, &changed).await;
     apply_firewall(state, node, allow, deny).await.err()
+}
+
+/// Brings the firewall in line after a database's access changed, on a server with a port range.
+pub(crate) async fn sync_database_port(state: &AppState, db: &crate::databases::ManagedDatabase) -> Option<String> {
+    let node = database_node(state, db).await.ok()?;
+    if !ports::has_pool(&state.db, node.id).await {
+        return None;
+    }
+    sync_ports(state, &node, vec![db.port]).await
 }
 
 async fn pool_response(state: &AppState, node_id: i64, firewall_note: Option<String>) -> Result<Json<serde_json::Value>, ApiError> {

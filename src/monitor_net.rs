@@ -5,7 +5,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::monitor::{NetworkMetrics, NetworkSample};
 
 pub const APP_NET_HISTORY_LIMIT: usize = 60;
-const ACTIVE_PROJECT_TTL: Duration = Duration::from_secs(90);
+/// How long an app is measured after someone last looked at it.
+const ACTIVE_PROJECT_TTL: Duration = Duration::from_secs(15 * 60);
+/// After a longer break than this the graph starts again: one value for the whole break is not what happened.
+const SAMPLE_GAP: Duration = Duration::from_secs(5);
 const MIN_RESAMPLE_GAP: Duration = Duration::from_millis(850);
 
 fn now_unix_ms() -> i64 {
@@ -246,6 +249,10 @@ impl ProjectNetTracker {
         self.total_rx_bytes = self.total_rx_bytes.saturating_add(delta_rx);
         self.total_tx_bytes = self.total_tx_bytes.saturating_add(delta_tx);
 
+        if elapsed_secs > SAMPLE_GAP.as_secs_f64() {
+            self.history.clear();
+            return;
+        }
         if self.history.len() >= APP_NET_HISTORY_LIMIT {
             self.history.pop_front();
         }

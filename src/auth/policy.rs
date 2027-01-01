@@ -1,4 +1,4 @@
-//! Account security policy set in Platform Settings, cached so every request can check it
+//! Account security policy set in Admin › Sign-in Rules, cached so every request can check it
 //! without a database read.
 //!
 //! - `require_2fa`: `off` (default), `admins`, or `everyone`. Users it applies to who have no

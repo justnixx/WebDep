@@ -52,7 +52,7 @@ export async function initCredentialSelect(selectId, projectId = null) {
   if (hint) {
     hint.textContent = mine.length
       ? 'Private repositories need one of your tokens. Others who can deploy this app pull with it, for this repository only.'
-      : 'Private repository? Add your GitHub token under My account > Git connections.';
+      : 'Private repository? Add your GitHub token under My Account > Git connections.';
   }
 }
 
@@ -79,7 +79,7 @@ export function selectCredentialForRepo(selectId, credentialId) {
 }
 
 // ============================================================================
-// My account > Git connections
+// My Account > Git connections
 // ============================================================================
 
 function credentialRows(list) {

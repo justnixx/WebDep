@@ -22,13 +22,15 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
 use super::module_releases::{compare, fetch_text, is_plain_version, version_number};
-use super::module_sources::{jobs, recipe, recipe_command};
+use super::module_sources::{recipe, recipe_command, Compiling};
 use super::modules::ModuleInstallResult;
+use super::progress;
 use crate::databases::PgBinaries;
 
 /// Where the panel keeps the versions it installs.
@@ -549,8 +551,14 @@ mod sys {
         }
     }
 
-    /// One change at a time: two installs would fight over the same links.
-    static BUSY: Mutex<()> = Mutex::new(());
+    /// Runs `work` as the only change to module `id`: two would fight over the same links and folders.
+    /// Different modules don't wait for each other.
+    pub(super) fn one_at_a_time<T>(id: &str, work: impl FnOnce() -> T) -> T {
+        static BUSY: Mutex<BTreeMap<String, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+        let lock = BUSY.lock().unwrap_or_else(|p| p.into_inner()).entry(id.to_string()).or_default().clone();
+        let _busy = lock.lock().unwrap_or_else(|p| p.into_inner());
+        work()
+    }
 
     impl Place {
         /// Runs a command with the rights needed to change system folders.
@@ -624,13 +632,16 @@ mod sys {
                 self.run("chmod", &["755", &self.store.to_string_lossy(), &home.to_string_lossy(), &stage_s])?;
                 let fetch = |url: &str, file: &Path, checksum: &str| -> Result<(), String> {
                     let name = file.to_string_lossy();
+                    progress::say(&format!("Downloading {url}"));
                     self.run("curl", &["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "480", "-o", &name, url])
                         .map_err(|e| format!("Download failed: {e}"))?;
                     self.run("chmod", &["644", &name])?;
                     if checksum.is_empty() && tool.id == "unrar" {
                         return Ok(());
                     }
-                    verify_checksum(file, checksum)
+                    verify_checksum(file, checksum)?;
+                    progress::say("The download matches its published checksum");
+                    Ok(())
                 };
                 if !download.url.is_empty() {
                     fetch(&download.url, &archive, &download.checksum)?;
@@ -638,6 +649,7 @@ mod sys {
                 for file in &download.extra {
                     fetch(&file.url, &stage.join(&file.name), &file.checksum)?;
                 }
+                progress::say("Unpacking");
                 match tool.id {
                     "mariadb" => {
                         install_packages(&download.libraries.iter().map(String::as_str).collect::<Vec<_>>())?;
@@ -653,7 +665,9 @@ mod sys {
                         self.run("mkdir", &["-p", &src_s])?;
                         self.run("tar", &["-xzf", &archive_s, "-C", &src_s, "--strip-components=1", "--no-same-owner"])?;
                         self.run("rmdir", &[&out_s])?;
-                        let (script, jobs) = (recipe_command(recipe.script), jobs().to_string());
+                        let compiling = Compiling::start();
+                        let (script, jobs) = (recipe_command(recipe.script), compiling.jobs().to_string());
+                        progress::say(&format!("Compiling {} {} with {jobs} at a time. This can take several minutes.", tool.id, download.version));
                         self.run("nice", &["-n", "15", "sh", "-c", &script, "sh", &src_s, &out_s, &target_s, &jobs, &stage_s])
                             .map_err(|e| format!("{} could not be compiled on this server: {e}", download.version))?;
                     }
@@ -692,10 +706,12 @@ mod sys {
 
         fn install(&self, tool: &Tool, version: &str) -> Result<String, String> {
             let before = self.linked(tool, tool.commands[0]);
+            progress::say(&format!("Looking for {} {version}", tool.id));
             let download = find_download(tool.id, version, std::env::consts::ARCH)?;
             let version = download.version.as_str();
             if !self.installed(tool).iter().any(|v| v == version) {
                 self.unpack(tool, &download)?;
+                progress::say("Trying out the new version");
                 if let Err(e) = run_version(&self.command(tool, version, tool.commands[0]), tool.version_args) {
                     let _ = self.remove_tree(&self.version_dir(tool, version));
                     return Err(format!("{version} does not run on this server, so nothing was changed: {e}"));
@@ -761,7 +777,10 @@ mod sys {
         if !supported(id, std::env::consts::OS, std::env::consts::ARCH, &pm) {
             return Err("Choosing versions works on Linux servers (x86_64 and ARM64) other than Alpine.".into());
         }
-        let _busy = BUSY.lock().unwrap_or_else(|p| p.into_inner());
+        one_at_a_time(id, || change(id, version, action, &pm))
+    }
+
+    fn change(id: &str, version: &str, action: VersionAction, pm: &str) -> Result<String, String> {
         if id == POSTGRES {
             return postgres::apply(version, action);
         }
@@ -771,8 +790,11 @@ mod sys {
             let Some(path) = place.manual_command(tool) else {
                 return Err("This server has no copy installed by hand".into());
             };
-            if action != VersionAction::Use {
-                return Err(format!("{} was installed by hand. Remove it with its own installer: rustup self uninstall", path.display()));
+            if action == VersionAction::Remove {
+                return remove_rustup(&path);
+            }
+            if action == VersionAction::Install {
+                return Err(format!("{} was installed by hand", path.display()));
             }
             place.deactivate(tool)?;
             return Ok(format!("The copy at {} is in use now", path.display()));
@@ -793,7 +815,7 @@ mod sys {
                     return Err("This server has no package manager copy".into());
                 }
                 if let Some(path) = place.manual_command(tool) {
-                    return Err(format!("The copy at {} is used ahead of the package manager's. Remove it first: rustup self uninstall", path.display()));
+                    return Err(format!("The copy at {} is used ahead of the package manager's. Remove it first.", path.display()));
                 }
                 place.deactivate(tool)?;
                 Ok(if tool.engine { "The package manager's version is used for new databases now" } else { "The package manager's version is in use now" }.into())
@@ -804,22 +826,46 @@ mod sys {
                     return Err(why);
                 }
                 let (dir, name) = (path.parent().unwrap_or(Path::new("/")), path.file_name().unwrap_or_default());
-                super::super::module_updates::remove_owning_package(&pm, &dir.to_string_lossy(), &name.to_string_lossy())
+                super::super::module_updates::remove_owning_package(pm, &dir.to_string_lossy(), &name.to_string_lossy())
             }
             (VersionAction::Install, true) => Err("Use the normal install for the package manager's version".into()),
         }
+    }
+
+    /// Runs rustup's own uninstaller. `rustc` is in the `bin` folder of its Cargo home, with the
+    /// toolchains in `.rustup` next to that.
+    pub(super) fn remove_rustup(rustc: &Path) -> Result<String, String> {
+        let rustup = rustc.with_file_name("rustup");
+        let cargo_home = rustc.parent().and_then(Path::parent).ok_or("The folder of this copy was not understood")?;
+        let home = cargo_home.parent().ok_or("The folder of this copy was not understood")?;
+        if !rustup.is_file() {
+            return Err(format!("{} was not installed with rustup, so it has to be removed by hand.", rustc.display()));
+        }
+        let (home_s, cargo_s, rustup_s) = (home.to_string_lossy(), cargo_home.to_string_lossy(), home.join(".rustup").to_string_lossy().into_owned());
+        // `env` instead of a changed environment: sudo would drop that.
+        let args = [format!("HOME={home_s}"), format!("CARGO_HOME={cargo_s}"), format!("RUSTUP_HOME={rustup_s}"), rustup.to_string_lossy().into_owned()];
+        let args: Vec<&str> = args.iter().map(String::as_str).chain(["self", "uninstall", "-y"]).collect();
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no preconditions and can't fail.
+        let ours = std::fs::metadata(cargo_home).is_ok_and(|m| m.uid() == unsafe { libc::geteuid() });
+        run_pkg_cmd(!ours && !is_effective_root(), "env", &args, &[])?;
+        if rustc.exists() {
+            return Err(format!("rustup ran, but {} is still there", rustc.display()));
+        }
+        Ok("rustup and the Rust versions it installed are removed".into())
     }
 
     /// Removes every version the panel installed. The package manager's copy is not touched.
     pub fn remove_all(id: &str) -> Result<(), String> {
         let Some(tool) = tool(id) else { return Ok(()) };
         let place = Place::server();
-        let _busy = BUSY.lock().unwrap_or_else(|p| p.into_inner());
-        if place.store.join(id).is_dir() {
-            place.deactivate(tool)?;
-            place.remove_tree(&place.store.join(id))?;
-        }
-        Ok(())
+        one_at_a_time(id, || {
+            if place.store.join(id).is_dir() {
+                place.deactivate(tool)?;
+                place.remove_tree(&place.store.join(id))?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -906,6 +952,32 @@ mod tests {
     }
 
     #[test]
+    fn only_changes_to_the_same_module_wait_for_each_other() {
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        use std::time::Duration;
+        let (started, has_started) = channel();
+        let (finish, may_finish) = channel::<()>();
+        let first = std::thread::spawn(move || {
+            sys::one_at_a_time("test-a", || {
+                started.send(()).unwrap();
+                may_finish.recv().unwrap();
+            })
+        });
+        has_started.recv().unwrap();
+        let begin = |id: &'static str| {
+            let (done, is_done) = channel();
+            std::thread::spawn(move || sys::one_at_a_time(id, || done.send(()).unwrap()));
+            is_done
+        };
+        begin("test-b").recv_timeout(Duration::from_secs(5)).expect("another module goes ahead");
+        let same = begin("test-a");
+        assert_eq!(same.recv_timeout(Duration::from_millis(200)), Err(RecvTimeoutError::Timeout));
+        finish.send(()).unwrap();
+        same.recv_timeout(Duration::from_secs(5)).expect("goes ahead after the first");
+        first.join().unwrap();
+    }
+
+    #[test]
     fn a_rustup_copy_steps_aside_for_a_chosen_version_and_comes_back() {
         let (p, root) = place("rustup");
         let rust = tool("rust").unwrap();
@@ -921,6 +993,22 @@ mod tests {
         assert_eq!(active(&p, rust), ["manual:1.90.0"]);
         // Other languages have no such copy.
         assert!(p.manual_command(tool("go").unwrap()).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rustup_is_removed_with_its_own_uninstaller() {
+        let (p, root) = place("rustup-remove");
+        let (bin, home) = (p.cargo[0].clone(), root.join("home"));
+        script(&bin.join("rustc"), "rustc 1.100.0");
+        assert!(sys::remove_rustup(&bin.join("rustc")).unwrap_err().contains("by hand"));
+        script(&bin.join("rustup"), "x");
+        std::fs::write(bin.join("rustup"), "#!/bin/sh\n[ \"$*\" = 'self uninstall -y' ] && rm -rf \"$CARGO_HOME\" \"$RUSTUP_HOME\"\n").unwrap();
+        std::fs::create_dir_all(home.join(".rustup/toolchains")).unwrap();
+        std::fs::create_dir_all(home.join("projects")).unwrap();
+        sys::remove_rustup(&bin.join("rustc")).unwrap();
+        let left: Vec<_> = std::fs::read_dir(&home).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["projects"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 

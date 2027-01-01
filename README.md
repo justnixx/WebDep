@@ -85,7 +85,7 @@ git clone https://github.com/justnixx/WebDep.git webdep && cd webdep && sudo ./s
 
 ## Try the beta
 
-Install as usual, then in the panel open **Admin Panel › Platform Settings** and set the release channel to **Beta**. **Update Fleet** then offers beta releases. Switch back to **Stable** at any time; you move to the next stable release when it is newer than your beta.
+Install as usual, then in the panel open **Admin › Panel Update** and set the channel to **Beta**. **Update all** under **Admin › Servers** then offers beta releases. Switch back to **Stable** at any time; you move to the next stable release when it is newer than your beta.
 
 To build from source instead, clone this branch:
 
@@ -122,7 +122,7 @@ The first server runs the panel. Every server, including the first, runs a small
 
 ## Add another server
 
-1. In the panel, open **Admin Panel › Nodes › + Add Node**.
+1. In the panel, open **Admin › Nodes › + Add Node**.
 2. Enter a name and the new server's public IP, then click **Generate Join Command**.
 3. Paste that command on the new server. It shows up as **Online** under **Nodes**.
 
@@ -155,7 +155,7 @@ The first server runs the panel. Every server, including the first, runs a small
 | **Databases** | PostgreSQL, MySQL / MariaDB and Redis / Valkey |
 | **Uptime** | Up or down for everything, with 24-hour, 7-day and 30-day history |
 | **My Account** | Password, passkeys, two-factor sign-in and sessions |
-| **Admin Panel** | Users, requests, servers, modules, port config, moves, limits, settings, audit |
+| **Admin** | Users, requests, servers, modules, port config, moves, limits, settings, audit |
 
 Each website and service has tabs for its pipeline, commits, logs (with a console to send commands), files, environment variables, releases, backups, activity, permissions and settings (domains, HTTPS and the app's own configuration).
 
@@ -192,7 +192,7 @@ Each website and service has tabs for its pipeline, commits, logs (with a consol
 
 <br>
 
-Use **Move Node** on a website or service, or **Admin Panel › Move Apps**.
+Use **Move Node** on a website or service, or **Admin › Move Apps**.
 
 <img src="docs/images/move.svg" alt="An app is checked, packed and sent over the WireGuard mesh, started and health-checked on the target, then traffic switches over" width="100%">
 
@@ -201,7 +201,7 @@ Use **Move Node** on a website or service, or **Admin Panel › Move Apps**.
 3. **Warm start:** the target starts it and checks it is healthy. If not, nothing changes.
 4. **DNS cutover:** traffic moves to the target and the old copy is removed.
 
-Databases move the same way while they keep running. The target server needs that database's module in **VPS Modules**.
+Databases move the same way while they keep running. The target server needs that database's module in **Admin › Modules**.
 
 </details>
 
@@ -212,7 +212,7 @@ Databases move the same way while they keep running. The target server needs tha
 
 <img src="docs/images/backups.svg" alt="A backup packs the app into a checksummed archive and adds it to the list; a restore puts a backup back in place" width="100%">
 
-- **Update** from **Admin Panel › Nodes › Update Fleet**, or run the install line again. Your data and `.env` are kept.
+- **Update** from **Admin › Servers › Update all**, or run the install line again. Your data and `.env` are kept.
 - **App backups** hold all files and environment variables. A restore replaces the files and keeps the old ones for 24 hours.
 - **Database backups** are taken while the database runs; a failed restore leaves it as it was.
 - The panel's own database is backed up every day and before every update.
@@ -273,7 +273,7 @@ Type commands such as `op Steve` or `whitelist add Steve` in the **Logs** tab's 
 
 On Linux, where WebDep always runs as root, every website, service and database runs in its own sandbox: it sees only its own folder, runs as an unprivileged user and can't see other processes. Set `WEBDEP_ISOLATE_APPS=0` to turn it off.
 
-You can give each app limits for CPU, memory, disk and number of backups in **Admin Panel › App Configs**. An app that goes over its disk limit is stopped, and its owners are told why.
+You can give each app limits for CPU, memory, disk and number of backups in **Admin › App Configs**. An app that goes over its disk limit is stopped, and its owners are told why.
 
 </details>
 

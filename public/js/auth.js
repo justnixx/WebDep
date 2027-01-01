@@ -7,7 +7,6 @@ import {
   state,
   openModal,
   closeModal,
-  showConfirmDialog,
   escapeHtml,
   invalidateClientCache,
   setHtmlIfChanged,

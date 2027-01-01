@@ -23,7 +23,6 @@ import { api, apiLong, toast } from './api.js';
 
 let modulesData = null;
 const activeInstalls = new Set();
-let lastInstallLogs = [];
 
 const isDigit = (c) => c >= '0' && c <= '9';
 
@@ -46,7 +45,7 @@ function findVersionNumber(s) {
 // Modules API rows carry the node's own name; show the operator's display name when the node is known.
 function moduleNodeLabel(n) {
   const node = (state.nodes || []).find((x) => Number(x.id) === Number(n.nodeId));
-  return node ? nodeLabel(node) : (n.name || `Node #${n.nodeId}`);
+  return node ? nodeLabel(node) : (n.name || `Server ${n.nodeId}`);
 }
 
 function shortVersion(ver) {
@@ -75,49 +74,13 @@ export async function loadModulesView(force = false) {
       modulesData = res;
       renderModulesView();
       renderVersionsModal();
+      if (!runs.length || !following) void loadRuns().then(() => { renderModulesView(); renderVersionsModal(); }).catch(() => {});
     }
   } catch (err) {
     console.warn('Failed loading VPS modules:', err);
     const wrap = document.getElementById('modules-matrix-container');
     if (wrap && !modulesData) setHtmlIfChanged(wrap, `<div class="load-error">Could not load the modules: ${escapeHtml(err.message)}</div>`);
   }
-}
-
-function appendInstallLog(title, payload) {
-  const ts = new Date().toLocaleTimeString();
-  const lines = [`[${ts}] ${title}`];
-  const nodeEntries = Array.isArray(payload?.nodes)
-    ? payload.nodes
-    : payload?.nodeId !== undefined
-      ? [payload]
-      : [];
-
-  for (const n of nodeEntries) {
-    const label = n.nodeName || `Node #${n.nodeId}`;
-    if (n.error) {
-      lines.push(`  ✗ ${label}: ${n.error}`);
-      continue;
-    }
-    if (n.skipped && (!Array.isArray(n.results) || !n.results.length)) {
-      lines.push(`  ✓ ${label}: All target modules already installed`);
-      continue;
-    }
-    for (const r of (n.results || [])) {
-      const mark = r.success ? '✓' : '✗';
-      lines.push(`  ${mark} ${label} [${r.moduleId}]: ${r.message}`);
-      if (r.output && String(r.output).trim()) {
-        const snippet = String(r.output)
-          .trim()
-          .split(/\r?\n/)
-          .slice(-8)
-          .map((l) => `      ${l}`)
-          .join('\n');
-        lines.push(snippet);
-      }
-    }
-  }
-  lastInstallLogs = [lines.join('\n'), ...lastInstallLogs].slice(0, 8);
-  renderModulesLogs();
 }
 
 export async function refreshNodeModules(nodeId, nodeName = '') {
@@ -129,7 +92,7 @@ export async function refreshNodeModules(nodeId, nodeName = '') {
     // Rescan also refreshes the node's package index (up to ~2 minutes) to find updates.
     await apiLong(`/api/cluster/nodes/${nodeId}/modules/refresh`, { method: 'POST', timeoutMs: 180000 });
     await loadModulesView(true);
-    toast(`Refreshed modules for ${nodeName || `node #${nodeId}`}`, 'success');
+    toast(`Refreshed modules for ${nodeName || `server ${nodeId}`}`, 'success');
   } catch (err) {
     toast(`Refresh failed: ${err.message}`, 'error');
   } finally {
@@ -142,6 +105,7 @@ export async function installNodeModules(nodeId, moduleIds = [], label = '') {
   const key = `node:${nodeId}:${moduleIds.join(',') || 'required'}`;
   if (activeInstalls.has(key)) return;
   setInstallBusy(key, true);
+  showNewRun();
   renderModulesView();
   try {
     const res = await apiLong(`/api/cluster/nodes/${nodeId}/modules/install`, {
@@ -149,19 +113,18 @@ export async function installNodeModules(nodeId, moduleIds = [], label = '') {
       body: { moduleIds },
       timeoutMs: 600000,
     });
-    appendInstallLog(label || `Install on Node #${nodeId}`, res);
     await loadModulesView(true);
     if (window.loadNodes) await window.loadNodes(true);
     if (res?.ok) {
       toast(res.skipped ? 'All target modules already installed' : `Modules installed on ${res.nodeName || 'VPS'}`, 'success');
     } else {
-      toast(`Some modules on ${res?.nodeName || 'VPS'} needed attention — check install log`, 'warning');
+      toast(`Some modules on ${res?.nodeName || 'VPS'} needed attention — see its install log`, 'warning');
     }
   } catch (err) {
-    appendInstallLog(`Install error on Node #${nodeId}`, { nodes: [{ nodeId, error: err.message }] });
     toast(`Install failed: ${err.message}`, 'error');
   } finally {
     setInstallBusy(key, false);
+    await loadRuns().catch(() => {});
     renderModulesView();
     renderVersionsModal();
   }
@@ -171,7 +134,7 @@ export async function uninstallNodeModules(nodeId, moduleId, moduleName = '', no
   const key = `node:${nodeId}:${moduleId}`;
   if (activeInstalls.has(key)) return;
   const targetLabel = moduleName || moduleId;
-  const hostLabel = nodeName || `Node #${nodeId}`;
+  const hostLabel = nodeName || `Server ${nodeId}`;
   const ok = await showConfirmDialog({
     title: `Remove ${targetLabel}?`,
     message: `Remove ${targetLabel} from ${hostLabel}? Apps on this VPS that use it will stop working until it is installed again.`,
@@ -181,6 +144,7 @@ export async function uninstallNodeModules(nodeId, moduleId, moduleName = '', no
   if (!ok) return;
 
   setInstallBusy(key, true);
+  showNewRun();
   renderModulesView();
   try {
     const res = await apiLong(`/api/cluster/nodes/${nodeId}/modules/uninstall`, {
@@ -188,19 +152,18 @@ export async function uninstallNodeModules(nodeId, moduleId, moduleName = '', no
       body: { moduleIds: [moduleId] },
       timeoutMs: 600000,
     });
-    appendInstallLog(`Uninstall ${targetLabel} on ${hostLabel}`, res);
     await loadModulesView(true);
     if (window.loadNodes) await window.loadNodes(true);
     if (res?.ok) {
       toast(`${targetLabel} uninstalled from ${res.nodeName || hostLabel}`, 'success');
     } else {
-      toast(`Could not uninstall ${targetLabel} on ${res?.nodeName || hostLabel} — check output log`, 'warning');
+      toast(`Could not uninstall ${targetLabel} on ${res?.nodeName || hostLabel} — see its install log`, 'warning');
     }
   } catch (err) {
-    appendInstallLog(`Uninstall error on ${hostLabel}`, { nodes: [{ nodeId, error: err.message }] });
     toast(`Uninstall failed: ${err.message}`, 'error');
   } finally {
     setInstallBusy(key, false);
+    await loadRuns().catch(() => {});
     renderModulesView();
     renderVersionsModal();
   }
@@ -210,7 +173,7 @@ export async function updateNodeModule(nodeId, moduleId, moduleName = '', nodeNa
   const key = `update:${nodeId}:${moduleId}`;
   if (activeInstalls.has(key)) return;
   const targetLabel = moduleName || moduleId;
-  const hostLabel = nodeName || `Node #${nodeId}`;
+  const hostLabel = nodeName || `Server ${nodeId}`;
   const ok = await showConfirmDialog({
     title: `Update ${targetLabel}?`,
     message: `Update ${targetLabel} on ${hostLabel} to ${version || 'the newest version'} with the system package manager? Running apps keep the old version until they restart, and database engines restart during the update.`,
@@ -219,6 +182,7 @@ export async function updateNodeModule(nodeId, moduleId, moduleName = '', nodeNa
   if (!ok) return;
 
   setInstallBusy(key, true);
+  showNewRun();
   renderModulesView();
   try {
     const res = await apiLong(`/api/cluster/nodes/${nodeId}/modules/update`, {
@@ -226,18 +190,17 @@ export async function updateNodeModule(nodeId, moduleId, moduleName = '', nodeNa
       body: { moduleIds: [moduleId] },
       timeoutMs: 600000,
     });
-    appendInstallLog(`Update ${targetLabel} on ${hostLabel}`, res);
     await loadModulesView(true);
     if (res?.ok) {
       toast(res.results?.[0]?.message || `${targetLabel} updated on ${res.nodeName || hostLabel}`, 'success');
     } else {
-      toast(`Could not update ${targetLabel} on ${res?.nodeName || hostLabel}. Check the output log.`, 'warning');
+      toast(`Could not update ${targetLabel} on ${res?.nodeName || hostLabel}. See its install log.`, 'warning');
     }
   } catch (err) {
-    appendInstallLog(`Update error on ${hostLabel}`, { nodes: [{ nodeId, error: err.message }] });
     toast(`Update failed: ${err.message}`, 'error');
   } finally {
     setInstallBusy(key, false);
+    await loadRuns().catch(() => {});
     renderModulesView();
     renderVersionsModal();
   }
@@ -322,6 +285,9 @@ const shortName = (entry) => {
   if (entry.category === 'custom') return entry.name;
   return entry.category === 'database' ? entry.name.replace(/ database engine$/i, '') : entry.name.split(' ')[0];
 };
+// One change per module at a time. Different modules can be changed side by side.
+const isChangingVersion = (nodeId, moduleId) => [...activeInstalls].some((k) => k.startsWith(`version:${nodeId}:${moduleId}:`))
+  || isRunGoing(nodeId, moduleId);
 const versionLine = (v) => String(v || '').split('.').slice(0, 2).join('.');
 
 export function openModuleVersions(nodeId, moduleId) {
@@ -354,7 +320,7 @@ function renderVersionsModal() {
   if (title) title.textContent = `${shortName(entry)} on ${moduleNodeLabel(node)}`;
 
   const copies = Array.isArray(st.copies) ? st.copies : [];
-  const busy = [...activeInstalls].some((k) => k.startsWith(`version:${nodeId}:`))
+  const busy = isChangingVersion(nodeId, moduleId)
     || activeInstalls.has(`node:${nodeId}:${moduleId}`)
     || activeInstalls.has(`update:${nodeId}:${moduleId}`);
   const off = busy ? 'disabled' : '';
@@ -372,7 +338,7 @@ function renderVersionsModal() {
     const shown = c.version || shortVersion(st.version);
     const canUpgrade = (c.source === 'system' || moduleId === 'postgres') && c.active && st.updateAvailable;
     // Ubuntu and Debian need their own Python.
-    const keep = c.source === 'manual' || (moduleId === 'python' && c.source === 'system');
+    const keep = (moduleId === 'python' && c.source === 'system');
     const origin = moduleId === 'postgres' ? 'System package' : { system: 'From the system packages', manual: 'Installed by hand (rustup)' }[c.source] || 'Installed by the panel';
     return `
       <li class="module-version-row">
@@ -465,11 +431,11 @@ export function installOtherVersion() {
 
 export async function changeModuleVersion(nodeId, moduleId, version, action, shown = version) {
   const key = `version:${nodeId}:${moduleId}:${action}:${version}`;
-  if ([...activeInstalls].some((k) => k.startsWith(`version:${nodeId}:`))) return;
+  if (isChangingVersion(nodeId, moduleId)) return;
   const node = (modulesData?.nodes || []).find((n) => Number(n.nodeId) === Number(nodeId));
   const st = (node?.modules || []).find((m) => m.id === moduleId);
   const name = shortName((modulesData?.catalog || []).find((c) => c.id === moduleId) || { name: moduleId });
-  const host = node ? moduleNodeLabel(node) : `Node #${nodeId}`;
+  const host = node ? moduleNodeLabel(node) : `Server ${nodeId}`;
   const copies = st?.copies || [];
   const removing = copies.find((c) => (c.source === 'panel' ? c.version : c.source) === version);
   const last = copies.length < 2;
@@ -492,7 +458,12 @@ export async function changeModuleVersion(nodeId, moduleId, version, action, sho
       message: `Use ${name} ${shown} on ${host} ${use}?${engine ? kept : ` Running apps change when they restart.${packages}`}`,
       confirmText: 'Use this version',
     },
-    remove: {
+    remove: version === 'manual' ? {
+      title: `Remove rustup and ${name} ${shown}?`,
+      message: `This runs rustup's own uninstaller on ${host}. It deletes every Rust version rustup installed and its .cargo folder, with the tools and settings in it. This cannot be undone.${last ? ' It is the only Rust here: apps that need it will stop working.' : ' The other Rust versions in this list stay.'}`,
+      confirmText: 'Remove rustup',
+      danger: true,
+    } : {
       title: `Remove ${name} ${shown}?`,
       message: `Remove ${name} ${shown} from ${host}? ${
         engine ? 'This is refused while a database still needs it.'
@@ -506,6 +477,7 @@ export async function changeModuleVersion(nodeId, moduleId, version, action, sho
   if (!(await showConfirmDialog(texts[action]))) return;
 
   setInstallBusy(key, true);
+  showNewRun();
   renderModulesView();
   renderVersionsModal();
   try {
@@ -514,15 +486,14 @@ export async function changeModuleVersion(nodeId, moduleId, version, action, sho
       body: { moduleId, version, action },
       timeoutMs: 3600000,
     });
-    appendInstallLog(`${texts[action].confirmText} ${name} ${shown} on ${host}`, res);
     const message = res?.results?.[0]?.message || '';
     toast(res?.ok ? `${name}: ${message}` : message || `Could not change ${name}`, res?.ok ? 'success' : 'error');
     await loadModulesView(true);
   } catch (err) {
-    appendInstallLog(`Version change on ${host}`, { nodes: [{ nodeId, nodeName: host, error: err.message }] });
     toast(err.message, 'error');
   } finally {
     setInstallBusy(key, false);
+    await loadRuns().catch(() => {});
     renderModulesView();
     renderVersionsModal();
   }
@@ -546,8 +517,7 @@ export function renderModulesView() {
   if (addBtn) addBtn.style.display = isMainAdmin ? '' : 'none';
 
   if (!nodes.length) {
-    setHtmlIfChanged(wrap, '<div class="card" style="padding:24px; text-align:center; color:var(--text-dim);">No VPS nodes registered yet.</div>');
-    renderModulesLogs();
+    setHtmlIfChanged(wrap, '<div class="card" style="padding:24px; text-align:center; color:var(--text-dim);">No servers yet.</div>');
     return;
   }
 
@@ -567,7 +537,7 @@ export function renderModulesView() {
               <span class="badge badge-success module-version" title="${escapeHtml(st.version || '')}">${escapeHtml(shortVersion(st.version))}</span>
               ${isMainAdmin && isReachable && st.versionChoices ? `
                 <button type="button" class="btn btn-secondary btn-sm modules-versions-btn"
-                  onclick="window.openModuleVersions(${n.nodeId}, ${jsArg(entry.id)})">Versions</button>` : isMainAdmin && isReachable ? `
+                  onclick="window.openModuleVersions(${n.nodeId}, ${jsArg(entry.id)})">${isChangingVersion(n.nodeId, entry.id) ? 'Working…' : 'Versions'}</button>` : isMainAdmin && isReachable ? `
                 <button type="button" class="btn btn-secondary btn-sm modules-uninstall-btn" ${busy ? 'disabled' : ''}
                   onclick="window.uninstallNodeModules(${n.nodeId}, ${jsArg(entry.id)}, ${jsArg(entry.name)}, ${jsArg(label)})">
                   ${busy ? 'Removing…' : 'Remove'}
@@ -579,7 +549,7 @@ export function renderModulesView() {
                 onclick="${st.versionChoices
     ? `window.openModuleVersions(${n.nodeId}, ${jsArg(entry.id)})`
     : `window.installNodeModules(${n.nodeId}, [${jsArg(entry.id)}], ${jsArg(`Install ${entry.name} on ${label}`)})`}">
-                ${busy ? 'Installing…' : 'Install'}
+                ${busy || isChangingVersion(n.nodeId, entry.id) ? 'Installing…' : 'Install'}
               </button>`;
           } else {
             action = '<span class="modules-not-installed">Not installed</span>';
@@ -622,7 +592,6 @@ export function renderModulesView() {
     .join('');
 
   setHtmlIfChanged(wrap, `<div class="modules-fleet-list">${nodeCardsHtml}</div>`);
-  renderModulesLogs();
 }
 
 // "2 updates available · checked 3h ago"
@@ -634,12 +603,163 @@ function updateSummary(n) {
   return [found, when].filter(Boolean).join(' · ');
 }
 
-function renderModulesLogs() {
-  const card = document.getElementById('modules-install-log-card');
-  const el = document.getElementById('modules-install-console');
-  if (card) card.style.display = lastInstallLogs.length ? '' : 'none';
-  if (el) el.textContent = lastInstallLogs.join('\n\n');
+// ---------------------------------------------------------------------------
+// Install logs: kept on the server, followed live while a run goes on
+// ---------------------------------------------------------------------------
+const RUNS_SHOWN = 10;
+const RUN_BADGES = { running: ['badge-info', 'Running'], done: ['badge-success', 'Done'], failed: ['badge-danger', 'Failed'], interrupted: ['badge-warning', 'Interrupted'] };
+let runs = [];
+let allRunsShown = false;
+// What is open: run id -> { next: where the next part starts, text }.
+const openRuns = new Map();
+let following = null;
+
+const isRunGoing = (nodeId, moduleId) => runs.some((r) => r.status === 'running' && Number(r.nodeId) === Number(nodeId)
+  && r.moduleIds.some((id) => id.split('@')[0] === moduleId));
+
+function runTook(r) {
+  const s = Math.max(0, Math.round(((r.finishedAt || Date.now()) - r.startedAt) / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
+
+async function loadRuns() {
+  if (!state.user?.isAdmin) return;
+  const before = new Set(runs.filter((r) => r.status === 'running').map((r) => r.id));
+  const list = (await api('/api/cluster/modules/logs', { noCache: true }))?.runs;
+  if (!Array.isArray(list)) return;
+  const known = new Set(runs.map((r) => r.id));
+  const first = !runs.length;
+  runs = list;
+  for (const r of runs) {
+    // A run opens by itself when it starts, or when the page is opened while it goes on.
+    if (r.status === 'running' && (first || !known.has(r.id)) && !openRuns.has(r.id)) openRuns.set(r.id, { next: 0, text: '' });
+  }
+  renderRuns();
+  // The last lines of a run that just ended.
+  for (const id of before) {
+    if (openRuns.has(id) && runs.find((r) => r.id === id)?.status !== 'running') void readRun(id).catch(() => {});
+  }
+  if (runs.some((r) => r.status === 'running')) follow();
+  return [...before].some((id) => runs.find((r) => r.id === id)?.status !== 'running');
+}
+
+function renderRuns() {
+  const card = document.getElementById('modules-install-log-card');
+  const list = document.getElementById('module-runs');
+  if (!card || !list) return;
+  card.style.display = runs.length && state.user?.isAdmin ? '' : 'none';
+  const shown = allRunsShown ? runs : runs.slice(0, RUNS_SHOWN);
+  const rows = shown.map((r) => {
+    let row = list.querySelector(`[data-run="${CSS.escape(r.id)}"]`);
+    if (!row) {
+      row = document.createElement('li');
+      row.className = 'module-run';
+      row.dataset.run = r.id;
+      row.innerHTML = '<button type="button" class="module-run-head"></button>';
+    }
+    const [badge, word] = RUN_BADGES[r.status] || ['', r.status];
+    const head = row.firstElementChild;
+    const node = moduleNodeLabel({ nodeId: r.nodeId, name: r.nodeName });
+    setHtmlIfChanged(head, `<span class="badge ${badge}">${escapeHtml(word)}</span>
+      <span class="module-run-title">${escapeHtml(r.title)}</span>
+      <span class="module-run-meta">on ${escapeHtml(node)} by ${escapeHtml(r.actor)}</span>
+      <span class="module-run-meta" title="${escapeHtml(new Date(r.startedAt).toLocaleString())}">${escapeHtml(formatRelativeTime(r.startedAt))} · ${r.status === 'interrupted' ? 'the panel stopped' : runTook(r)}</span>`);
+    const open = openRuns.has(r.id);
+    head.setAttribute('aria-expanded', String(open));
+    let body = row.querySelector('.module-run-body');
+    if (open && !body) {
+      body = document.createElement('div');
+      body.className = 'module-run-body';
+      body.innerHTML = `<pre tabindex="0"></pre><a class="btn btn-secondary btn-sm" href="/api/cluster/modules/logs/${encodeURIComponent(r.id)}?download=1" download>Download full log</a>`;
+      body.firstElementChild.textContent = openRuns.get(r.id).text;
+      row.append(body);
+    } else if (!open && body) {
+      body.remove();
+    }
+    return row;
+  });
+  // Rows that are already in place are not touched, so a selection or scroll position survives.
+  rows.forEach((row, i) => { if (list.children[i] !== row) list.insertBefore(row, list.children[i] || null); });
+  while (list.children.length > rows.length) list.lastElementChild.remove();
+  const more = document.getElementById('module-runs-more');
+  if (more) more.style.display = runs.length > shown.length ? '' : 'none';
+}
+
+/** Reads what was added to an open log. Returns whether its run still goes on. */
+async function readRun(id) {
+  const log = openRuns.get(id);
+  if (!log) return true;
+  // A part that is being read now may have been asked for before the last lines were written.
+  if (log.reading) { log.again = true; return true; }
+  log.reading = true;
+  try {
+    const part = await api(`/api/cluster/modules/logs/${encodeURIComponent(id)}?from=${log.next}`, { noCache: true });
+    const cut = part.skipped ? '[Earlier output is left out here. Download the full log to see it.]\n' : '';
+    log.next = part.next;
+    if (part.text || cut) {
+      const pre = document.querySelector(`[data-run="${CSS.escape(id)}"] pre`);
+      // Follow the end, unless someone scrolled up to read.
+      const atEnd = !pre || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+      log.text += cut + part.text;
+      if (pre) {
+        pre.append(cut + part.text);
+        if (atEnd) pre.scrollTop = pre.scrollHeight;
+      }
+    }
+    return part.running;
+  } finally {
+    log.reading = false;
+    if (log.again) {
+      log.again = false;
+      void readRun(id).catch(() => {});
+    }
+  }
+}
+
+// One round per second while something runs and the page is in view.
+function follow() {
+  if (following) return;
+  following = setTimeout(async () => {
+    following = null;
+    const going = runs.filter((r) => r.status === 'running');
+    if (!going.length) return;
+    const view = document.getElementById('view-modules');
+    if (!document.hidden && view?.offsetParent !== null) {
+      try {
+        const still = await Promise.all(going.map((r) => (openRuns.has(r.id) ? readRun(r.id) : true)));
+        renderRuns();
+        // Closed runs are asked about less often, through the list.
+        followRounds += 1;
+        if (still.includes(false) || followRounds % 5 === 0) {
+          if (await loadRuns()) await loadModulesView(true);
+        }
+      } catch (_) { /* the next round tries again */ }
+    }
+    if (runs.some((r) => r.status === 'running')) follow();
+  }, 1000);
+}
+let followRounds = 0;
+
+// A run that was just started shows up as soon as the server has written its first line.
+function showNewRun() {
+  setTimeout(() => void loadRuns().catch(() => {}), 500);
+}
+
+document.getElementById('module-runs')?.addEventListener('click', (e) => {
+  const id = e.target.closest('.module-run-head')?.parentElement.dataset.run;
+  if (!id) return;
+  if (openRuns.has(id)) {
+    openRuns.delete(id);
+  } else {
+    openRuns.set(id, { next: 0, text: '' });
+    readRun(id).catch((err) => toast(`Could not read the log: ${err.message}`, 'error'));
+  }
+  renderRuns();
+});
+document.getElementById('module-runs-more')?.addEventListener('click', () => {
+  allRunsShown = true;
+  renderRuns();
+});
 
 // ---------------------------------------------------------------------------
 // Custom modules (admins add tools the built-in list doesn't have)

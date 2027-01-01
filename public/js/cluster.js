@@ -20,7 +20,6 @@ import {
   closeModal,
   showConfirmDialog,
   showPromptDialog,
-  getAppNodeLabel,
 } from './state.js';
 import { api, toast } from './api.js';
 import { nodeNetChartHtml, syncNodeNetCharts, stopNodeNetCharts } from './node_net_charts.js';
@@ -76,7 +75,6 @@ export function nodeIsOlder(n) {
   }
   return false;
 }
-window.nodeIsOlder = nodeIsOlder;
 
 async function loadCoreVersion() {
   if (state.coreVersion) return;
@@ -166,11 +164,11 @@ export function renderNodesView(enrollTokens = null) {
       container,
       `
         <div style="grid-column: 1 / -1; text-align: center; padding: 48px; background: var(--bg-card); border-radius: var(--radius-lg); border: 1px dashed var(--border-medium);">
-          <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">No Web-Nodes enrolled yet</p>
+          <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">No servers yet</p>
           <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">
-            Start WebDep on a worker VPS with a single-use enrollment token to join the private WireGuard mesh.
+            Add a VPS with one command. It joins through a private network.
           </p>
-          ${isMainAdmin ? '<button class="btn btn-primary" onclick="openAddNodeModal()">+ Add Worker Node</button>' : ''}
+          ${isMainAdmin ? '<button class="btn btn-primary" onclick="openAddNodeModal()">Add server</button>' : ''}
         </div>
       `,
     );
@@ -222,8 +220,8 @@ export function renderNodesView(enrollTokens = null) {
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span class="status-dot ${statusDot}"></span>
                 <strong style="font-size: 15px; color: var(--text-main);">${escapeHtml(nodeLabel(n))}</strong>
-                ${n.displayName ? `<span style="font-size: 11.5px; color: var(--text-dim); font-family: var(--font-mono);" title="Node's own name">${escapeHtml(n.name)}</span>` : ''}
-                ${n.isLocal ? '<span class="badge badge-info" style="font-size: 10.5px;">Control Node</span>' : '<span class="badge badge-neutral" style="font-size: 10.5px;">Worker</span>'}
+                ${n.displayName ? `<span style="font-size: 11.5px; color: var(--text-dim); font-family: var(--font-mono);" title="The server's own name">${escapeHtml(n.name)}</span>` : ''}
+                ${n.isLocal ? '<span class="badge badge-info" style="font-size: 10.5px;">Panel</span>' : '<span class="badge badge-neutral" style="font-size: 10.5px;">Worker</span>'}
                 ${statusBadge}
               </div>
               <div class="node-card-meta">
@@ -233,7 +231,7 @@ export function renderNodesView(enrollTokens = null) {
               </div>
             </div>
             <div style="text-align: right; font-size: 11.5px; color: var(--text-dim); white-space: nowrap;">
-              <div style="color: var(--text-muted); font-family: var(--font-mono);">v${escapeHtml(n.nodeVersion || '--')}${nodeIsOlder(n) ? ' <span class="badge badge-warning" title="This worker runs an older WebDep than the panel. Use Update Fleet.">Update needed</span>' : ''}</div>
+              <div style="color: var(--text-muted); font-family: var(--font-mono);">v${escapeHtml(n.nodeVersion || '--')}${nodeIsOlder(n) ? ' <span class="badge badge-warning" title="This worker runs an older WebDep than the panel. Use "Update all".">Update needed</span>' : ''}</div>
               <div>${n.lastSeenAt ? `Seen ${formatRelativeTime(n.lastSeenAt)}` : 'Never seen'}</div>
             </div>
           </div>
@@ -268,15 +266,15 @@ export function renderNodesView(enrollTokens = null) {
             </div>
             <div style="display: flex; gap: 6px; flex-wrap: wrap;">
               ${isMainAdmin ? `
-                <button class="btn btn-secondary btn-sm" onclick="renameClusterNode(${n.id})" title="Set the name shown for this node in the panel">Rename</button>
+                <button class="btn btn-secondary btn-sm" onclick="renameClusterNode(${n.id})" title="Set the name shown for this server">Rename</button>
               ` : ''}
               ${showDrain ? `
-                <button class="btn btn-secondary btn-sm" onclick="toggleNodeDrain(${n.id}, ${isDraining ? 'false' : 'true'})" title="${isDraining ? 'Allow new deployments on this node again' : 'Stop new deployments landing on this node; running apps keep running'}">
+                <button class="btn btn-secondary btn-sm" onclick="toggleNodeDrain(${n.id}, ${isDraining ? 'false' : 'true'})" title="${isDraining ? 'Allow new deployments on this server again' : 'Stop new deployments landing on this server; running apps keep running'}">
                   ${isDraining ? 'Unfreeze' : 'Freeze'}
                 </button>
               ` : ''}
               ${showEvacuate ? `
-                <button class="btn btn-secondary btn-sm" onclick="evacuateClusterNode(${n.id}, ${jsArg(nodeLabel(n))})" title="Freeze this node and move all its apps to other online nodes">Evacuate</button>
+                <button class="btn btn-secondary btn-sm" onclick="evacuateClusterNode(${n.id}, ${jsArg(nodeLabel(n))})" title="Freeze this server and move all its apps to other servers">Evacuate</button>
               ` : ''}
               ${isMainAdmin && !n.isLocal ? `
                 <button class="btn btn-danger btn-sm" onclick="removeClusterNode(${n.id}, ${jsArg(nodeLabel(n))})">Remove</button>
@@ -296,7 +294,7 @@ export function renderNodesView(enrollTokens = null) {
     if (!enrollTokens.length) {
       setHtmlIfChanged(
         tokensEl,
-        '<div style="padding: 20px; color: var(--text-dim); font-size: 13px;">No enrollment tokens generated yet. Click <strong>+ Add Node</strong> to create a single-use join command.</div>',
+        '<div style="padding: 20px; color: var(--text-dim); font-size: 13px;">No join tokens yet. <strong>Add server</strong> creates one.</div>',
       );
     } else {
       const rows = enrollTokens.slice(0, 8).map((t) => {
@@ -425,7 +423,7 @@ export async function deleteEnrollToken(tokenId, isActive) {
     title: isActive ? 'Revoke join token' : 'Delete join token',
     message: isActive
       ? 'Revoke this join token? Any join command made with it stops working right away.'
-      : 'Remove this token from the list? Nodes that already joined are not affected.',
+      : 'Remove this token from the list? Servers that already joined are not affected.',
     confirmText: isActive ? 'Revoke' : 'Delete',
     danger: isActive,
   });
@@ -448,7 +446,7 @@ export async function generateNodeEnrollToken() {
   const btn = document.getElementById('generate-node-token-btn');
 
   if (!label) {
-    toast('Enter a node name.', 'warning');
+    toast('Enter a name for the server.', 'warning');
     document.getElementById('add-node-label')?.focus();
     return;
   }
@@ -519,10 +517,10 @@ export async function toggleNodeDrain(nodeId, drain) {
       method: 'POST',
       body: { draining: Boolean(drain) },
     });
-    toast(drain ? `Node #${nodeId} frozen: no new deployments will be placed on it` : `Node #${nodeId} unfrozen: accepting new deployments`, 'success');
+    toast(drain ? 'Server frozen: no new apps are placed on it.' : 'Server unfrozen: it takes new apps again.', 'success');
     await loadNodesView(true);
   } catch (err) {
-    toast(`Failed updating node state: ${err.message}`, 'error');
+    toast(`Could not change the server: ${err.message}`, 'error');
   }
 }
 
@@ -530,16 +528,16 @@ export async function renameClusterNode(nodeId) {
   const node = (state.nodes || []).find((n) => Number(n.id) === Number(nodeId));
   if (!node) return;
   const value = await showPromptDialog({
-    title: 'Rename node',
-    message: `Name shown for this node in the panel. Leave empty to use its own name (${node.name}). Letters, digits, spaces and - _ . ( ) # only, up to 48 characters.`,
-    placeholder: 'Node name',
+    title: 'Rename server',
+    message: `Name shown for this server in the panel. Leave empty to use its own name (${node.name}). Letters, digits, spaces and - _ . ( ) # only, up to 48 characters.`,
+    placeholder: 'Server name',
     defaultValue: node.displayName || '',
     confirmText: 'Save',
   });
   if (value === null) return;
   try {
     await api(`/api/cluster/nodes/${nodeId}`, { method: 'PATCH', body: { displayName: value.trim() } });
-    toast(value.trim() ? `Node renamed to "${value.trim()}"` : `Node name reset to "${node.name}"`, 'success');
+    toast(value.trim() ? `Server renamed to "${value.trim()}"` : `Server name reset to "${node.name}"`, 'success');
     await loadNodesView(true);
   } catch (err) {
     toast(`Rename failed: ${err.message}`, 'error');
@@ -548,10 +546,10 @@ export async function renameClusterNode(nodeId) {
 
 export async function removeClusterNode(nodeId, nodeName) {
   const ok = await showConfirmDialog({
-    title: 'Remove Worker Node',
-    message: `Remove "${nodeName}" from the cluster mesh? Workloads assigned to this node must be moved or deleted first.`,
+    title: 'Remove server',
+    message: `Remove "${nodeName}" from the panel? Move or delete its apps first.`,
     danger: true,
-    confirmText: 'Remove Node',
+    confirmText: 'Remove server',
   });
   if (!ok) return;
 
@@ -560,7 +558,7 @@ export async function removeClusterNode(nodeId, nodeName) {
     if (String(state.selectedNodeFilter) === String(nodeId)) {
       state.selectedNodeFilter = 'all';
     }
-    toast(`Removed node "${nodeName}"`, 'success');
+    toast(`Removed server "${nodeName}"`, 'success');
     await loadNodesView(true);
   } catch (err) {
     toast(`Failed removing node: ${err.message}`, 'error');
@@ -582,7 +580,7 @@ const SHIFT_STEPS = [
 ];
 
 const SHIFT_STAGE_META = {
-  preflight: { pct: 12, step: 0, label: 'Checking nodes & reserving port', tone: 'active' },
+  preflight: { pct: 12, step: 0, label: 'Checking both servers and reserving a port', tone: 'active' },
   pending: { pct: 12, step: 0, label: 'Queued for live shift', tone: 'active' },
   packing: { pct: 28, step: 1, label: 'Packing app files & container data', tone: 'active' },
   transferring: { pct: 48, step: 1, label: 'Streaming P2P archive to target VPS', tone: 'active' },
@@ -786,14 +784,14 @@ export async function openMoveToNodeModal(projectId, targetNodeId = null) {
   await loadNodes(true);
 
   const titleEl = document.getElementById('shift-modal-title');
-  if (titleEl) titleEl.textContent = `Move "${proj.name}" to Node`;
+  if (titleEl) titleEl.textContent = `Move ${proj.name}`;
 
   const sel = document.getElementById('shift-target-node-select');
   const candidates = (state.nodes || []).filter((n) => n.status === 'online' && Number(n.id) !== Number(proj.node_id));
   if (sel) {
     sel.innerHTML = candidates.length
       ? candidates.map((n) => `<option value="${n.id}">${escapeHtml(nodeLabel(n))} (${escapeHtml(n.region || 'default')} &bull; ${escapeHtml(n.meshIp || 'Worker')})</option>`).join('')
-      : '<option value="">No other healthy online nodes available</option>';
+      : '<option value="">No other server is online</option>';
     if (targetNodeId && candidates.some((n) => Number(n.id) === Number(targetNodeId))) sel.value = String(targetNodeId);
   }
 
@@ -816,7 +814,7 @@ export async function confirmStartProjectShift() {
   const targetNodeId = Number(document.getElementById('shift-target-node-select')?.value || 0);
   const skipDns = Boolean(document.getElementById('shift-skip-dns-checkbox')?.checked);
   if (!pid || !targetNodeId) {
-    toast('Select an online destination Web-Node first.', 'warning');
+    toast('Choose a server first.', 'warning');
     return;
   }
   const btn = document.getElementById('shift-start-btn');
@@ -1031,8 +1029,8 @@ export async function triggerFleetUpdate() {
   }
   const ok = await showConfirmDialog({
     title: 'Coordinated Fleet Update',
-    message: 'Upgrade all connected remote Web-Nodes first, then upgrade and restart Web-Core?',
-    confirmText: 'Update Fleet',
+    message: 'Update all other servers first, then this panel? Your apps keep running.',
+    confirmText: 'Update all',
   });
   if (!ok) return;
   try {
@@ -1045,7 +1043,6 @@ export async function triggerFleetUpdate() {
 
 window.loadNodes = loadNodes;
 window.loadNodesView = loadNodesView;
-window.renderNodesView = renderNodesView;
 window.openAddNodeModal = openAddNodeModal;
 window.generateNodeEnrollToken = generateNodeEnrollToken;
 window.deleteEnrollToken = deleteEnrollToken;
@@ -1062,7 +1059,6 @@ window.confirmStartProjectShift = confirmStartProjectShift;
 window.checkShiftDns = checkShiftDns;
 window.completeShiftCutover = completeShiftCutover;
 window.abortShiftMigration = abortShiftMigration;
-window.closeAddNodeModal = () => closeModal('modal-add-node');
 
 // ============================================================================
 // Admin panel: IP addresses and Move apps
@@ -1219,7 +1215,7 @@ function renderPortMap(ports) {
   const q = (document.getElementById('ips-search')?.value || '').trim().toLowerCase();
   const f = ipsUi.stateFilter;
   if (!ports.length) {
-    return '<div class="ipx-empty">No ports yet. Open <strong>Port settings</strong> to set a range for this node.</div>';
+    return '<div class="ipx-empty">No ports yet. Open <strong>Port settings</strong> to set a range for this server.</div>';
   }
   return `<div class="ipx-grid" role="grid" aria-label="Ports">${ports.map((p) => {
     const st = portState(p);
@@ -1242,7 +1238,7 @@ function renderPortMap(ports) {
 function appActionButtons(appId, running, others) {
   return `<button class="btn btn-sm ${running ? 'ipx-btn-stop' : 'ipx-btn-start'}" data-ipx-act="${running ? 'app-stop' : 'app-start'}" data-app="${appId}">${running ? 'Stop' : 'Start'}</button>
     ${others.length ? `<select class="form-control ipx-move" data-app="${appId}" aria-label="Move to another node">
-      <option value="">Move to node</option>${others.map((t) => `<option value="${t.id}">${escapeHtml(nodeLabel(t))}</option>`).join('')}
+      <option value="">Move to server</option>${others.map((t) => `<option value="${t.id}">${escapeHtml(nodeLabel(t))}</option>`).join('')}
     </select>` : ''}`;
 }
 
@@ -1290,7 +1286,7 @@ function renderDetail(ports, others) {
             <button class="btn btn-secondary btn-sm" data-ipx-act="app-port" data-app="${u.id}" data-kind="${u.kind}">Change port</button>
           </div>
           <p class="acct-muted">Type a free port, or leave it empty to use the next free one. Updates its firewall and domain routes.</p>`
-        : '<p class="acct-muted">Change extra ports in Admin Panel &rsaquo; App Configs.</p>'}`;
+        : '<p class="acct-muted">Change extra ports in Admin &rsaquo; App Configs.</p>'}`;
   } else {
     body = `<div class="ipx-detail-actions">
         ${p.open ? '<button class="btn btn-secondary btn-sm" data-ipx-act="close-one">Close port</button>' : '<button class="btn btn-secondary btn-sm" data-ipx-act="open-one">Open port</button>'}
@@ -1298,7 +1294,7 @@ function renderDetail(ports, others) {
         <button class="btn btn-sm ipx-btn-remove" data-ipx-act="remove-one">Remove port</button>
       </div>
       <p class="ipx-access"><strong>${p.public ? 'Public' : 'Private'}</strong>: ${p.public ? 'anyone on the internet can reach it while it is open' : 'only this VPS, Caddy, and the mesh can reach it'}.</p>
-      <p class="acct-muted">${p.open ? 'The next new or moved app on this node takes the lowest free port.' : 'Closed ports are blocked in the firewall and never handed out.'} Removing takes the port off this node's list; saving the range again adds range ports back.</p>`;
+      <p class="acct-muted">${p.open ? 'The next new or moved app on this server takes the lowest free port.' : 'Closed ports are blocked in the firewall and never handed out.'} Removing takes the port off this server's list; saving the range again adds range ports back.</p>`;
   }
   return `<div class="ipx-detail-head"><span class="ipx-detail-port">${p.port}</span><span class="badge ${badge[0]}">${badge[1]}</span></div>
     ${p.manual ? '<p class="acct-muted" style="margin:2px 0 8px">Added by hand</p>' : ''}${!p.inPool ? '<p class="acct-muted" style="margin:2px 0 8px">Outside the port range</p>' : ''}
@@ -1321,7 +1317,7 @@ function renderAppsTable(ports, others) {
     .sort((a, b) => (a.main || 0) - (b.main || 0));
   if (!list.length) return '';
   return `<div class="ipx-apps">
-    <div class="ipx-section-title">Apps on this node <span class="acct-muted">${list.length}</span></div>
+    <div class="ipx-section-title">Apps on this server <span class="acct-muted">${list.length}</span></div>
     <div class="table-responsive"><table class="table acct-table">
       <thead><tr><th>App</th><th>Port</th><th>IP</th><th>Extra ports</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
       <tbody>${list.map((a) => `<tr>
@@ -1361,7 +1357,7 @@ function renderPortSettings(nid, pool, data) {
           <input type="number" class="form-control" id="pool-max-${nid}" min="1024" max="65535" value="${pool.portMax ?? ''}" placeholder="Highest port">
           <button class="btn btn-primary btn-sm" data-ipx-act="range">Save range</button>
         </div>
-        <p class="acct-muted">New ports are handed to apps lowest first and stay private (only Caddy and other nodes reach them) until you make them public. Ports dropped from the range are removed unless an app uses them.</p>
+        <p class="acct-muted">New ports are handed to apps lowest first and stay private (only Caddy and your other servers reach them) until you make them public. Ports dropped from the range are removed unless an app uses them.</p>
       </div>
       <div class="ipx-field">
         <label class="form-label">Add ports outside the range</label>
@@ -1389,7 +1385,7 @@ export async function loadIpsView(reloadPools = true) {
   }
   const nodes = state.nodes || [];
   if (!nodes.length) {
-    body.innerHTML = '<p class="acct-muted">No nodes yet.</p>';
+    body.innerHTML = '<p class="acct-muted">No servers yet.</p>';
     return;
   }
   const n = currentIpsNode();
@@ -1482,7 +1478,7 @@ async function runIpxAction(act, el) {
       await portRequest(nid, 'PATCH', '/ports', { ports: String(one.port), open: act === 'open-one' });
       return toast(`Port ${one.port} ${act === 'open-one' ? 'opened' : 'closed'}.`, 'success');
     case 'remove-one': {
-      const ok = await showConfirmDialog({ title: `Remove port ${one.port}`, message: `Take port ${one.port} off this node's list and close it in the firewall?`, confirmText: 'Remove port', danger: true });
+      const ok = await showConfirmDialog({ title: `Remove port ${one.port}`, message: `Take port ${one.port} off this server's list and close it in the firewall?`, confirmText: 'Remove port', danger: true });
       if (!ok) return undefined;
       await portRequest(nid, 'DELETE', `/ports/${one.port}`);
       ipsUi.selected.delete(one.port);
@@ -1491,7 +1487,7 @@ async function runIpxAction(act, el) {
     case 'bulk-remove': {
       const targets = picked.filter((p) => !p.usedBy).map((p) => p.port);
       if (!targets.length) return undefined;
-      const ok = await showConfirmDialog({ title: `Remove ${targets.length} ports`, message: `Take ${targets.length} port${targets.length === 1 ? '' : 's'} off this node's list and close ${targets.length === 1 ? 'it' : 'them'} in the firewall? Ports in use are kept.`, confirmText: 'Remove ports', danger: true });
+      const ok = await showConfirmDialog({ title: `Remove ${targets.length} ports`, message: `Take ${targets.length} port${targets.length === 1 ? '' : 's'} off this server's list and close ${targets.length === 1 ? 'it' : 'them'} in the firewall? Ports in use are kept.`, confirmText: 'Remove ports', danger: true });
       if (!ok) return undefined;
       await portRequest(nid, 'POST', '/ports/remove', { ports: targets.join(',') });
       targets.forEach((p) => ipsUi.selected.delete(p));
@@ -1644,7 +1640,7 @@ export async function loadMovesView() {
       <td>${running ? '<span class="badge badge-success">Running</span>' : '<span class="badge badge-neutral">Stopped</span>'}</td>
       <td><div class="acct-actions">${otherOnline(p)
         ? `<button class="btn btn-secondary btn-sm" onclick="openMoveToNodeModal(${p.id})">Move</button>`
-        : '<span class="acct-muted" title="Add or bring another node online to move apps">No other node</span>'}</div></td>
+        : '<span class="acct-muted" title="Add or bring another server online to move apps">No other server</span>'}</div></td>
     </tr>`;
   });
   const dbRows = dbs.map((d) => {
@@ -1661,7 +1657,7 @@ export async function loadMovesView() {
         ? `<span class="acct-muted">${escapeHtml(dbMoves.get(Number(d.id)))}</span>`
         : targets.length
           ? `<button class="btn btn-secondary btn-sm" onclick="openMoveDatabaseModal(${d.id})">Move</button>`
-          : '<span class="acct-muted" title="Add or bring another node online to move databases">No other node</span>'}</div></td>
+          : '<span class="acct-muted" title="Add or bring another server online to move databases">No other server</span>'}</div></td>
     </tr>`;
   });
   const rows = appRows.concat(dbRows);
@@ -1681,7 +1677,7 @@ function openMoveDatabaseModal(dbId) {
   document.getElementById('move-db-title').textContent = `Move "${db.name}" to Node`;
   document.getElementById('move-db-node').innerHTML = targets.length
     ? targets.map((n) => `<option value="${n.id}">${escapeHtml(nodeLabel(n))} (${escapeHtml(n.region || 'default')})</option>`).join('')
-    : '<option value="">No other healthy online nodes available</option>';
+    : '<option value="">No other server is online</option>';
   openModal('modal-move-database');
 }
 
@@ -1720,7 +1716,7 @@ async function moveDatabase(dbId, nodeId) {
 
 document.getElementById('move-db-confirm')?.addEventListener('click', () => {
   const nodeId = Number(document.getElementById('move-db-node')?.value || 0);
-  if (!movingDbId || !nodeId) return toast('Select an online destination node first.', 'warning');
+  if (!movingDbId || !nodeId) return toast('Choose a server first.', 'warning');
   closeModal('modal-move-database');
   void moveDatabase(movingDbId, nodeId);
 });

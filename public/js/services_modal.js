@@ -29,24 +29,21 @@ export function setServiceSourceMode(mode) {
   const repoGroup = document.getElementById('service-repo-group');
   const branchGroup = document.getElementById('service-branch-group');
   const infoBox = document.getElementById('service-manual-info-box');
-  const gridRow = document.getElementById('service-name-branch-row');
 
   if (mode === 'manual') {
     if (repoGroup) repoGroup.style.display = 'none';
     if (branchGroup) branchGroup.style.display = 'none';
     if (infoBox) infoBox.style.display = 'block';
-    if (gridRow) gridRow.style.gridTemplateColumns = '1fr';
   } else {
     if (repoGroup) repoGroup.style.display = 'flex';
     if (branchGroup) branchGroup.style.display = 'flex';
     if (infoBox) infoBox.style.display = 'none';
-    if (gridRow) gridRow.style.gridTemplateColumns = '2fr 1fr';
   }
 }
 
 const SUBTITLES = {
-  service: '24/7 background daemon with automatic process supervision and environment secrets',
-  game: 'Pick a game. WebDep downloads it, keeps it updated and runs it 24/7.',
+  service: 'Runs all day and restarts by itself',
+  game: 'Pick a game. WebDep installs it for you.',
 };
 
 /**
@@ -77,9 +74,9 @@ export function openAddServiceModal() {
   const idEl = document.getElementById('service-form-id');
   if (idEl) idEl.value = '';
   const titleEl = document.getElementById('modal-service-title');
-  if (titleEl) titleEl.textContent = 'Add Backend Service';
+  if (titleEl) titleEl.textContent = 'New service';
   const saveBtn = document.getElementById('save-service-submit-btn');
-  if (saveBtn) saveBtn.textContent = 'Create Service';
+  if (saveBtn) saveBtn.textContent = 'Create service';
 
   const nameEl = document.getElementById('service-name');
   if (nameEl) nameEl.value = '';
@@ -124,9 +121,9 @@ export function openAddGameModal() {
   setServiceSourceMode('manual');
   applyServicePreset('game');
   const titleEl = document.getElementById('modal-service-title');
-  if (titleEl) titleEl.textContent = 'Add Game Server';
+  if (titleEl) titleEl.textContent = 'New game server';
   const saveBtn = document.getElementById('save-service-submit-btn');
-  if (saveBtn) saveBtn.textContent = 'Create Game Server';
+  if (saveBtn) saveBtn.textContent = 'Create game server';
 }
 
 /** Names the presets fill in; any other name was typed and stays. */
@@ -211,9 +208,9 @@ export function openEditServiceModal(id) {
   const idEl = document.getElementById('service-form-id');
   if (idEl) idEl.value = p.id;
   const titleEl = document.getElementById('modal-service-title');
-  if (titleEl) titleEl.textContent = isGame ? 'Edit Game Server' : 'Edit Backend Service';
+  if (titleEl) titleEl.textContent = isGame ? 'Game server settings' : 'Service settings';
   const saveBtn = document.getElementById('save-service-submit-btn');
-  if (saveBtn) saveBtn.textContent = isGame ? 'Update Game Server' : 'Update Service';
+  if (saveBtn) saveBtn.textContent = 'Save';
 
   const nameEl = document.getElementById('service-name');
   if (nameEl) nameEl.value = p.name || '';
@@ -229,6 +226,9 @@ export function openEditServiceModal(id) {
   document.getElementById('service-build-cmd').value = p.build_cmd || '';
   const startEl = document.getElementById('service-start-cmd');
   if (startEl) startEl.value = p.start_cmd || '';
+
+  const autoDeploy = document.getElementById('service-auto-deploy');
+  if (autoDeploy) autoDeploy.checked = Boolean(p.auto_deploy);
 
   const isLocal = !p.repo_url || p.repo_url === 'local';
   setServiceSourceMode(isLocal ? 'manual' : 'git');
@@ -382,13 +382,13 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
     domains: domainVal ? [domainVal] : [],
     access_mode: accessMode,
     allowed_ips: allowedIps,
+    auto_deploy: !isManual && Boolean(document.getElementById('service-auto-deploy')?.checked),
   };
   if (!id && selectedNodeVal) {
     payload.node_id = Number(selectedNodeVal);
   }
   if (!id) {
     payload.health_url = '';
-    payload.auto_deploy = false;
     payload.git_credential_id = isManual ? null : credentialForCreate('service-git-credential');
     const l = readLimitFields('service');
     Object.assign(payload, { cpu_limit: l.cpu, memory_limit_mb: l.memoryMb, disk_limit_mb: l.diskMb, backup_limit: l.backups });

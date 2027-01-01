@@ -5,6 +5,7 @@
 
 import {
   state,
+  setHtmlIfChanged,
   openModal,
   closeModal,
   escapeHtml,
@@ -27,7 +28,10 @@ import {
   databaseScope,
 } from './permissions.js';
 
-const ADMIN_VIEWS = ['users', 'requests', 'nodes', 'ips', 'moves', 'limits', 'modules', 'settings', 'admin-audit'];
+const ADMIN_VIEWS = [
+  'nodes', 'modules', 'ips', 'moves', 'users', 'requests', 'limits', 'admin-audit',
+  'panel-update', 'signin-rules', 'deploy-defaults', 'theme', 'panel-database', 'panel-backups', 'server-health', 'restart-panel',
+];
 const USER_LIST_POWERS = ['users_view', 'users_create', 'users_edit', 'requests_review'];
 
 const nav = (view, param) => window.navigateTo?.(view, param);
@@ -68,14 +72,22 @@ function adminViewAllowed(view) {
     case 'ips':
     case 'moves':
     case 'limits': return isAdmin();
-    case 'settings': return hasPanelPower('settings_manage') || hasPanelPower('system_manage');
+    case 'panel-update': return hasPanelPower('system_manage');
+    case 'signin-rules':
+    case 'deploy-defaults': return hasPanelPower('settings_manage');
+    case 'theme':
+    case 'restart-panel': return hasPanelPower('settings_manage') || hasPanelPower('system_manage');
+    case 'panel-database':
+    case 'panel-backups': return isAdmin();
+    case 'server-health': return hasPanelPower('system_manage') || hasPanelPower('monitor');
     case 'admin-audit': return hasPanelPower('audit');
     default: return false;
   }
 }
 
+/** The Admin page itself or one of its pages. */
 export function isAdminView(view) {
-  return ADMIN_VIEWS.includes(view);
+  return view === 'admin' || ADMIN_VIEWS.includes(view);
 }
 
 /** First admin view this user may open, or null when the admin panel is not for them. */
@@ -83,23 +95,18 @@ export function firstAdminView() {
   return ADMIN_VIEWS.find(adminViewAllowed) || null;
 }
 
-/** Shows the admin sidebar while an admin view is open, the normal sidebar otherwise. */
-export function syncSidebarMode() {
+/** Shows the Admin entry, and on the Admin page only the tiles this user may open. */
+export function syncAdminMenu() {
   if (!state.user) return;
-  const inAdmin = isAdminView(state.currentView);
-  const main = byId('nav-group-main');
-  const admin = byId('nav-group-admin');
-  if (main) main.hidden = inAdmin;
-  if (admin) admin.hidden = !inAdmin;
   const entry = document.querySelector('[data-admin-enter]');
-  if (entry) entry.hidden = inAdmin || !firstAdminView();
+  if (entry) entry.hidden = !firstAdminView();
   ADMIN_VIEWS.forEach((v) => {
     const el = document.querySelector(`#nav-group-admin .nav-item[data-view="${v}"]`);
     if (el) el.hidden = !adminViewAllowed(v);
   });
 }
 
-/** Called after sign-in: labels, sidebar, request badge. */
+/** Called after sign-in: name, menus, request badge. */
 export function applyAccountChrome() {
   if (!state.user) return;
   const role = byId('current-user-role');
@@ -108,22 +115,17 @@ export function applyAccountChrome() {
   if (name) name.textContent = state.user.displayName || state.user.username;
   const avatar = byId('current-user-avatar');
   if (avatar) avatar.textContent = initials(state.user);
-  syncSidebarMode();
+  syncAdminMenu();
   void refreshRequestBadge();
 }
 
-document.querySelector('[data-admin-enter]')?.addEventListener('click', () => {
-  const v = firstAdminView();
-  if (v) nav(v);
-});
-document.querySelector('[data-admin-exit]')?.addEventListener('click', () => nav('overview'));
 byId('user-profile-snippet')?.addEventListener('click', () => nav('account'));
 byId('user-profile-snippet')?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); nav('account'); }
 });
 
 async function refreshRequestBadge() {
-  const badges = [byId('badge-requests-count'), byId('badge-admin-requests')];
+  const badges = [byId('badge-requests-count'), byId('badge-admin-requests'), byId('badge-more')];
   if (!state.user || !hasPanelPower('requests_review')) {
     badges.forEach((b) => { if (b) b.hidden = true; });
     return;
@@ -722,10 +724,10 @@ function renderUsers() {
   const list = usersCache.filter((u) => !q
     || [u.username, u.displayName, u.email].some((v) => (v || '').toLowerCase().includes(q)));
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="acct-empty">${q ? 'No users match your search.' : 'No users yet.'}</td></tr>`;
+    setHtmlIfChanged(tbody, `<tr><td colspan="7" class="acct-empty">${q ? 'No users match your search.' : 'No users yet.'}</td></tr>`);
     return;
   }
-  tbody.innerHTML = list.map((u) => {
+  setHtmlIfChanged(tbody, list.map((u) => {
     const sub = `@${escapeHtml(u.username)}${u.email ? ` &middot; ${escapeHtml(u.email)}` : ''}`;
     const status = u.disabled
       ? '<span class="badge badge-danger">Disabled</span>'
@@ -747,7 +749,7 @@ function renderUsers() {
       <td>${last}</td>
       <td><div class="acct-actions">${actions}</div></td>
     </tr>`;
-  }).join('');
+  }).join(''));
 }
 
 async function loadUsersView() {
@@ -833,8 +835,9 @@ function appRow(app, user, added = false) {
         ${escapeHtml(app.name)}
       </label>
       <span class="acct-app-summary" data-app-summary="${name}">${escapeHtml(summary)}</span>
+      <button type="button" class="btn btn-secondary btn-xs" data-app-open="${name}" ${has ? '' : 'hidden'}>${added ? 'Close' : 'Edit'}</button>
     </div>
-    <div class="acct-app-row-body" data-app-body="${name}" ${has ? '' : 'hidden'}>
+    <div class="acct-app-row-body" data-app-body="${name}" ${added ? '' : 'hidden'}>
       ${powerChecks(app, current || [], lockedRow ? [] : allowed, name)}
     </div>
   </div>`;
@@ -861,8 +864,7 @@ function renderEditor() {
   const panelAllowed = PANEL_ACCOUNT_POWERS.filter((p) => hasPanelPower(p));
   const canEditProfile = isNew || isAdmin() || hasPanelPower('users_edit');
 
-  const section = (title, html, note = '') => `<div class="acct-editor-section">
-    <div class="acct-editor-heading">${title}</div>${note ? `<p class="acct-editor-note">${note}</p>` : ''}${html}</div>`;
+  const step = (title, html, note = '') => `<section class="step" data-title="${title}">${note ? `<p class="form-note">${note}</p>` : ''}${html}</section>`;
 
   const profile = `<div class="acct-grid-2">
       <div class="form-group"><label class="form-label" for="ue-name">Full name</label>
@@ -875,49 +877,44 @@ function renderEditor() {
         <div style="display:flex;gap:6px"><input id="ue-password" type="text" class="form-control" autocomplete="new-password" placeholder="${isNew ? 'At least 8 characters' : 'Leave blank to keep'}" ${canEditProfile ? '' : 'disabled'}>
         <button type="button" class="btn btn-secondary btn-sm" id="ue-generate" ${canEditProfile ? '' : 'disabled'}>Generate</button></div></div>
     </div>
-    <label class="acct-check" style="margin-top:4px"><input type="checkbox" id="ue-must-change" ${isNew || user?.mustChangePassword ? 'checked' : ''} ${canEditProfile && !(user?.isMainAdmin) ? '' : 'disabled'}> Must change password at next sign-in</label>
-    ${!isNew && !user.isMainAdmin && user.id !== me?.id ? `<label class="acct-check" style="margin-top:8px"><input type="checkbox" id="ue-disabled" ${user.disabled ? 'checked' : ''} ${canEditProfile ? '' : 'disabled'}> Account disabled (signs the user out)</label>` : ''}`;
+    <label class="acct-check"><input type="checkbox" id="ue-must-change" ${isNew || user?.mustChangePassword ? 'checked' : ''} ${canEditProfile && !(user?.isMainAdmin) ? '' : 'disabled'}> Must change password at next sign-in</label>`;
 
-  const role = canRole ? section('Admin', `<label class="acct-check acct-admin-toggle">
+  const role = canRole ? `<label class="acct-check acct-admin-toggle">
       <input type="checkbox" id="ue-make-admin" ${targetIsAdmin ? 'checked' : ''}>
       <span><strong>Make admin</strong><small>Full access to every website, service, database, and setting. Admins can't make or remove other admins; only the main admin can.</small></span>
-    </label>`) : '';
+    </label>` : '';
 
-  const panel = section('Admin panel permissions', `<div class="acct-power-grid">${PANEL_ACCOUNT_POWERS.map((p) => {
+  const panel = step('Panel', `<div class="acct-power-grid">${PANEL_ACCOUNT_POWERS.map((p) => {
     const ok = panelAllowed.includes(p);
     return `<label class="acct-check ${ok ? '' : 'is-locked'}"><input type="checkbox" data-panel-power value="${p}" ${panelHeld.includes(p) ? 'checked' : ''} ${ok ? '' : 'disabled'}> ${escapeHtml(powerLabel(p))}</label>`;
-  }).join('')}</div>`, 'Account tools and which kinds of app this user can create (they own what they create). Nodes, VPS modules, and platform settings stay admin only.');
+  }).join('')}</div>`, 'Account tools, and which kinds of app this person can create (they own what they create). Servers, modules and the panel itself stay admin only.');
 
-  const apps = section('App access', `
+  const apps = step('Apps', `
       <div class="acct-search">
         <input type="search" id="ue-app-search" class="form-control" placeholder="Add access: type a website, service, or database name" autocomplete="off" aria-label="Find an app to give access to">
         <div id="ue-app-results" class="acct-search-results" role="listbox" hidden></div>
       </div>
       <div id="ue-app-rows" class="acct-app-rows">${editor.rows.map((a) => appRow(a, user)).join('')}</div>
       <p class="acct-muted" id="ue-app-empty" ${editor.rows.length ? 'hidden' : ''}>No app access yet. Search above to add some.</p>`,
-    'Search for an app, add it, then tick what this user can do there. Untick an app to remove access. "Manage access" lets them give others the permissions they hold.');
+    'Add an app, then tick what this person can do there. Untick the app to take it away.');
 
   byId('user-editor-title').textContent = isNew ? 'Create account' : `Edit ${user.displayName || user.username}`;
-  byId('user-editor-body').innerHTML = section('Account', profile)
-    + role
-    + `<div id="ue-access-wrap" ${targetIsAdmin ? 'hidden' : ''}>${panel}${apps}</div>`
-    + `<p class="acct-editor-note" id="ue-admin-note" ${targetIsAdmin ? '' : 'hidden'} style="margin-top:16px">Admins have full access to every app and setting.</p>`;
+  const own = !isNew && user.id === me?.id;
+  const manage = !isNew && isAdmin() && (me?.isMainAdmin || !user.isAdmin);
+  const tools = [
+    manage && !user.isMainAdmin ? '<button type="button" class="btn btn-secondary" id="ue-reset-link">Password reset link</button>' : '',
+    !isNew && isAdmin() && (me?.isMainAdmin || !user.isAdmin || own) ? '<button type="button" class="btn btn-secondary" id="ue-sessions">Sessions</button>' : '',
+    manage && user.totpEnabled ? '<button type="button" class="btn btn-secondary" id="ue-reset-2fa">Turn off two-factor</button>' : '',
+    manage && !user.isMainAdmin && !own ? '<button type="button" class="btn btn-danger" id="ue-delete">Delete account</button>' : '',
+  ].join('');
+  const disabled = !isNew && !user.isMainAdmin && !own
+    ? `<label class="switch-row"><span><strong>Account disabled</strong><small>Signs the person out and keeps them out</small></span><input type="checkbox" class="acct-switch" id="ue-disabled" ${user.disabled ? 'checked' : ''} ${canEditProfile ? '' : 'disabled'}></label>` : '';
 
-  const footer = byId('user-editor-footer');
-  footer.querySelectorAll('[data-editor-extra]').forEach((el) => el.remove());
-  if (!isNew && isAdmin() && !user.isMainAdmin && user.id !== me?.id && (me?.isMainAdmin || !user.isAdmin)) {
-    footer.insertAdjacentHTML('afterbegin', `<button class="btn btn-danger" data-editor-extra id="ue-delete" style="margin-right:auto">Delete account</button>`);
-  }
-  if (!isNew && isAdmin() && user.totpEnabled && (me?.isMainAdmin || !user.isAdmin)) {
-    footer.insertAdjacentHTML('afterbegin', `<button class="btn btn-secondary" data-editor-extra id="ue-reset-2fa">Reset 2FA</button>`);
-  }
-  if (!isNew && isAdmin() && (me?.isMainAdmin || !user.isAdmin || user.id === me?.id)) {
-    footer.insertAdjacentHTML('afterbegin', `<button class="btn btn-secondary" data-editor-extra id="ue-sessions">Sessions</button>`);
-  }
-  if (!isNew && isAdmin() && !user.isMainAdmin && (me?.isMainAdmin || !user.isAdmin)) {
-    footer.insertAdjacentHTML('afterbegin', `<button class="btn btn-secondary" data-editor-extra id="ue-reset-link">Reset link</button>`);
-  }
-  byId('user-editor-save').textContent = isNew ? 'Create account' : 'Save changes';
+  byId('user-editor-body').innerHTML = `<div class="steps">${step('Details', profile + role
+    + `<p class="form-note" id="ue-admin-note" ${targetIsAdmin ? '' : 'hidden'}>Admins have full access to every app and setting.</p>`)}
+    <div id="ue-access-wrap" class="step-group" ${targetIsAdmin ? 'hidden' : ''}>${panel}${apps}</div>
+    ${tools || disabled ? step('Account', `${disabled}<div class="button-row">${tools}</div>`) : ''}</div>`;
+  byId('user-editor-save').textContent = isNew ? 'Create account' : 'Save';
 }
 
 export function openUserEditor(userId) {
@@ -935,8 +932,7 @@ byId('user-editor-body')?.addEventListener('change', (e) => {
   const t = e.target;
   if (t.matches('[data-app-toggle]')) {
     const name = t.getAttribute('data-app-toggle');
-    const body = document.querySelector(`[data-app-body="${name}"]`);
-    if (body) body.hidden = !t.checked;
+    openAppRow(t.checked ? name : null);
   }
   if (t.matches('[data-power-of], [data-app-toggle]')) {
     const name = t.getAttribute('data-power-of') || t.getAttribute('data-app-toggle');
@@ -952,6 +948,18 @@ byId('user-editor-body')?.addEventListener('change', (e) => {
     byId('ue-admin-note').hidden = !admin;
   }
 });
+
+/** One app's permissions are open at a time, so the window stays small with many apps. */
+function openAppRow(name) {
+  document.querySelectorAll('#ue-app-rows [data-app-row]').forEach((row) => {
+    const own = row.getAttribute('data-app-row');
+    const on = row.querySelector('[data-app-toggle]').checked;
+    row.querySelector('[data-app-body]').hidden = own !== name;
+    const btn = row.querySelector('[data-app-open]');
+    btn.hidden = !on;
+    btn.textContent = own === name ? 'Close' : 'Edit';
+  });
+}
 
 const KIND_LABEL = { website: 'Website', service: 'Service', database: 'Database' };
 
@@ -999,12 +1007,18 @@ byId('user-editor-body')?.addEventListener('click', (e) => {
     editor.added.add(key);
     byId('ue-app-rows')?.insertAdjacentHTML('beforeend', appRow(app, editor.user, true));
     byId('ue-app-empty').hidden = true;
+    openAppRow(key);
     const input = byId('ue-app-search');
     if (input) {
       input.value = '';
       input.focus();
     }
     renderAppSearch('');
+    return;
+  }
+  const open = e.target.closest('[data-app-open]');
+  if (open) {
+    openAppRow(open.textContent === 'Close' ? null : open.getAttribute('data-app-open'));
     return;
   }
   if (e.target.id !== 'ue-generate') return;
@@ -1024,7 +1038,7 @@ byId('user-editor-body')?.addEventListener('change', (e) => {
   if (e.target.id === 'ue-password' && e.target.value.trim()) askForOwnPassword();
 });
 
-byId('user-editor-footer')?.addEventListener('click', async (e) => {
+byId('user-editor-body')?.addEventListener('click', async (e) => {
   const user = editor?.user;
   if (!user) return;
   if (e.target.id === 'ue-sessions') {
@@ -1059,7 +1073,7 @@ byId('user-editor-footer')?.addEventListener('click', async (e) => {
     } catch (err) { toast(err.message, 'error'); }
   }
   if (e.target.id === 'ue-reset-2fa') {
-    const ok = await showConfirmDialog({ title: 'Reset 2FA', message: `Turn off two-factor authentication for ${user.username}? They can set it up again from My account.`, confirmText: 'Reset 2FA', danger: true });
+    const ok = await showConfirmDialog({ title: 'Reset 2FA', message: `Turn off two-factor authentication for ${user.username}? They can set it up again from My Account.`, confirmText: 'Reset 2FA', danger: true });
     if (!ok) return;
     try {
       await api(`/api/users/${user.id}/reset-2fa`, { method: 'POST' });
@@ -1331,7 +1345,7 @@ async function downloadFile(url, fallbackName) {
 // ============================================================================
 // App Permissions tab (websites, services, databases)
 // ============================================================================
-let accessOpen = new Set();
+let accessView = null;
 
 function currentApp() {
   if (state.selectedEntityKind === 'database') {
@@ -1356,7 +1370,7 @@ async function loadAccessView() {
     return;
   }
   const title = byId('access-view-title');
-  if (title) title.textContent = `${app.name}: permissions`;
+  if (title) title.textContent = 'People';
   // Never leave another app's people on screen under this app's name.
   const key = `${app.scope}:${app.id}`;
   if (body.dataset.app !== key) {
@@ -1377,43 +1391,27 @@ async function loadAccessView() {
 }
 
 function renderAccessView(view) {
+  accessView = view;
   const body = byId('access-view-body');
   const kindWord = view.kind === 'database' ? 'database' : view.kind;
-  const intro = isAdmin()
-    ? `Admins always have full access. Add people here and tick what they can do on this ${kindWord}.`
-    : `You can give others only the permissions you have on this ${kindWord}. Greyed-out items are ones you don't have.`;
-  const add = `<div class="acct-search">
-      <input type="search" id="access-search" class="form-control" placeholder="Add a person: type a name, username, or email" autocomplete="off" aria-label="Find a person to add">
-      <div id="access-search-results" class="acct-search-results" role="listbox" hidden></div>
-    </div>`;
-
-  const rows = view.users.map((u) => {
-    const open = accessOpen.has(u.id) && !u.viaAll;
-    const summary = u.powers.length ? u.powers.map((p) => powerLabel(p, view.kind)).join(', ') : 'Can open it, no actions';
-    const sub = u.viaAll
-      ? `Has access to every ${view.scope === 'database' ? 'database' : 'website and service'}: ${escapeHtml(summary)}`
-      : escapeHtml(summary);
-    const checks = `<div class="acct-power-grid">${view.catalog.map((p) => {
-      const ok = u.editable && view.grantable.includes(p);
-      return `<label class="acct-check ${ok ? '' : 'is-locked'}" title="${ok ? '' : "You can only give permissions you have yourself"}">
-        <input type="checkbox" data-access-user="${u.id}" value="${p}" ${u.powers.includes(p) ? 'checked' : ''} ${ok ? '' : 'disabled'}>
-        ${escapeHtml(powerLabel(p, view.kind))}
-      </label>`;
-    }).join('')}</div>`;
-    return `<div class="acct-access-item ${open ? 'is-open' : ''}" data-access-item="${u.id}">
-      <div class="acct-access-head" data-access-toggle="${u.id}">
-        ${personCell(u, sub)}
-        ${u.viaAll ? '<span class="badge badge-neutral">From every-app access</span>' : `
-          ${u.editable ? `<button class="btn btn-secondary btn-sm" data-access-remove="${u.id}" title="Remove access">Remove</button>` : '<span class="badge badge-neutral" title="This person has permissions you don\'t">Locked</span>'}
-          <svg class="acct-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>`}
-      </div>
-      ${open ? `<div class="acct-access-body">${checks}</div>` : ''}
-    </div>`;
+  const note = byId('access-view-subtitle');
+  if (note) note.textContent = isAdmin() ? 'Admins can always use every app' : 'You can give others only the permissions you have';
+  const cards = view.users.map((u) => {
+    const names = u.powers.map((p) => powerLabel(p, view.kind));
+    const summary = names.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '') : 'Can open it, nothing else';
+    const actions = u.viaAll
+      ? `<p class="person-note">From access to every ${view.scope === 'database' ? 'database' : 'app'}. Change it in Admin, Users.</p>`
+      : u.editable
+        ? `<button type="button" class="btn btn-secondary" data-access-edit="${u.id}">Edit</button>
+           <button type="button" class="btn btn-danger" data-access-remove="${u.id}">Remove</button>`
+        : '<p class="person-note">Locked: this person has permissions you do not have.</p>';
+    return `<section class="card person-card">
+      <div class="person-head">${personCell(u, `@${escapeHtml(u.username || '')}`)}<span class="badge badge-neutral" title="Permissions">${u.powers.length} of ${view.catalog.length}</span></div>
+      <p class="person-powers" title="${escapeHtml(names.join(', '))}">${escapeHtml(summary)}</p>
+      <div class="person-actions">${actions}</div>
+    </section>`;
   }).join('');
-
-  body.innerHTML = `<div class="acct-callout">${intro}</div>
-    ${add}
-    <div class="acct-access-list">${rows || '<p class="acct-empty" style="margin:0">Nobody besides admins can use this yet.</p>'}</div>`;
+  body.innerHTML = cards ? `<div class="person-grid">${cards}</div>` : `<div class="empty-card"><h2>Only admins</h2><p>Nobody else can use this ${kindWord} yet. Add a person to share it.</p></div>`;
   body.dataset.scope = view.scope;
   body.dataset.id = String(view.id);
 }
@@ -1423,96 +1421,128 @@ function accessPath(userId) {
   return `/api/access/${body.dataset.scope}/${body.dataset.id}/${userId}`;
 }
 
-byId('access-view-body')?.addEventListener('click', async (e) => {
-  const remove = e.target.closest('[data-access-remove]');
-  if (remove) {
-    e.stopPropagation();
-    const id = Number(remove.getAttribute('data-access-remove'));
-    const ok = await showConfirmDialog({ title: 'Remove access', message: 'This person will no longer be able to open this app.', confirmText: 'Remove', danger: true });
-    if (!ok) return;
-    try {
-      await api(accessPath(id), { method: 'DELETE' });
-      accessOpen.delete(id);
-      toast('Access removed.', 'success');
-      await loadAccessView();
-    } catch (err) { toast(err.message, 'error'); }
+// ---------- The window over the page: pick a person, tick what they can do ----------
+let accessEdit = null;
+
+function accessChecks(powers, editable) {
+  return `<div class="acct-power-grid">${accessView.catalog.map((p) => {
+    const ok = editable && accessView.grantable.includes(p);
+    return `<label class="acct-check ${ok ? '' : 'is-locked'}" title="${ok ? '' : 'You can only give permissions you have yourself'}">
+      <input type="checkbox" data-access-power value="${p}" ${powers.includes(p) ? 'checked' : ''} ${ok ? '' : 'disabled'}>
+      ${escapeHtml(powerLabel(p, accessView.kind))}
+    </label>`;
+  }).join('')}</div>`;
+}
+
+/** Opens the window for a person who has access, or without one to add somebody. */
+function openAccessEdit(user) {
+  if (!accessView) return;
+  accessEdit = { user: user || null, isNew: !user };
+  byId('access-edit-title').textContent = user ? user.displayName || user.username : 'Add person';
+  byId('access-edit-sub').textContent = user ? `What this person can do in ${currentApp()?.name || 'this app'}` : `Who can use ${currentApp()?.name || 'this app'}?`;
+  byId('access-edit-save').textContent = user ? 'Save' : 'Add';
+  byId('access-edit-body').innerHTML = `${user ? '' : `<div class="acct-search" id="access-pick">
+      <input type="search" id="access-search" class="form-control" placeholder="Type a name, username or email" autocomplete="off" aria-label="Find a person to add">
+      <div id="access-search-results" class="acct-search-results is-inline" role="listbox" hidden></div>
+    </div>`}${accessChecks(user ? user.powers : [], true)}`;
+  openModal('modal-access-edit');
+  if (!user) setTimeout(() => byId('access-search')?.focus(), 60);
+}
+
+byId('access-add-btn')?.addEventListener('click', () => openAccessEdit(null));
+const tickAll = (on) => document.querySelectorAll('#access-edit-body [data-access-power]:not(:disabled)').forEach((c) => { c.checked = on; });
+byId('access-edit-all')?.addEventListener('click', () => tickAll(true));
+byId('access-edit-none')?.addEventListener('click', () => tickAll(false));
+
+byId('access-edit-save')?.addEventListener('click', async () => {
+  if (!accessEdit) return;
+  if (!accessEdit.user) {
+    toast('Choose a person first.', 'warning');
+    byId('access-search')?.focus();
     return;
   }
-  const addBtn = e.target.closest('[data-access-add]');
-  if (addBtn) {
-    const id = Number(addBtn.getAttribute('data-access-add'));
-    try {
-      await api(accessPath(id), { method: 'PUT', body: { powers: [] } });
-      accessOpen.add(id);
-      await loadAccessView();
-      toast('Added. Now tick what they can do.', 'success');
-    } catch (err) { toast(err.message, 'error'); }
-    return;
-  }
-  const toggle = e.target.closest('[data-access-toggle]');
-  if (toggle && !e.target.closest('input, label')) {
-    const id = Number(toggle.getAttribute('data-access-toggle'));
-    if (accessOpen.has(id)) accessOpen.delete(id); else accessOpen.add(id);
+  const powers = [...document.querySelectorAll('#access-edit-body [data-access-power]:checked')].map((c) => c.value);
+  const btn = byId('access-edit-save');
+  btn.disabled = true;
+  try {
+    await api(accessPath(accessEdit.user.id), { method: 'PUT', body: { powers } });
+    closeModal('modal-access-edit');
+    toast(accessEdit.isNew ? `${accessEdit.user.displayName || accessEdit.user.username} can use this app now.` : 'Permissions saved.', 'success');
     await loadAccessView();
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
   }
+});
+
+byId('access-view-body')?.addEventListener('click', async (e) => {
+  const edit = e.target.closest('[data-access-edit]');
+  if (edit) {
+    openAccessEdit(accessView?.users.find((u) => u.id === Number(edit.getAttribute('data-access-edit'))));
+    return;
+  }
+  const remove = e.target.closest('[data-access-remove]');
+  if (!remove) return;
+  const user = accessView?.users.find((u) => u.id === Number(remove.getAttribute('data-access-remove')));
+  if (!user) return;
+  const ok = await showConfirmDialog({ title: `Remove ${user.displayName || user.username}?`, message: 'This person can no longer open this app. Their account stays.', confirmText: 'Remove', danger: true });
+  if (!ok) return;
+  try {
+    await api(accessPath(user.id), { method: 'DELETE' });
+    toast('Access removed.', 'success');
+    await loadAccessView();
+  } catch (err) { toast(err.message, 'error'); }
 });
 
 let accessSearchTimer = null;
 let accessSearchSeq = 0;
+let accessFound = [];
 
 async function runAccessSearch(q) {
   const box = byId('access-search-results');
   const body = byId('access-view-body');
   if (!box || !body) return;
+  const seq = ++accessSearchSeq;
   if (q.length < 2) {
     box.hidden = true;
     box.innerHTML = '';
     return;
   }
-  const seq = ++accessSearchSeq;
   try {
     const view = await api(`/api/access/${body.dataset.scope}/${body.dataset.id}?q=${encodeURIComponent(q)}`, { noCache: true });
     if (seq !== accessSearchSeq) return;
-    box.innerHTML = view.candidates.length
-      ? view.candidates.map((c) => `<button type="button" class="acct-search-item" role="option" data-access-add="${c.id}">
+    accessFound = view.candidates.slice(0, 5);
+    box.innerHTML = accessFound.length
+      ? accessFound.map((c) => `<button type="button" class="acct-search-item" role="option" data-access-pick="${c.id}">
           ${personCell(c, `@${escapeHtml(c.username)}${c.email ? ` &middot; ${escapeHtml(c.email)}` : ''}`)}
-          <span class="acct-search-add">Add</span>
+          <span class="acct-search-add">Choose</span>
         </button>`).join('')
       : '<p class="acct-search-empty">No matching person without access to this app.</p>';
-    box.hidden = false;
   } catch (err) {
     box.innerHTML = `<p class="acct-search-empty">${escapeHtml(err.message)}</p>`;
-    box.hidden = false;
   }
+  box.hidden = false;
 }
 
-byId('access-view-body')?.addEventListener('input', (e) => {
+byId('access-edit-body')?.addEventListener('input', (e) => {
   if (e.target.id !== 'access-search') return;
   clearTimeout(accessSearchTimer);
   const q = e.target.value.trim();
   accessSearchTimer = setTimeout(() => void runAccessSearch(q), 250);
 });
 
-byId('access-view-body')?.addEventListener('keydown', (e) => {
-  if (e.target.id === 'access-search' && e.key === 'Escape') {
-    e.target.value = '';
-    void runAccessSearch('');
+byId('access-edit-body')?.addEventListener('click', (e) => {
+  if (e.target.closest('[data-access-other]')) {
+    openAccessEdit(null);
+    return;
   }
-});
-
-byId('access-view-body')?.addEventListener('change', async (e) => {
-  const t = e.target;
-  if (!t.matches('[data-access-user]')) return;
-  const id = Number(t.getAttribute('data-access-user'));
-  const powers = Array.from(document.querySelectorAll(`[data-access-user="${id}"]:checked`)).map((c) => c.value);
-  try {
-    await api(accessPath(id), { method: 'PUT', body: { powers } });
-    toast('Saved.', 'success', 1500);
-    await loadAccessView();
-  } catch (err) {
-    t.checked = !t.checked;
-    toast(err.message, 'error');
-  }
+  const pick = e.target.closest('[data-access-pick]');
+  if (!pick) return;
+  const user = accessFound.find((c) => c.id === Number(pick.getAttribute('data-access-pick')));
+  if (!user) return;
+  accessEdit.user = user;
+  byId('access-pick').innerHTML = `<div class="person-picked">${personCell(user, `@${escapeHtml(user.username)}`)}<button type="button" class="btn btn-secondary btn-sm" data-access-other>Change</button></div>`;
 });
 
 // ============================================================================
@@ -1572,6 +1602,7 @@ export function loadAccountsView(view) {
 
 /** Sends people away from admin views they may not open (deep links, revoked powers). */
 export function guardView(view) {
+  if (view === 'admin') return firstAdminView() ? view : 'overview';
   if (isAdminView(view) && !adminViewAllowed(view)) return 'overview';
   if (view === 'access' && !canManageCurrentAppAccess()) return 'deployments';
   return view;

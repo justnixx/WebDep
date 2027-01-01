@@ -3,11 +3,6 @@
 [hidden] { display: none !important; }
 
 /* Sidebar groups: normal panel vs admin panel */
-.nav-group { display: flex; flex-direction: column; gap: 2px; }
-.nav-group-account { padding-bottom: 8px; border-bottom: 1px solid var(--border-subtle); }
-.nav-group-account:not(:has(.nav-item:not([hidden]))) { display: none; }
-.nav-item-admin-entry { border: 1px solid var(--border-subtle); }
-.nav-item-back { color: var(--text-muted); }
 .nav-badge.nav-badge-alert { background: var(--danger-bg); color: var(--danger-light); }
 
 /* Sign-in page additions */
@@ -65,10 +60,6 @@
 .badge-pro { background: var(--accent-glow); color: var(--accent-light); border: 1px solid var(--accent-border); }
 
 /* User editor */
-.acct-editor-section { margin-top: 18px; }
-.acct-editor-section:first-child { margin-top: 0; }
-.acct-editor-heading { font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--text-muted); margin: 0 0 8px; }
-.acct-editor-note { font-size: 12px; color: var(--text-dim); margin: -2px 0 10px; line-height: 1.45; }
 .acct-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
 .acct-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-normal); cursor: pointer; }
 .acct-check input { accent-color: var(--accent); width: 15px; height: 15px; flex-shrink: 0; }
@@ -92,15 +83,6 @@
 .acct-search-item .acct-person { flex: 1; }
 .acct-search-add { font-size: 12px; color: var(--accent-light); font-weight: 500; }
 .acct-search-empty { margin: 0; padding: 12px 14px; font-size: 12.5px; color: var(--text-dim); }
-.acct-access-list { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-card); }
-.acct-access-item { border-bottom: 1px solid var(--border-subtle); }
-.acct-access-item:last-child { border-bottom: 0; }
-.acct-access-head { display: flex; align-items: center; gap: 12px; padding: 11px 14px; cursor: pointer; }
-.acct-access-head:hover { background: var(--bg-card-hover); }
-.acct-access-head .acct-person { flex: 1; }
-.acct-access-body { padding: 4px 14px 14px 56px; }
-.acct-chevron { color: var(--text-dim); transition: transform var(--transition-fast); }
-.acct-access-item.is-open .acct-chevron { transform: rotate(180deg); }
 
 /* My account: access summary */
 .acct-myaccess .acct-scope { padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
@@ -119,7 +101,7 @@
 
 @media (max-width: 640px) {
   .acct-grid-2 { grid-template-columns: 1fr; }
-  .acct-access-body, .acct-app-row-body { padding-left: 14px; }
+  .acct-app-row-body { padding-left: 14px; }
   #users-search-input, #admin-audit-search { width: 100% !important; }
 }
 
@@ -247,7 +229,6 @@
 .ipx-fw.is-failed { background: var(--danger-bg); color: var(--danger-light); border: 1px solid var(--danger-border); }
 
 /* Account rules (Platform Settings) */
-.acct-policy { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
 
 /* Maintenance card */
 

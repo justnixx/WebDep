@@ -1,4 +1,4 @@
-//! Admin Panel > Move Apps: moving a database to another node.
+//! Admin > Move Apps: moving a database to another node.
 //!
 //! Routes (admins only):
 //! - `POST /api/databases/:id/move`         `{ nodeId }` start moving the database
@@ -54,7 +54,7 @@ pub(crate) fn any_moving() -> bool {
     MOVES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.values().any(|s| s.state == "running"))
 }
 
-fn is_moving(id: i64) -> bool {
+pub(crate) fn is_moving(id: i64) -> bool {
     get_status(id).is_some_and(|s| s.state == "running")
 }
 
