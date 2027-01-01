@@ -17,6 +17,7 @@ import {
   getSelectedDatabase,
 } from './state.js';
 import { api, toast } from './api.js';
+import { renderThemePicker } from './themes.js';
 import {
   APP_POWER_CATALOG,
   PANEL_ACCOUNT_POWERS,
@@ -120,6 +121,11 @@ document.querySelector('[data-admin-exit]')?.addEventListener('click', () => nav
 byId('user-profile-snippet')?.addEventListener('click', () => nav('account'));
 byId('user-profile-snippet')?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); nav('account'); }
+});
+
+byId('header-theme-btn')?.addEventListener('click', () => {
+  nav('account');
+  requestAnimationFrame(() => byId('account-theme-card')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
 });
 
 async function refreshRequestBadge() {
@@ -641,6 +647,7 @@ function loadAccountView() {
   text('account-meta-since', u.created_at ? formatDate(u.created_at) : '-');
   window.renderSecurityStatusSummary?.();
   window.loadPasskeysList?.().catch(() => {});
+  renderThemePicker();
   renderMyAccess();
   void loadMySessions();
   window.loadMyGitConnections?.();

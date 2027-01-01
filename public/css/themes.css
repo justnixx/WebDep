@@ -1,5 +1,5 @@
 /**
- * WebDep Predefined Platform Themes (10 Curated Presets)
+ * WebDep Predefined Platform Themes (17 Curated Presets)
  * Applied via html[data-theme="<id>"] for instant, zero-flicker styling across the app shell & login screen.
  */
 
@@ -756,42 +756,170 @@ html[data-theme="soft-linen"] select {
   color-scheme: light;
 }
 
+/* 16. Comic Book — Aged Newsprint, Black Ink & Four-Colour Print (component styling: theme-comic.css) */
+html[data-theme="comic-book"] {
+  color-scheme: light;
+  --bg-canvas: #f2e6c9;
+  --bg-sidebar: #ffd21f;
+  --bg-header: #fff8e6;
+  --bg-card: #fffaf0;
+  --bg-card-hover: #fff0bf;
+  --bg-card-elevated: #ffffff;
+  --bg-alt: #fbf1d9;
+  --bg-input: #ffffff;
+  --bg-terminal: #fffdf7;
+
+  --border-subtle: rgba(23, 18, 15, 0.24);
+  --border-color: rgba(23, 18, 15, 0.24);
+  --border-medium: #17120f;
+  --border-focus: #1557c0;
+
+  --accent: #1557c0;
+  --accent-light: #10489f;
+  --accent-hover: #0e3f8f;
+  --accent-glow: #d5e6ff;
+  --accent-border: #17120f;
+  --accent-selection: rgba(255, 210, 31, 0.75);
+
+  --success: #1a8f45;
+  --success-light: #0f6a30;
+  --success-bg: #d3f2d6;
+  --success-border: #17120f;
+
+  --warning: #ef8a00;
+  --warning-light: #8a3f00;
+  --warning-bg: #ffe3ad;
+  --warning-border: #17120f;
+
+  --danger: #d81e26;
+  --danger-fill: #c4161e;
+  --danger-light: #a80f17;
+  --danger-bg: #ffd9d3;
+  --danger-border: #17120f;
+
+  --info: #1557c0;
+  --info-bg: #d5e6ff;
+  --info-light: #10489f;
+  --info-border: #17120f;
+
+  --text-main: #17120f;
+  --text-normal: #332a23;
+  --text-muted: #3d322a;
+  --text-dim: #54473b;
+  --text-inverse: #ffffff;
+
+  --ink-1: rgba(255, 210, 31, 0.16);
+  --ink-2: rgba(23, 18, 15, 0.05);
+  --ink-3: rgba(23, 18, 15, 0.08);
+  --ink-4: rgba(23, 18, 15, 0.12);
+  --ink-hover: #17120f;
+  --ink-scroll: rgba(23, 18, 15, 0.55);
+  --btn-primary-hover: #0e3f8f;
+  --btn-secondary-hover-text: #17120f;
+  --scrim-backdrop: rgba(23, 18, 15, 0.62);
+  --scrim-surface: rgba(255, 250, 240, 0.96);
+  --autofill-bg: #fff6d6;
+
+  --font-sans: "Comic Neue", "Comic Sans MS", "Chalkboard SE", -apple-system, "Segoe UI", sans-serif;
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-xl: 5px;
+}
+
+/* 17. Mission Control — Enamel Faceplates, Black Screens & Indicator Lamps (component styling: theme-mission.css) */
+html[data-theme="mission-control"] {
+  color-scheme: dark;
+  --bg-canvas: #161c1a;
+  --bg-sidebar: #33423d;
+  --bg-header: #28332f;
+  --bg-card: #2b3733;
+  --bg-card-hover: #34423d;
+  --bg-card-elevated: #34423d;
+  --bg-alt: #1f2825;
+  --bg-input: #0b100e;
+  --bg-terminal: #080c0a;
+
+  --border-subtle: rgba(226, 236, 230, 0.13);
+  --border-color: rgba(226, 236, 230, 0.13);
+  --border-medium: rgba(226, 236, 230, 0.28);
+  --border-focus: #7cc7e8;
+
+  --accent: #7cc7e8;
+  --accent-light: #9fd8f1;
+  --accent-hover: #a5dcf3;
+  --accent-glow: rgba(124, 199, 232, 0.16);
+  --accent-border: rgba(124, 199, 232, 0.45);
+  --accent-selection: rgba(124, 199, 232, 0.35);
+
+  --success: #5fd08a;
+  --success-light: #7fdca2;
+  --success-bg: rgba(95, 208, 138, 0.14);
+  --success-border: rgba(95, 208, 138, 0.42);
+
+  --warning: #f2b632;
+  --warning-light: #f6c75c;
+  --warning-bg: rgba(242, 182, 50, 0.14);
+  --warning-border: rgba(242, 182, 50, 0.45);
+
+  --danger: #f2554a;
+  --danger-fill: #c2332a;
+  --danger-light: #ff9489;
+  --danger-bg: rgba(242, 85, 74, 0.16);
+  --danger-border: rgba(242, 85, 74, 0.5);
+
+  --info: #7cc7e8;
+  --info-bg: rgba(124, 199, 232, 0.14);
+  --info-light: #9fd8f1;
+  --info-border: rgba(124, 199, 232, 0.45);
+
+  --text-main: #f4ead0;
+  --text-normal: #d3d6c8;
+  --text-muted: #bcc6bd;
+  --text-dim: #a2afa7;
+  --text-inverse: #0b1216;
+
+  --ink-1: rgba(226, 236, 230, 0.03);
+  --ink-2: rgba(226, 236, 230, 0.05);
+  --ink-3: rgba(226, 236, 230, 0.08);
+  --ink-4: rgba(226, 236, 230, 0.12);
+  --ink-hover: rgba(226, 236, 230, 0.42);
+  --ink-scroll: rgba(226, 236, 230, 0.24);
+  --btn-primary-hover: #a5dcf3;
+  --btn-secondary-hover-text: #fff8e4;
+  --scrim-backdrop: rgba(5, 8, 7, 0.78);
+  --scrim-surface: rgba(22, 28, 26, 0.95);
+  --autofill-bg: #121a17;
+
+  --font-sans: "B612", -apple-system, "Segoe UI", sans-serif;
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+}
+
 /* ==========================================================================
    Settings Theme Picker Grid
    ========================================================================== */
 .theme-picker-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-}
-
-@media (max-width: 1120px) {
-  .theme-picker-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 720px) {
-  .theme-picker-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  grid-template-columns: repeat(auto-fill, minmax(min(164px, 46%), 1fr));
+  gap: 12px;
 }
 
 .theme-swatch-card {
-  position: relative;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 44px;
-  padding: 0 12px;
+  flex-direction: column;
+  padding: 6px;
   border-radius: var(--radius-md);
   background: var(--bg-alt);
   border: 1px solid var(--border-subtle);
   cursor: pointer;
   text-align: left;
   font-family: inherit;
-  color: var(--text-main);
-  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .theme-swatch-card:hover {
@@ -805,50 +933,26 @@ html[data-theme="soft-linen"] select {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-.theme-swatch-dot {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(128, 128, 128, 0.34);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
-}
-
-.theme-swatch-dot-accent {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-.theme-swatch-label {
+/* A small picture of the panel in that theme: sidebar, title, one card with a button. */
+.theme-thumb {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-}
-
-.theme-swatch-name {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-main);
-  white-space: nowrap;
+  height: 64px;
+  border-radius: calc(var(--radius-md) - 2px);
   overflow: hidden;
-  text-overflow: ellipsis;
+  border: 1px solid rgba(128, 128, 128, 0.3);
 }
+.theme-thumb-side { width: 24%; flex-shrink: 0; }
+.theme-thumb-main { flex: 1; display: flex; flex-direction: column; gap: 7px; padding: 9px; }
+.theme-thumb-title { width: 46%; height: 4px; border-radius: 2px; opacity: 0.85; }
+.theme-thumb-card { flex: 1; display: flex; align-items: flex-end; justify-content: flex-end; padding: 5px; border-radius: 3px; }
+.theme-thumb-card > span { width: 24px; height: 8px; border-radius: 2px; }
 
-.theme-swatch-tag {
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--text-dim);
-  padding: 1px 5px;
-  border-radius: 4px;
-  border: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
+.theme-swatch-label { display: flex; align-items: center; gap: 6px; padding: 8px 4px 3px; }
+.theme-swatch-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.theme-swatch-name,
+.theme-swatch-kind { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.theme-swatch-name { font-size: 12.5px; font-weight: 500; color: var(--text-main); }
+.theme-swatch-kind { font-size: 11.5px; color: var(--text-muted); }
 
 .theme-swatch-check {
   display: inline-flex;

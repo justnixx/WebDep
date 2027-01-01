@@ -305,6 +305,8 @@ const ALLOWED_THEME_IDS: &[&str] = &[
     "harbor-slate",
     "cocoa-ember",
     "soft-linen",
+    "comic-book",
+    "mission-control",
 ];
 
 pub(crate) fn normalize_theme_id(raw: &str) -> &'static str {
@@ -582,7 +584,7 @@ mod tests {
 
     #[test]
     fn test_normalize_theme_id_and_asset_parity() {
-        assert_eq!(ALLOWED_THEME_IDS.len(), 15);
+        assert_eq!(ALLOWED_THEME_IDS.len(), 17);
         assert_eq!(normalize_theme_id("nordic-frost"), "nordic-frost");
         assert_eq!(normalize_theme_id(" DAYLIGHT-CRISP "), "daylight-crisp");
         assert_eq!(normalize_theme_id("unknown-theme"), "midnight-ink");

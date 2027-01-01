@@ -18,7 +18,7 @@ import {
 } from './state.js';
 import { api, toast } from './api.js';
 import { hasPower } from './auth.js';
-import { renderThemePicker, applyTheme, THEME_STORAGE_KEY } from './themes.js';
+import { renderThemePicker, setPanelTheme } from './themes.js';
 
 // Re-export submodules so consumers importing from './settings.js' have full API parity
 export * from './settings_caddy.js';
@@ -147,6 +147,8 @@ export async function loadSettingsView() {
   const clearCacheBtn = document.getElementById('clear-cache-btn');
 
   if (globalCard) globalCard.style.display = canSettings ? '' : 'none';
+  const themeCard = document.getElementById('settings-theme-card');
+  if (themeCard) themeCard.style.display = canSettings ? '' : 'none';
   if (panelCard) panelCard.style.display = (canSettings || canSystem) ? '' : 'none';
   if (restartBtn) restartBtn.style.display = canSystem ? '' : 'none';
   if (clearCacheBtn) clearCacheBtn.style.display = canSettings ? '' : 'none';
@@ -160,16 +162,7 @@ export async function loadSettingsView() {
   try {
     if (canSettings) {
       const s = await api('/api/settings');
-      if (s.panel_theme) {
-        state.platformTheme = s.panel_theme;
-        let hasLocalTheme = false;
-        try { hasLocalTheme = Boolean(localStorage.getItem(THEME_STORAGE_KEY)); } catch (_) {}
-        if (!hasLocalTheme) {
-          applyTheme(s.panel_theme, true);
-        } else {
-          renderThemePicker();
-        }
-      }
+      if (s.panel_theme) setPanelTheme(s.panel_theme);
       const freeMb = document.getElementById('setting-min-free-mb');
       if (freeMb) freeMb.value = s.min_free_mb || 500;
       const defRet = document.getElementById('setting-default-retention');

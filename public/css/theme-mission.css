@@ -1,0 +1,314 @@
+/**
+ * Mission Control theme: component layer. Colours live in themes.css ("mission-control"); this file
+ * builds the hardware: enamel faceplates held by screws, black instrument screens, push-buttons that
+ * light up, segmented meters and indicator lamps.
+ *
+ * Lamp colours follow cockpit convention: cyan selected, green normal, amber caution, red warning.
+ */
+@font-face { font-family: "B612"; src: url("/vendor/fonts/b612-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "B612"; src: url("/vendor/fonts/b612-latin-700-normal.woff2") format("woff2"); font-weight: 500 700; font-display: swap; }
+
+html[data-theme="mission-control"] {
+  --mc-screen: #080c0a;
+  --mc-edge: #090d0b;
+  --mc-screw: url("/img/mission/screw.svg");
+  /* A raised plate: light catches the top edge, the bottom edge falls into shadow. */
+  --mc-plate: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.45), 0 2px 5px rgba(0, 0, 0, 0.5);
+  /* A screen sunk into the plate. */
+  --mc-recess: inset 0 2px 5px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.12);
+  --mc-key: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -2px 0 rgba(0, 0, 0, 0.35), 0 2px 3px rgba(0, 0, 0, 0.5);
+  --mc-segments: repeating-linear-gradient(90deg, transparent 0 5px, var(--mc-screen) 5px 7px);
+}
+/* Matches the weight of the --accent-2 rule in brand.css, which would otherwise win. */
+html[data-theme="mission-control"][data-theme] { --accent-2: var(--accent); }
+
+/* ---------- Console body ---------- */
+html[data-theme="mission-control"] .main-wrapper {
+  background: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.014) 0 1px, transparent 1px 3px), var(--bg-canvas);
+}
+html[data-theme="mission-control"] .sidebar,
+html[data-theme="mission-control"] .top-header {
+  border-color: var(--mc-edge);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+html[data-theme="mission-control"] .brand { border-bottom: 1px solid var(--mc-edge); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.1); }
+html[data-theme="mission-control"] .brand-name { font-size: 17px; font-weight: 700; letter-spacing: 0.02em; }
+html[data-theme="mission-control"] .sidebar-footer { border-top-color: var(--mc-edge); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+html[data-theme="mission-control"] .nav-section-title { color: var(--text-muted); }
+
+/* ---------- Navigation: a column of annunciator keys ---------- */
+html[data-theme="mission-control"] .nav-item { border: 1px solid transparent; color: var(--text-normal); }
+html[data-theme="mission-control"] .nav-item svg { opacity: 0.9; }
+html[data-theme="mission-control"] .nav-item:hover { background: rgba(0, 0, 0, 0.2); color: var(--text-main); }
+html[data-theme="mission-control"] .nav-item.active {
+  background: var(--mc-screen) !important;
+  border-color: var(--mc-edge);
+  box-shadow: var(--mc-recess);
+  color: var(--accent-light) !important;
+}
+html[data-theme="mission-control"] .nav-item.active::before {
+  left: 5px;
+  top: 9px;
+  bottom: 9px;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+html[data-theme="mission-control"] .nav-badge,
+html[data-theme="mission-control"] .nav-item.active .nav-badge,
+html[data-theme="mission-control"] .nav-badge.nav-badge-alert {
+  min-width: 24px;
+  text-align: center;
+  background: var(--mc-screen);
+  box-shadow: var(--mc-recess);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+}
+html[data-theme="mission-control"] .nav-badge.nav-badge-alert { color: var(--danger-light); }
+html[data-theme="mission-control"] .nav-item-admin-entry { background: var(--bg-card-hover); border-color: var(--mc-edge); box-shadow: var(--mc-key); }
+html[data-theme="mission-control"] .user-avatar,
+html[data-theme="mission-control"] .acct-avatar { border-radius: var(--radius-sm); background: var(--mc-screen); border: 1px solid var(--mc-edge); box-shadow: var(--mc-recess); color: var(--text-main); }
+
+/* ---------- Header ---------- */
+html[data-theme="mission-control"] .crumb-section,
+html[data-theme="mission-control"] .server-pill {
+  padding: 5px 12px;
+  background: var(--mc-screen);
+  border: 1px solid var(--mc-edge);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--mc-recess);
+}
+html[data-theme="mission-control"] .server-pill { color: var(--success-light); }
+html[data-theme="mission-control"] .server-pill:has(.status-dot.offline) { background: var(--danger-fill); color: #ffffff; }
+
+/* ---------- Lamps ---------- */
+html[data-theme="mission-control"] .status-dot { width: 9px; height: 9px; background: #46534d; box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35), 0 0 0 1px var(--mc-edge); }
+html[data-theme="mission-control"] .status-dot.online,
+html[data-theme="mission-control"] .server-pill:has(.status-dot.online) .status-dot { background: var(--success); box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.6), 0 0 0 1px var(--mc-edge), 0 0 8px var(--success); }
+html[data-theme="mission-control"] .status-dot.offline { background: var(--danger); box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.5), 0 0 0 1px var(--mc-edge), 0 0 8px var(--danger); }
+html[data-theme="mission-control"] .status-dot.maintenance,
+html[data-theme="mission-control"] .status-dot.building { background: var(--warning); box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.6), 0 0 0 1px var(--mc-edge), 0 0 8px var(--warning); }
+
+/* ---------- Faceplates ---------- */
+html[data-theme="mission-control"] .card,
+html[data-theme="mission-control"] .stat-card,
+html[data-theme="mission-control"] .project-card,
+html[data-theme="mission-control"] .node-card,
+html[data-theme="mission-control"] .ws-banner,
+html[data-theme="mission-control"] .log-console-wrapper,
+html[data-theme="mission-control"] .file-explorer-card,
+html[data-theme="mission-control"] .uptime-list,
+html[data-theme="mission-control"] .acct-table-wrap,
+html[data-theme="mission-control"] .acct-access-list,
+html[data-theme="mission-control"] .overview-inspect-topbar,
+html[data-theme="mission-control"] .modal-container {
+  border-color: var(--mc-edge);
+  box-shadow: var(--mc-plate);
+}
+html[data-theme="mission-control"] .stat-card,
+html[data-theme="mission-control"] .project-card,
+html[data-theme="mission-control"] .node-card,
+html[data-theme="mission-control"] .app-usage-card,
+html[data-theme="mission-control"] .login-card {
+  background:
+    var(--mc-screw) left 5px top 5px / 9px no-repeat,
+    var(--mc-screw) right 5px top 5px / 9px no-repeat,
+    var(--mc-screw) left 5px bottom 5px / 9px no-repeat,
+    var(--mc-screw) right 5px bottom 5px / 9px no-repeat,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 45%),
+    var(--bg-card);
+}
+html[data-theme="mission-control"] .project-card.website-card:hover,
+html[data-theme="mission-control"] .project-card.service-card:hover,
+html[data-theme="mission-control"] .project-card.database-card:hover { background-color: var(--bg-card-hover); border-color: var(--accent-border); }
+html[data-theme="mission-control"] .card-header,
+html[data-theme="mission-control"] .modal-header,
+html[data-theme="mission-control"] .log-toolbar {
+  background:
+    var(--mc-screw) left 5px center / 9px no-repeat,
+    var(--mc-screw) right 5px center / 9px no-repeat,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent),
+    var(--bg-card-hover);
+  border-bottom-color: var(--mc-edge);
+}
+html[data-theme="mission-control"] .card-header,
+html[data-theme="mission-control"] .modal-header { padding-left: 26px; padding-right: 26px; }
+html[data-theme="mission-control"] .project-card-actions { border-top-color: var(--mc-edge); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07); }
+html[data-theme="mission-control"] .modal-footer { background: var(--bg-alt); border-top-color: var(--mc-edge); }
+
+/* ---------- Readouts: everything measured sits on black glass ---------- */
+html[data-theme="mission-control"] .stat-value,
+html[data-theme="mission-control"] .app-usage-value {
+  padding: 5px 10px;
+  background: var(--mc-screen);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--mc-recess);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 10px rgba(244, 234, 208, 0.35);
+}
+html[data-theme="mission-control"] .app-usage-value { align-self: stretch; }
+html[data-theme="mission-control"] .resource-summary-bar { background: var(--mc-screen); border-bottom-color: var(--mc-edge); box-shadow: var(--mc-recess); }
+html[data-theme="mission-control"] .res-summary-val { font-size: 12.5px; }
+html[data-theme="mission-control"] .app-usage-net-chart {
+  background:
+    repeating-linear-gradient(90deg, rgba(124, 199, 232, 0.1) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(0deg, rgba(124, 199, 232, 0.1) 0 1px, transparent 1px 14px),
+    var(--mc-screen);
+  border-color: var(--mc-edge);
+  box-shadow: var(--mc-recess);
+}
+html[data-theme="mission-control"] .app-net-svg [stroke="#4cc38a"] { stroke: var(--success); }
+html[data-theme="mission-control"] .app-net-svg [stroke="#4f8ef7"] { stroke: var(--accent); }
+html[data-theme="mission-control"] .app-net-pill.net-out { border-color: var(--accent-border); }
+html[data-theme="mission-control"] .app-net-totals,
+html[data-theme="mission-control"] .app-net-pill,
+html[data-theme="mission-control"] .res-metric-head { font-size: 11px; }
+
+/* Segmented meters */
+html[data-theme="mission-control"] .progress-bar,
+html[data-theme="mission-control"] .app-usage-meter,
+html[data-theme="mission-control"] .res-mini-bar,
+html[data-theme="mission-control"] .shift-progress-track {
+  height: 10px !important;
+  padding: 2px;
+  background: var(--mc-screen);
+  border-radius: 2px;
+  box-shadow: var(--mc-recess);
+}
+html[data-theme="mission-control"] .progress-fill,
+html[data-theme="mission-control"] .app-usage-meter-fill,
+html[data-theme="mission-control"] .res-mini-fill,
+html[data-theme="mission-control"] .shift-progress-fill { border-radius: 0; background-image: var(--mc-segments) !important; }
+html[data-theme="mission-control"] .progress-fill:not(.green):not(.amber):not(.rose) { background-color: var(--accent); }
+
+/* ---------- Push-buttons ---------- */
+html[data-theme="mission-control"] .btn,
+html[data-theme="mission-control"] .page-btn,
+html[data-theme="mission-control"] .preset-chip,
+html[data-theme="mission-control"] .env-visibility-btn {
+  border-color: var(--mc-edge) !important;
+  box-shadow: var(--mc-key);
+}
+html[data-theme="mission-control"] .btn { transition: background-color var(--transition-fast), color var(--transition-fast), box-shadow 0.08s, translate 0.08s; }
+html[data-theme="mission-control"] .btn:active:not(:disabled) { translate: 0 1px; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55); }
+html[data-theme="mission-control"] .btn-secondary,
+html[data-theme="mission-control"] .preset-chip,
+html[data-theme="mission-control"] .page-btn { background: #43534d; color: var(--text-main); }
+html[data-theme="mission-control"] .btn-secondary:hover,
+html[data-theme="mission-control"] .preset-chip:hover,
+html[data-theme="mission-control"] .page-btn:hover:not(:disabled) { background: #50625b; }
+html[data-theme="mission-control"] .btn-primary,
+html[data-theme="mission-control"] .project-card .btn-primary,
+html[data-theme="mission-control"] .table .btn-primary,
+html[data-theme="mission-control"] .ws-btn-deploy {
+  background: linear-gradient(180deg, #a9def4, #6dbbdf) !important;
+  color: var(--text-inverse) !important;
+  font-weight: 700;
+}
+html[data-theme="mission-control"] .btn-primary:hover:not(:disabled),
+html[data-theme="mission-control"] .ws-btn-deploy:hover:not(:disabled) { background: linear-gradient(180deg, #c4eafa, #86cbea) !important; box-shadow: var(--mc-key), 0 0 14px rgba(124, 199, 232, 0.45); }
+html[data-theme="mission-control"] .btn-success { background: #24513a; color: #b9f2cd; }
+html[data-theme="mission-control"] .btn-success:hover { background: var(--success); color: var(--text-inverse); }
+/* Destructive controls carry the guarded-switch hazard edge. */
+html[data-theme="mission-control"] .btn-danger,
+html[data-theme="mission-control"] .ws-btn-delete {
+  background:
+    repeating-linear-gradient(135deg, #f2b632 0 5px, #14110a 5px 10px) left bottom / 100% 4px no-repeat,
+    #5a2521 !important;
+  color: #ffd5d0 !important;
+}
+html[data-theme="mission-control"] .btn-danger:hover:not(:disabled),
+html[data-theme="mission-control"] .ws-btn-delete:hover:not(:disabled) {
+  background:
+    repeating-linear-gradient(135deg, #f2b632 0 5px, #14110a 5px 10px) left bottom / 100% 4px no-repeat,
+    var(--danger-fill) !important;
+}
+html[data-theme="mission-control"] .ws-btn-start { background: #24513a !important; color: #b9f2cd !important; }
+html[data-theme="mission-control"] .ws-btn-stop { background: #5a2521 !important; color: #ffd5d0 !important; }
+html[data-theme="mission-control"] .ws-btn-restart,
+html[data-theme="mission-control"] .ws-btn-maint.is-on { background: #5b4512 !important; color: #ffe2a0 !important; }
+html[data-theme="mission-control"] .ws-btn-maint:not(.is-on):not(:hover),
+html[data-theme="mission-control"] .ws-btn-domains,
+html[data-theme="mission-control"] .ws-btn-settings { background: #43534d !important; color: var(--text-main) !important; }
+
+/* ---------- Selector switches: the chosen position lights ---------- */
+html[data-theme="mission-control"] .filter-pills,
+html[data-theme="mission-control"] .modal-tabs { background: var(--mc-screen); border-color: var(--mc-edge); box-shadow: var(--mc-recess); }
+html[data-theme="mission-control"] .filter-pills .pill.active,
+html[data-theme="mission-control"] .modal-tab-btn.active,
+html[data-theme="mission-control"] .ws-tab-item.active,
+html[data-theme="mission-control"] .page-btn.active,
+html[data-theme="mission-control"] .preset-chip.active,
+html[data-theme="mission-control"] .btn-secondary.active,
+html[data-theme="mission-control"] .btn-secondary[aria-pressed="true"] {
+  background: #1d4152;
+  color: #c9ecfa;
+  box-shadow: inset 0 -2px 0 var(--accent), inset 0 0 12px rgba(124, 199, 232, 0.25);
+}
+html[data-theme="mission-control"] .ws-tabs-bar,
+html[data-theme="mission-control"] .cmdk { background: var(--bg-card); border-color: var(--mc-edge); }
+html[data-theme="mission-control"] .header-search,
+html[data-theme="mission-control"] .cmdk-input { background: var(--mc-screen); border-color: var(--mc-edge); box-shadow: var(--mc-recess); }
+html[data-theme="mission-control"] .cmdk-item[aria-selected="true"] { background: #1d4152; box-shadow: inset 3px 0 0 var(--accent); }
+html[data-theme="mission-control"] .ws-tab-item { padding: 8px 9px; }
+html[data-theme="mission-control"] .ws-tab-item.active { border-color: var(--mc-edge); }
+
+/* ---------- Badges, tables, forms ---------- */
+html[data-theme="mission-control"] .badge { font-weight: 700; }
+html[data-theme="mission-control"] .badge-neutral { background: var(--mc-screen); border-color: var(--mc-edge); }
+html[data-theme="mission-control"] .table th { color: var(--text-muted); border-bottom-color: var(--mc-edge); background: var(--bg-alt); }
+html[data-theme="mission-control"] .form-control { border-color: var(--mc-edge); box-shadow: var(--mc-recess); }
+html[data-theme="mission-control"] .form-control:hover { border-color: var(--border-medium); }
+html[data-theme="mission-control"] .form-control:focus { border-color: var(--accent); box-shadow: var(--mc-recess), 0 0 10px rgba(124, 199, 232, 0.3); }
+html[data-theme="mission-control"] .modules-tile,
+html[data-theme="mission-control"] .theme-swatch-card,
+html[data-theme="mission-control"] .game-card { background: var(--bg-card-hover); border-color: var(--mc-edge); box-shadow: var(--mc-key); }
+html[data-theme="mission-control"] .theme-swatch-card.active { background: #1d4152; box-shadow: inset 0 -2px 0 var(--accent), inset 0 0 12px rgba(124, 199, 232, 0.25); }
+
+/* Uptime history: one lamp per check */
+html[data-theme="mission-control"] .uptime-bar { padding: 3px; background: var(--mc-screen); border-radius: 2px; box-shadow: var(--mc-recess); }
+html[data-theme="mission-control"] .uptime-slot { border-radius: 1px; background: #26302c; }
+html[data-theme="mission-control"] .uptime-slot.is-up { background: var(--success); }
+html[data-theme="mission-control"] .uptime-slot.is-partial { background: var(--warning); }
+html[data-theme="mission-control"] .uptime-slot.is-down { background: var(--danger); }
+html[data-theme="mission-control"] .uptime-state-down { color: var(--danger-light); }
+
+/* Deployment stages */
+html[data-theme="mission-control"] .water-node-vial { background: var(--mc-screen); border-color: #55655e; box-shadow: var(--mc-recess); }
+html[data-theme="mission-control"] .water-node-vial.active { border-color: var(--warning); background: #5b4512; }
+html[data-theme="mission-control"] .water-node-vial.completed { border-color: var(--success); background: #24513a; }
+html[data-theme="mission-control"] .water-node-vial.failed { border-color: var(--danger); background: #5a2521; }
+
+/* ---------- Dialogs and notifications ---------- */
+html[data-theme="mission-control"] .toast { border-width: 1px 1px 1px 6px; border-top-color: var(--mc-edge); border-right-color: var(--mc-edge); border-bottom-color: var(--mc-edge); box-shadow: var(--mc-plate), 0 10px 24px rgba(0, 0, 0, 0.5); }
+html[data-theme="mission-control"] .modal-container:not(.is-embedded) { box-shadow: var(--mc-plate), 0 24px 60px rgba(0, 0, 0, 0.7); }
+
+/* ---------- Sign-in: the big board ---------- */
+html[data-theme="mission-control"] #login-view { background: #0a100e; }
+html[data-theme="mission-control"] .login-dot-grid {
+  background: url("/img/mission/ground-track.svg") center / cover no-repeat;
+  opacity: 0.75;
+  /* Fades behind the greeting and the sign-in plate, so no line crosses the text. */
+  -webkit-mask-image: radial-gradient(ellipse 420px 340px at center, transparent 55%, #000 100%);
+  mask-image: radial-gradient(ellipse 420px 340px at center, transparent 55%, #000 100%);
+}
+html[data-theme="mission-control"] .login-glow-top { display: none; }
+html[data-theme="mission-control"] .btn-text-action,
+html[data-theme="mission-control"] .btn-text-back,
+html[data-theme="mission-control"] .login-intro-skip { font-family: inherit; }
+html[data-theme="mission-control"] .login-card { padding: 36px; border-color: var(--mc-edge); box-shadow: var(--mc-plate), 0 30px 70px rgba(0, 0, 0, 0.75); }
+html[data-theme="mission-control"] .login-card-header { border-bottom-color: var(--mc-edge); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.09); }
+html[data-theme="mission-control"] .login-greeting-display { letter-spacing: -0.01em; text-shadow: 0 0 26px rgba(244, 234, 208, 0.4); }
+html[data-theme="mission-control"] .login-greeting-eyebrow { letter-spacing: 0.02em; text-transform: none; }
+html[data-theme="mission-control"] .login-intro-progress { height: 10px; padding: 2px; border-radius: 2px; background: var(--mc-screen); border: 1px solid var(--border-medium); }
+html[data-theme="mission-control"] .login-intro-progress-fill { border-radius: 0; background: var(--mc-segments), var(--success); }
+
+/* ---------- Phones and tablets ---------- */
+@media (max-width: 900px) {
+  html[data-theme="mission-control"] .card-header { padding-left: 16px; padding-right: 16px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent), var(--bg-card-hover); }
+  html[data-theme="mission-control"] .mobile-bottom-nav { background: var(--bg-sidebar); border-top-color: var(--mc-edge); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12); }
+  html[data-theme="mission-control"] .mobile-nav-item { color: var(--text-normal); }
+  html[data-theme="mission-control"] .mobile-nav-item.active { background: var(--mc-screen); box-shadow: var(--mc-recess); color: var(--accent-light); }
+  html[data-theme="mission-control"] .mobile-nav-item span { font-size: 9.5px; }
+  html[data-theme="mission-control"] table.tbl-resource-breakdown .res-mini-bar { height: 9px !important; }
+}

@@ -233,6 +233,9 @@ function updateBreadcrumbs() {
   if (!secEl) return;
 
   const isInsideCard = WEBSITE_WORKSPACE_TABS.has(state.currentView);
+  // List pages carry their own title, so the trail only shows where there is somewhere to go back to.
+  const hasTrail = isInsideCard || (state.currentView === 'overview' && Boolean(state.overviewInspectNodeId));
+  document.querySelector('.top-header')?.classList.toggle('has-trail', hasTrail);
   const tabLabels = {
     deployments: 'Overview',
     github: 'GitHub & Commits',
@@ -474,7 +477,22 @@ function renderDatabaseWorkspaceHeader(banner) {
   }
 }
 
+/** Shows the app's section menu only inside an app, and hides menu groups with nothing in them. */
+function syncWorkspaceShell() {
+  const banner = document.getElementById('website-workspace-banner');
+  const inside = Boolean(banner && banner.style.display !== 'none');
+  document.querySelector('.content-area')?.classList.toggle('in-workspace', inside);
+  document.querySelectorAll('#ws-tabs-bar .ws-tab-group').forEach((group) => {
+    group.hidden = ![...group.querySelectorAll('.ws-tab-item')].some((btn) => btn.style.display !== 'none');
+  });
+}
+
 function renderWebsiteWorkspaceHeader() {
+  renderWorkspaceBanner();
+  syncWorkspaceShell();
+}
+
+function renderWorkspaceBanner() {
   const banner = document.getElementById('website-workspace-banner');
   if (!banner) return;
 
