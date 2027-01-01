@@ -277,7 +277,7 @@ Type commands such as `op Steve` or `whitelist add Steve` in the **Logs** tab's 
 
 <img src="docs/images/sandbox.svg" alt="Websites, services and databases each run in their own sandbox and cannot reach each other; one that goes over its disk limit is stopped" width="100%">
 
-On Linux (with WebDep running as root), every website, service and database runs in its own sandbox: it sees only its own folder, runs as an unprivileged user and can't see other processes. Set `WEBDEP_ISOLATE_APPS=0` to turn it off.
+On Linux, where WebDep always runs as root, every website, service and database runs in its own sandbox: it sees only its own folder, runs as an unprivileged user and can't see other processes. Set `WEBDEP_ISOLATE_APPS=0` to turn it off.
 
 You can give each app limits for CPU, memory, disk and number of backups in **Admin Panel › App Configs**. An app that goes over its disk limit is stopped, and its owners are told why.
 
@@ -307,12 +307,6 @@ WebDep reads `.env` from its folder.
 | `WEBDEP_LOG_RELAY` | on | Set `0` to turn off the log relay |
 
 Every setting, the command-line flags and the data folder layout are in the [reference](docs/GUIDE.md#reference).
-
-Running as a non-root user on Ubuntu? Run this once so the panel's database survives SSH logouts:
-
-```bash
-sudo sed -i 's/^#\?RemoveIPC=.*/RemoveIPC=no/' /etc/systemd/logind.conf && sudo systemctl restart systemd-logind
-```
 
 </details>
 

@@ -45,7 +45,7 @@
 - **Resource limits** (set when creating a website, service, or database; changed later by
   admins in **Admin Panel › App Configs**): CPU (100% = one core), memory, disk, and number of
   backups. Empty or 0 means no limit. CPU and memory are enforced with cgroups v2 on Linux
-  (WebDep must run as root, or have write access to `/sys/fs/cgroup`) and with Job Objects on
+  (WebDep runs as root there) and with Job Objects on
   Windows (a hard CPU cap and a memory limit for the app and everything it starts). Where limits
   can't be enforced, the App Configs page says why and the app's log notes it. Disk is a soft
   limit checked every minute on this server: an app over
@@ -159,15 +159,11 @@ Everything lives under `DATA_DIR`.
 | `caddy/`, `mesh/`, `keys/` | Proxy configuration, WireGuard mesh, deploy keys |
 | `node-state.json` | A node's enrolment |
 
-### Running as a non-root user (Ubuntu)
+### WebDep runs as root (Linux)
 
-Ubuntu removes a regular user's shared memory when their last SSH session ends. The control database then refuses connections (`could not open shared memory segment`). Disable this once per server:
+Only root can enforce CPU and memory limits and keep apps apart from each other, so `install.sh` and `start.sh` always run WebDep as root. Apps themselves run as an unprivileged user, and databases as `postgres`.
 
-```bash
-sudo sed -i 's/^#\?RemoveIPC=.*/RemoveIPC=no/' /etc/systemd/logind.conf && sudo systemctl restart systemd-logind
-```
-
-If it already happened: run `sudo systemctl stop webdep-core`, stop the stale database with `pg_ctl -D data/control-pg/pgdata -m fast stop` as the service user, then start WebDep again. Services running as `root` are not affected.
+Before this, an install made with `sudo` ran as the user who typed it, and the panel said that limits are not enforced and app isolation cannot be used. Take a snapshot of the server, then run the install command again (or `sudo ./start.sh --update`) from an SSH session. It stops the apps and databases, gives the files to root and starts everything again. If a database does not stop within 90 seconds, nothing is changed. An update from inside the panel cannot make this switch.
 
 ### Practise with three processes on one Windows PC
 
