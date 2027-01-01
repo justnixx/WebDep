@@ -4,7 +4,7 @@
  */
 
 /* ---------- Colour tiles: an element with --tone gets its tints from here ---------- */
-.tone-icon, .tile, .app-card, .setting-card, .modules-tile, .module-versions-window, .ws-hero, .ws-tabs-bar, .hero-card, .more-item, .home-kind, .home-server, .home-panel, .usage-row, #website-workspace-banner {
+.tone-icon, .tile, .app-card, .setting-card, .modules-tile, .module-versions-window, .ws-hero, .ws-tabs-bar, .hero-card, .more-item, .home-kind, .home-server, .home-panel, .usage-row, .uptime-card-big, #website-workspace-banner {
   --tone-soft: color-mix(in oklab, var(--tone) var(--keep), var(--full-grey));
   --tone-wash: color-mix(in srgb, var(--tone) calc(3% + 11% * var(--colour)), transparent);
   --tone-fill: color-mix(in srgb, var(--tone) calc(7% + 9% * var(--colour)), transparent);

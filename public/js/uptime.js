@@ -4,15 +4,19 @@
  * the panel. New apps and nodes appear on their own after their first check.
  */
 
-import { setHtmlIfChanged, escapeHtml } from './state.js';
+import { state, setHtmlIfChanged, escapeHtml } from './state.js';
 import { api } from './api.js';
-import { gameForType } from './games.js';
+import { appStack } from './app_stack.js';
+import { engineMeta } from './db_engines.js';
+import { gameForType, gameMarkHtml } from './games.js';
+import { icon } from './icons.js';
+import { cardTones } from './tones.js';
 
 const GROUPS = [
   { kinds: ['panel', 'node'], title: 'Panel and servers' },
   { kinds: ['website'], title: 'Websites' },
   { kinds: ['service'], title: 'Services' },
-  { kinds: ['game'], title: 'Game servers' },
+  { kinds: ['game'], title: 'Games' },
   { kinds: ['database'], title: 'Databases' },
 ];
 
@@ -29,7 +33,7 @@ const STATE_LABELS = {
   down: 'Down',
   stopped: 'Stopped',
   maintenance: 'Maintenance',
-  pending: 'Waiting for first check',
+  pending: 'Waiting for the first check',
 };
 
 let data = null;
@@ -37,7 +41,7 @@ let filter = 'all';
 let search = '';
 
 export function pct(value) {
-  if (value === null || value === undefined) return '—';
+  if (value === null || value === undefined) return '–';
   if (value >= 100) return '100%';
   // Never round a gap up to 100%: 99.996 shows as 99.99%.
   return `${(Math.floor(value * 100) / 100).toFixed(2)}%`;
@@ -73,28 +77,42 @@ export function barHtml(bar) {
   return `<div class="uptime-bar" role="img" aria-label="Uptime over the last 24 hours">${slots.join('')}</div>`;
 }
 
-function rowHtml(t) {
+const MARK = 120;
+
+/** Logo, colour and page of what is checked. An app that is not in the list yet has only a symbol. */
+function lookOf(t, tones) {
+  if (t.kind === 'panel') return { mark: icon('zap', { size: MARK, stroke: 1.2 }), tone: '#38b6ff', open: "navigateTo('server-health')" };
+  if (t.kind === 'node') return { mark: icon('server', { size: MARK, stroke: 1.2 }), tone: '#ff8a3d', open: "navigateTo('nodes')" };
+  if (t.kind === 'database') {
+    const db = (state.databases || []).find((d) => Number(d.id) === Number(t.id));
+    return { mark: icon(db ? engineMeta(db).icon : 'database', { size: MARK }), tone: tones.databases[t.id] || '#6fa8dc', open: db ? `openDatabaseWorkspace(${db.id}, 'monitor')` : '' };
+  }
+  const app = (state.projects || []).find((p) => Number(p.id) === Number(t.id));
+  if (!app) return { mark: icon('globe', { size: MARK, stroke: 1.2 }), tone: '#5b9bff', open: '' };
+  return {
+    mark: t.kind === 'game' ? gameMarkHtml(gameForType(app.project_type), MARK) : icon(appStack(app).icon, { size: MARK }),
+    tone: tones.projects[t.id] || '#5b9bff',
+    open: `openWebsiteWorkspace(${app.id}, 'monitor')`,
+  };
+}
+
+function cardHtml(t, tones) {
+  const look = lookOf(t, tones);
   const label = STATE_LABELS[t.state] || t.state;
-  const detail = t.state === 'down' && t.detail ? t.detail : '';
-  const latency = t.latencyMs !== null && t.latencyMs !== undefined ? `${t.latencyMs} ms` : '';
-  const meta = [escapeHtml(t.sub || ''), latency, ago(t.lastCheckedAt)].filter(Boolean).join(' · ');
+  const down = t.state === 'down';
+  const about = down
+    ? t.detail || 'Does not answer'
+    : [t.state === 'up' ? '' : label, t.lastCheckedAt ? `Checked ${ago(t.lastCheckedAt)}` : '', t.latencyMs != null ? `${t.latencyMs || '< 1'} ms` : ''].filter(Boolean).join(' · ');
+  const dot = `<span class="status-dot ${dotClass(t.state)}" role="img" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"></span>`;
   return `
-    <div class="uptime-row">
-      <div class="uptime-name">
-        <span class="status-dot ${dotClass(t.state)}" aria-hidden="true"></span>
-        <div style="min-width:0">
-          <div class="uptime-title">${escapeHtml(t.name)}</div>
-          <div class="uptime-meta">${meta}</div>
-        </div>
-      </div>
-      <div class="uptime-state uptime-state-${escapeHtml(t.state)}" title="${escapeHtml(detail)}">${escapeHtml(label)}${detail ? `<div class="uptime-detail">${escapeHtml(detail)}</div>` : ''}</div>
+    <article class="uptime-card-big${down ? ' is-down' : ''}${look.open ? ' is-link' : ''}" style="--tone:${look.tone}" ${look.open ? `onclick="${look.open}"` : ''}>
+      <span class="app-card-mark" aria-hidden="true">${look.mark}</span>
+      <h3>${dot}${look.open ? `<button type="button" onclick="event.stopPropagation();${look.open}">${escapeHtml(t.name)}</button>` : `<span>${escapeHtml(t.name)}</span>`}</h3>
+      <p title="${escapeHtml(about)}">${escapeHtml(about)}</p>
+      <div class="uptime-day"><strong>${pct(t.uptime24h)}</strong>last 24 hours</div>
       ${barHtml(t.bar || [])}
-      <div class="uptime-pcts">
-        <span title="Last 24 hours"><small>24h</small>${pct(t.uptime24h)}</span>
-        <span title="Last 7 days"><small>7d</small>${pct(t.uptime7d)}</span>
-        <span title="Last 30 days"><small>30d</small>${pct(t.uptime30d)}</span>
-      </div>
-    </div>`;
+      <div class="uptime-ends"><span>7 days <b>${pct(t.uptime7d)}</b></span><span>30 days <b>${pct(t.uptime30d)}</b></span></div>
+    </article>`;
 }
 
 function setCount(id, n) {
@@ -124,18 +142,16 @@ export function renderUptime() {
   const shown = targets.filter((t) => (filter === 'all' || t.state === filter)
     && (!q || t.name.toLowerCase().includes(q) || (t.sub || '').toLowerCase().includes(q)));
 
+  const tones = { projects: cardTones(state.projects || []), databases: cardTones(state.databases || [], 'database') };
   const sections = GROUPS.map((g) => {
-    const rows = shown.filter((t) => g.kinds.includes(t.kind));
-    if (!rows.length) return '';
-    return `
-      <div class="uptime-group">
-        <div class="uptime-group-title">${g.title} <span>${rows.length}</span></div>
-        <div class="uptime-list">${rows.map(rowHtml).join('')}</div>
-      </div>`;
+    // What is down comes first.
+    const cards = shown.filter((t) => g.kinds.includes(t.kind)).sort((a, b) => (b.state === 'down') - (a.state === 'down'));
+    if (!cards.length) return '';
+    return `<h2 class="section-title">${g.title}</h2><div class="uptime-grid">${cards.map((t) => cardHtml(t, tones)).join('')}</div>`;
   }).join('');
 
   const empty = targets.length
-    ? 'Nothing matches your search or filter.'
+    ? (filter === 'down' && !q ? 'Nothing is down. Everything that should run answers.' : 'Nothing matches your search or filter.')
     : 'Nothing to show yet. Websites, services and databases you can access appear here after their first check.';
   setHtmlIfChanged(root, sections || `<div class="uptime-empty"><p>${empty}</p></div>`);
 }
