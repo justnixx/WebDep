@@ -305,6 +305,16 @@ impl Auth {
         map.remove(key);
     }
 
+    /// Lifts the pause after wrong passwords for an account that just got a new one. Sign-in counts
+    /// under whatever was typed, so `names` holds the username and the email.
+    pub fn clear_password_lockouts(&self, names: &[&str]) {
+        let mut map = self.failures.lock().unwrap();
+        for name in names.iter().map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()) {
+            let (per_address, per_name) = (format!("login:{name}|"), format!("loginuser:{name}"));
+            map.retain(|key, _| !key.starts_with(&per_address) && *key != per_name);
+        }
+    }
+
     pub fn create_mfa_challenge(&self, user_id: i64) -> String {
         let now = Self::now_secs();
         let token = random_token(32);

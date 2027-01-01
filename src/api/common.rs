@@ -174,8 +174,10 @@ pub(crate) async fn security_middleware(
                 }
 
                 // When the admin requires two-factor authentication, users without it can only
-                // set it up (or sign out).
-                if crate::auth::policy::needs_two_factor_setup(&user)
+                // set it up (or sign out). The temporary password comes first: with both rules at
+                // once, each would refuse the step the other one asks for.
+                if !user.must_change_password
+                    && crate::auth::policy::needs_two_factor_setup(&user)
                     && !matches!(
                         path,
                         "/api/auth/me"

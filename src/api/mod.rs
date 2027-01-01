@@ -18,6 +18,7 @@ pub mod uptime;
 pub mod git_credentials;
 pub mod backup_schedules;
 pub(crate) mod module_watch;
+pub(crate) mod long_task;
 pub mod db_backups;
 pub mod db_move;
 
@@ -205,6 +206,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/system/backups/:name", get(download_db_backup_handler))
         .route("/api/system/postgres", get(postgres_status_handler))
         .route("/api/system/postgres/upgrade", post(postgres_upgrade_handler))
+        .route("/api/system/postgres/old/:name", delete(delete_old_postgres_handler))
         .route("/api/system/notify-test", post(test_webhook_handler))
         .route("/api/cache/stats", get(cache_stats_handler))
         .route("/api/cache/clear", post(cache_clear_handler))
@@ -250,6 +252,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/cluster/nodes/:id/evacuate", post(evacuate_cluster_node_handler))
         .route("/api/cluster/nodes/:id", delete(delete_cluster_node_handler).patch(update_cluster_node_handler))
         .route("/api/cluster/modules", get(list_cluster_modules_handler))
+        .route("/api/tasks/:id", get(long_task::task_handler))
         .route("/api/cluster/custom-modules", get(list_custom_modules_handler).post(save_custom_module_handler))
         .route("/api/cluster/custom-modules/:id", delete(delete_custom_module_handler))
         .route("/api/cluster/nodes/:id/ports", get(get_node_ports_handler).post(add_node_ports_handler).patch(set_node_ports_open_handler))

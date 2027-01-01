@@ -485,8 +485,8 @@ pub(crate) async fn reset_password_handler(
     .map_err(db_error)?;
     let user_id = user_id.ok_or_else(invalid)?;
     let hash = hash_password(&p.password).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let username: String = sqlx::query_scalar(
-        "UPDATE users SET password_hash = $1, must_change_password = FALSE WHERE id = $2 RETURNING username",
+    let (username, email): (String, String) = sqlx::query_as(
+        "UPDATE users SET password_hash = $1, must_change_password = FALSE WHERE id = $2 RETURNING username, COALESCE(email, '')",
     )
     .bind(hash)
     .bind(user_id)
@@ -494,6 +494,7 @@ pub(crate) async fn reset_password_handler(
     .await
     .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
+    state.auth.clear_password_lockouts(&[&username, &email]);
     state.auth.revoke_all_user_sessions(user_id, "Password reset with a reset link").await;
     log_audit(&state, &username, "user.password_reset", Some(&username), Some("Set a new password with a reset link")).await;
     Ok(Json(serde_json::json!({ "ok": true, "username": username })))
@@ -705,6 +706,74 @@ mod tests {
         // An admin without 2FA can't require it for admins (would lock themselves out).
         let (st, _) = call(&router, Method::PUT, "/api/settings", admin_s, json!({"require_2fa": "admins"})).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    /// Accounts made by hand, with two-factor required: first the own password, then the
+    /// authenticator, then the panel.
+    #[tokio::test]
+    async fn first_sign_in_with_a_temporary_password_and_required_two_factor() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+
+        for (policy, role) in [("admins", "admin"), ("everyone", "admin"), ("everyone", "user")] {
+            let name = format!("first-{policy}-{role}");
+            let (st, u) = call(&router, Method::POST, "/api/users", admin_s,
+                json!({"username": name, "email": format!("{name}@x.io"), "password": "TempPass123", "mustChangePassword": true, "role": role})).await;
+            assert_eq!(st, StatusCode::OK, "{u}");
+            let uid = u["id"].as_i64().unwrap();
+            crate::auth::policy::set_for_test(policy);
+            let (st, login) = call(&router, Method::POST, "/api/auth/login", None, json!({"username": name, "password": "TempPass123"})).await;
+            assert_eq!((st, &login["twoFactorRequired"]), (StatusCode::OK, &json!(true)));
+            let sess = state.auth.create_session(uid).await.unwrap();
+            let s = Some((sess.id.as_str(), sess.csrf_token.as_str()));
+
+            let (_, body) = call(&router, Method::GET, "/api/projects", s, json!({})).await;
+            assert_eq!(body["code"], "password_change_required");
+            let (st, _) = call(&router, Method::POST, "/api/auth/2fa/setup", s, json!({"password": "TempPass123"})).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "the password comes first");
+            let (st, body) = call(&router, Method::POST, "/api/auth/password", s, json!({"current": "TempPass123", "next": "OwnPass12345"})).await;
+            assert_eq!(st, StatusCode::OK, "{policy} {role}: {body}");
+
+            let (_, body) = call(&router, Method::GET, "/api/projects", s, json!({})).await;
+            assert_eq!(body["code"], "two_factor_required");
+            let (st, setup) = call(&router, Method::POST, "/api/auth/2fa/setup", s, json!({"password": "OwnPass12345"})).await;
+            assert_eq!(st, StatusCode::OK);
+            assert!(setup["secret"].as_str().is_some_and(|x| x.len() >= 16));
+            sqlx::query("UPDATE users SET totp_enabled = TRUE WHERE id = $1").bind(uid).execute(&state.db).await.unwrap();
+            state.auth.invalidate_sessions();
+            let (st, _) = call(&router, Method::GET, "/api/projects", s, json!({})).await;
+            assert_eq!(st, StatusCode::OK);
+            crate::auth::policy::set_for_test("off");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_password_lifts_the_pause_after_wrong_ones() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        let (_, u) = call(&router, Method::POST, "/api/users", admin_s,
+            json!({"username": "pausedone", "email": "pausedone@x.io", "password": "OldPass1234", "mustChangePassword": false})).await;
+        let uid = u["id"].as_i64().unwrap();
+        let login = |who: &'static str, pw: &'static str| call(&router, Method::POST, "/api/auth/login", None, json!({"username": who, "password": pw}));
+
+        for _ in 0..5 {
+            login("PausedOne", "wrong-pass").await;
+        }
+        assert_eq!(login("pausedone", "OldPass1234").await.0, StatusCode::TOO_MANY_REQUESTS);
+        call(&router, Method::PUT, &format!("/api/users/{uid}"), admin_s, json!({"password": "ByAdmin1234"})).await;
+        assert_eq!(login("pausedone", "ByAdmin1234").await.0, StatusCode::OK);
+
+        for _ in 0..5 {
+            login("pausedone@x.io", "wrong-pass").await;
+        }
+        assert_eq!(login("pausedone@x.io", "ByAdmin1234").await.0, StatusCode::TOO_MANY_REQUESTS);
+        let (_, link) = call(&router, Method::POST, &format!("/api/users/{uid}/reset-link"), admin_s, json!({})).await;
+        call(&router, Method::POST, "/api/auth/reset", None, json!({"token": link["token"], "password": "ByLink12345"})).await;
+        assert_eq!(login("pausedone@x.io", "ByLink12345").await.0, StatusCode::OK);
     }
 
     #[tokio::test]

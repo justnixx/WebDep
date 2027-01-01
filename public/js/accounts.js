@@ -352,6 +352,10 @@ let pendingResetToken = (() => {
   try { return new URLSearchParams(window.location.search).get('reset') || ''; } catch (_) { return ''; }
 })();
 
+export function hasResetToken() {
+  return Boolean(pendingResetToken);
+}
+
 function resetTokenFromUrl() {
   return pendingResetToken;
 }
@@ -395,12 +399,15 @@ byId('login-reset-form')?.addEventListener('submit', async (e) => {
 byId('reset-back-btn')?.addEventListener('click', () => {
   clearResetFromUrl();
   showLoginStep('login');
+  // Back to the panel for someone who was signed in when they opened the link.
+  void window.initAuth?.();
 });
 
 // ============================================================================
 // Required two-factor setup
 // ============================================================================
 let twoFactorResolve = null;
+let twoFactorTimer = null;
 
 /** Blocks until the user has an authenticator set up (when the admin requires it). */
 export function requireTwoFactorSetup() {
@@ -412,15 +419,33 @@ export function requireTwoFactorSetup() {
   return new Promise((resolve) => { twoFactorResolve = resolve; });
 }
 
+/** Ends both first sign-in steps because the user is signed out. */
+export function endForcedSteps() {
+  ['force-password-overlay', 'force-2fa-overlay'].forEach((id) => { if (byId(id)) byId(id).hidden = true; });
+  clearInterval(twoFactorTimer);
+  byId('modal-change-password')?.classList.remove('is-setup-only');
+  // Whoever waits for these steps sees that nobody is signed in and stops. Left waiting, the
+  // sign-in button would stay disabled.
+  const waiting = [forcedResolve, twoFactorResolve];
+  forcedResolve = null;
+  twoFactorResolve = null;
+  waiting.forEach((done) => done?.());
+}
+
 byId('force-2fa-start')?.addEventListener('click', () => {
+  const modal = byId('modal-change-password');
   byId('force-2fa-overlay').hidden = true;
+  modal?.classList.add('is-setup-only');
   window.openSecurityModal?.('2fa');
-  const timer = setInterval(async () => {
-    const modalOpen = byId('modal-change-password')?.classList.contains('active');
+  clearInterval(twoFactorTimer);
+  // Wait until the window is closed, not until two-factor is on: it still shows the recovery codes.
+  twoFactorTimer = setInterval(async () => {
+    if (modal?.classList.contains('active')) return;
+    clearInterval(twoFactorTimer);
+    modal?.classList.remove('is-setup-only');
     try {
       const me = await api('/api/auth/me', { noCache: true });
       if (me.user?.totpEnabled) {
-        clearInterval(timer);
         state.user = me.user;
         state.csrf = me.csrf;
         state.twoFactorRequired = false;
@@ -429,18 +454,13 @@ byId('force-2fa-start')?.addEventListener('click', () => {
         done?.();
         return;
       }
-    } catch (_) { /* keep waiting */ }
-    if (!modalOpen) {
-      clearInterval(timer);
-      byId('force-2fa-overlay').hidden = false;
-    }
-  }, 2000);
+    } catch (_) { /* shown again below */ }
+    if (twoFactorResolve) byId('force-2fa-overlay').hidden = false;
+  }, 300);
 });
 
 byId('force-2fa-logout')?.addEventListener('click', async () => {
   try { await api('/api/auth/logout', { method: 'POST' }); } catch (_) { /* ignore */ }
-  byId('force-2fa-overlay').hidden = true;
-  twoFactorResolve = null;
   window.showLogin?.();
 });
 
@@ -479,6 +499,7 @@ byId('force-password-form')?.addEventListener('submit', async (e) => {
     const me = await api('/api/auth/me', { noCache: true });
     state.user = me.user;
     state.csrf = me.csrf;
+    state.twoFactorRequired = Boolean(me.twoFactorRequired);
     byId('force-password-overlay').hidden = true;
     toast('Password updated.', 'success');
     const done = forcedResolve;
@@ -493,8 +514,6 @@ byId('force-password-form')?.addEventListener('submit', async (e) => {
 
 byId('force-pw-logout')?.addEventListener('click', async () => {
   try { await api('/api/auth/logout', { method: 'POST' }); } catch (_) { /* ignore */ }
-  byId('force-password-overlay').hidden = true;
-  forcedResolve = null;
   window.showLogin?.();
 });
 
@@ -992,6 +1011,17 @@ byId('user-editor-body')?.addEventListener('click', (e) => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
   const bytes = crypto.getRandomValues(new Uint8Array(14));
   byId('ue-password').value = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+  askForOwnPassword();
+});
+
+// A password an admin sets is a temporary one, unless they untick the box afterwards.
+function askForOwnPassword() {
+  const box = byId('ue-must-change');
+  if (box && !box.disabled) box.checked = true;
+}
+
+byId('user-editor-body')?.addEventListener('change', (e) => {
+  if (e.target.id === 'ue-password' && e.target.value.trim()) askForOwnPassword();
 });
 
 byId('user-editor-footer')?.addEventListener('click', async (e) => {

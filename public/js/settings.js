@@ -347,7 +347,11 @@ async function loadPostgresCard() {
   postgresTarget = s.target ? { from: s.version, to: s.target } : null;
   document.getElementById('postgres-version').textContent = `PostgreSQL ${s.version}`;
   const lines = [];
-  if (s.lastResult && (!s.lastResult.ok || s.lastResult.to === s.version)) lines.push(s.lastResult.message);
+  const copies = s.oldCopies || [];
+  // The saved message says where the old data is, which is wrong once that has been deleted.
+  if (s.lastResult && !s.lastResult.ok) lines.push(s.lastResult.message);
+  else if (s.lastResult?.to === s.version) lines.push(copies.length ? s.lastResult.message : `Moved to PostgreSQL ${s.version}.`);
+  if (copies.length) lines.push('The panel no longer uses the old data. Delete it when everything works.');
   if (s.target) lines.push(`PostgreSQL ${s.target} is installed. You can move the panel's data to it.`);
   if (s.blockedTarget) lines.push(`PostgreSQL ${s.blockedTarget} is installed, but PostgreSQL ${s.version} is not. Install PostgreSQL ${s.version} again to move the panel's data.`);
   if (!lines.length) lines.push('The panel uses the newest installed version.');
@@ -355,7 +359,40 @@ async function loadPostgresCard() {
   const btn = document.getElementById('postgres-upgrade-btn');
   btn.style.display = s.target ? '' : 'none';
   btn.textContent = `Move to PostgreSQL ${s.target}`;
+  setHtmlIfChanged(document.getElementById('postgres-old-copies'), copies.map((c) => `
+    <button type="button" class="btn btn-danger btn-sm" data-old-copy="${escapeHtml(c.name)}">Delete ${escapeHtml(oldCopyLabel(c.name))} (${Math.max(1, Math.round(c.bytes / 1048576))} MB)</button>`).join(''));
 }
+
+// pgdata-old-16, or pgdata-old-16-<seconds> when that version was moved away from before.
+function oldCopyLabel(name) {
+  const [, version, seconds] = /^pgdata-old-(\d+)(?:-(\d+))?$/.exec(name) || [];
+  if (!version) return name;
+  return `old PostgreSQL ${version} data${seconds ? ` from ${formatDate(Number(seconds) * 1000)}` : ''}`;
+}
+
+document.getElementById('postgres-old-copies')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-old-copy]');
+  if (!btn) return;
+  const name = btn.dataset.oldCopy;
+  const label = oldCopyLabel(name);
+  const ok = await showConfirmDialog({
+    title: `Delete ${label}?`,
+    message: `This permanently deletes the copy of the panel's data from before the move (${name}). It cannot be undone, and you can no longer go back to that version with it. The data the panel uses now, your apps and your databases are not touched.`,
+    confirmText: 'Delete old data',
+    danger: true,
+  });
+  if (!ok) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/system/postgres/old/${encodeURIComponent(name)}`, { method: 'DELETE', timeoutMs: 120000 });
+    toast('The old data was deleted', 'success');
+  } catch (err) {
+    toast(`Could not delete it: ${err.message}`, 'error', 10000);
+  } finally {
+    btn.disabled = false;
+    await loadPostgresCard();
+  }
+});
 
 document.getElementById('postgres-upgrade-btn')?.addEventListener('click', async (e) => {
   if (!postgresTarget) return;

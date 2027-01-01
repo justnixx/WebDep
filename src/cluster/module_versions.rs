@@ -30,13 +30,29 @@ pub const JAVA_STORE: &str = "/usr/local/lib/webdep-modules/java";
 const LINKS: &str = "/usr/local/bin";
 /// Name of the package manager's copy in requests (`node@system`).
 pub const SYSTEM: &str = "system";
+/// Name of a copy someone installed with the language's own installer (rustup) in requests.
+pub const MANUAL: &str = "manual";
+
+/// Puts `/usr/local/bin` ahead of every `.cargo/bin` in a search path. rustup's folder came first
+/// in the services WebDep wrote before, so a version chosen in the panel was never the one found.
+/// `None` when the order is already right.
+pub fn links_before_cargo(path: &str) -> Option<String> {
+    let mut dirs: Vec<&str> = path.split(':').collect();
+    let cargo = dirs.iter().position(|d| d.trim_end_matches('/').ends_with("/.cargo/bin"))?;
+    if dirs.iter().position(|d| *d == LINKS).is_some_and(|links| links < cargo) {
+        return None;
+    }
+    dirs.retain(|d| *d != LINKS);
+    dirs.insert(cargo, LINKS);
+    Some(dirs.join(":"))
+}
 
 /// One installed copy of a module.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModuleCopy {
     pub version: String,
-    /// `panel` (installed here, own folder) or `system` (package manager).
+    /// `panel` (installed here, own folder), `system` (package manager) or `manual` (rustup).
     pub source: String,
     /// The copy that new starts and deployments use.
     pub active: bool,
@@ -79,7 +95,7 @@ pub fn supported(id: &str, os: &str, arch: &str, package_manager: &str) -> bool 
 /// Splits `node@26.15.1` or `node@system`; `None` when either half is not acceptable.
 pub fn parse_target(target: &str) -> Option<(&str, &str)> {
     let (id, version) = target.split_once('@')?;
-    (tool(id).is_some() && (version == SYSTEM || is_plain_version(version))).then_some((id, version))
+    (tool(id).is_some() && (version == SYSTEM || version == MANUAL || is_plain_version(version))).then_some((id, version))
 }
 
 /// The folders to work in, so the tests can use their own.
@@ -87,11 +103,15 @@ struct Place {
     store: PathBuf,
     links: PathBuf,
     system: PathBuf,
+    /// Where rustup puts its commands.
+    cargo: Vec<PathBuf>,
 }
 
 impl Place {
     fn server() -> Self {
-        Place { store: STORE.into(), links: LINKS.into(), system: "/usr/bin".into() }
+        let mut cargo = vec![PathBuf::from("/root/.cargo/bin")];
+        cargo.extend(std::env::var_os("HOME").map(|h| Path::new(&h).join(".cargo/bin")));
+        Place { store: STORE.into(), links: LINKS.into(), system: "/usr/bin".into(), cargo }
     }
 
     fn version_dir(&self, tool: &Tool, version: &str) -> PathBuf {
@@ -127,20 +147,28 @@ impl Place {
         path.is_file().then_some(path)
     }
 
+    /// A copy from rustup. It is used ahead of the package manager's when nothing is linked.
+    fn manual_command(&self, tool: &Tool) -> Option<PathBuf> {
+        if tool.id != "rust" {
+            return None;
+        }
+        self.cargo.iter().map(|d| d.join(tool.commands[0])).find(|p| p.is_file())
+    }
+
     fn copies(&self, tool: &Tool) -> Vec<ModuleCopy> {
         let linked = self.linked(tool, tool.commands[0]);
+        let unlinked = linked.is_none() && !self.links.join(tool.commands[0]).exists();
+        let manual = self.manual_command(tool);
         let mut copies: Vec<ModuleCopy> = self
             .installed(tool)
             .into_iter()
             .map(|version| ModuleCopy { active: linked.as_ref() == Some(&version), version, source: "panel".into() })
             .collect();
-        if let Some(path) = self.system_command(tool) {
-            let banner = run_version(&path, tool.version_args).unwrap_or_default();
-            copies.push(ModuleCopy {
-                version: version_number(&banner).unwrap_or_default(),
-                source: SYSTEM.into(),
-                active: linked.is_none() && !self.links.join(tool.commands[0]).exists(),
-            });
+        let outside = [(MANUAL, &manual, unlinked), (SYSTEM, &self.system_command(tool), unlinked && manual.is_none())];
+        for (source, path, active) in outside {
+            let Some(path) = path else { continue };
+            let banner = run_version(path, tool.version_args).unwrap_or_default();
+            copies.push(ModuleCopy { version: version_number(&banner).unwrap_or_default(), source: source.into(), active });
         }
         copies
     }
@@ -168,7 +196,7 @@ pub fn copies(id: &str) -> Vec<ModuleCopy> {
 /// A file to download and the checksum its maker publishes for it.
 #[derive(Debug, PartialEq)]
 struct Download {
-    /// The exact version, which for Java can be newer than the one asked for.
+    /// The exact version, which for Java can have one more number than the one asked for.
     version: String,
     url: String,
     checksum: String,
@@ -190,18 +218,52 @@ fn dotnet_download(body: &str, version: &str, rid: &str) -> Option<Download> {
     Some(Download { version: version.into(), url: file["url"].as_str()?.into(), checksum: file["hash"].as_str()?.into() })
 }
 
-fn java_download(body: &str) -> Option<Download> {
+/// The version in a Temurin release name: `jdk-21.0.3+9`, or `jdk8u402-b06` (8.0.402) for Java 8.
+fn java_version(name: &str) -> Option<String> {
+    let name = name.trim_start_matches("jdk").trim_start_matches('-');
+    let version = match name.split_once('u') {
+        Some((major, rest)) => format!("{major}.0.{}", rest.split('-').next()?),
+        None => name.split('+').next()?.to_string(),
+    };
+    is_plain_version(&version).then_some(version)
+}
+
+/// The release called exactly `wanted` in a Temurin list, else the first (newest) one in it.
+fn java_download(body: &str, wanted: &str) -> Option<Download> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
-    let release = v.as_array()?.first()?;
-    let package = &release["binary"]["package"];
-    let version = release["release_name"].as_str()?.trim_start_matches("jdk-").split('+').next()?.to_string();
-    Some(Download { version, url: package["link"].as_str()?.into(), checksum: package["checksum"].as_str()?.into() })
+    let found: Vec<Download> = v
+        .as_array()?
+        .iter()
+        .filter_map(|release| {
+            // One build as `binary` in the "latest" list, `binaries` in the list of a version.
+            let binary = release["binaries"].get(0).unwrap_or(&release["binary"]);
+            let package = &binary["package"];
+            let version = java_version(release["release_name"].as_str()?)?;
+            Some(Download { version, url: package["link"].as_str()?.into(), checksum: package["checksum"].as_str()?.into() })
+        })
+        .collect();
+    let exact = found.iter().position(|d| d.version == wanted).unwrap_or(0);
+    found.into_iter().nth(exact)
+}
+
+/// Where Temurin lists `version`: exactly that one (`21.0.3`), or the newest of a line (`21`).
+fn java_list_url(version: &str, arch: &str) -> String {
+    let parts: Vec<u32> = version.split('.').filter_map(|p| p.parse().ok()).collect();
+    let build = format!("architecture={arch}&image_type=jdk&os=linux&vendor=eclipse");
+    match parts[..] {
+        [a, b, c, ..] => format!(
+            "https://api.adoptium.net/v3/assets/version/%5B{a}.{b}.{c},{a}.{b}.{}%29?{build}&release_type=ga&sort_order=DESC&page_size=10",
+            c.saturating_add(1)
+        ),
+        _ => format!("https://api.adoptium.net/v3/assets/latest/{}/hotspot?{build}", parts.first().unwrap_or(&0)),
+    }
 }
 
 /// Finds the official download of `version` for this processor.
 fn find_download(id: &str, version: &str, arch: &str) -> Result<Download, String> {
     let arm = arch == "aarch64";
-    let missing = || format!("{id} {version} has no download for this server ({arch})");
+    let missing = || format!("{id} {version} has no download for this server ({arch}). Check that this version exists.");
+    let fetch_text = |url: &str| fetch_text(url).map_err(|e| if e.contains("error: 404") { missing() } else { e });
     let found = match id {
         "node" => {
             let base = format!("https://nodejs.org/dist/v{version}");
@@ -221,12 +283,8 @@ fn find_download(id: &str, version: &str, arch: &str) -> Result<Download, String
             Download { version: version.into(), url, checksum }
         }
         "java" => {
-            let major = version.split('.').next().unwrap_or(version);
-            let url = format!(
-                "https://api.adoptium.net/v3/assets/latest/{major}/hotspot?architecture={}&image_type=jdk&os=linux&vendor=eclipse",
-                if arm { "aarch64" } else { "x64" }
-            );
-            java_download(&fetch_text(&url)?).ok_or_else(missing)?
+            let url = java_list_url(version, if arm { "aarch64" } else { "x64" });
+            java_download(&fetch_text(&url)?, version).ok_or_else(missing)?
         }
         "dotnet" => {
             let channel = version.split('.').take(2).collect::<Vec<_>>().join(".");
@@ -414,7 +472,7 @@ mod sys {
             if was_active {
                 // Move to another copy first, so there is no moment without a working one.
                 let next = self.installed(tool).into_iter().find(|v| v != version);
-                match (self.system_command(tool), next) {
+                match (self.manual_command(tool).or_else(|| self.system_command(tool)), next) {
                     (None, Some(next)) => self.activate(tool, &next)?,
                     _ => self.deactivate(tool)?,
                 }
@@ -441,6 +499,16 @@ mod sys {
         }
         let _busy = BUSY.lock().unwrap_or_else(|p| p.into_inner());
         let place = Place::server();
+        if version == MANUAL {
+            let Some(path) = place.manual_command(tool) else {
+                return Err("This server has no copy installed by hand".into());
+            };
+            if action != VersionAction::Use {
+                return Err(format!("{} was installed by hand. Remove it with its own installer: rustup self uninstall", path.display()));
+            }
+            place.deactivate(tool)?;
+            return Ok(format!("The copy at {} is in use now", path.display()));
+        }
         match (action, version == SYSTEM) {
             (VersionAction::Install, false) => place.install(tool, version),
             (VersionAction::Use, false) => {
@@ -455,6 +523,9 @@ mod sys {
             (VersionAction::Use, true) => {
                 if place.system_command(tool).is_none() {
                     return Err("This server has no package manager copy".into());
+                }
+                if let Some(path) = place.manual_command(tool) {
+                    return Err(format!("The copy at {} is used ahead of the package manager's. Remove it first: rustup self uninstall", path.display()));
                 }
                 place.deactivate(tool)?;
                 Ok("The package manager's version is in use now".into())
@@ -509,7 +580,7 @@ mod tests {
     fn place(name: &str) -> (Place, PathBuf) {
         let root = std::env::temp_dir().join(format!("webdep-modver-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let p = Place { store: root.join("store"), links: root.join("links"), system: root.join("system") };
+        let p = Place { store: root.join("store"), links: root.join("links"), system: root.join("system"), cargo: vec![root.join("home/.cargo/bin")] };
         std::fs::create_dir_all(&p.links).unwrap();
         std::fs::create_dir_all(&p.system).unwrap();
         (p, root)
@@ -552,6 +623,35 @@ mod tests {
     }
 
     #[test]
+    fn a_rustup_copy_steps_aside_for_a_chosen_version_and_comes_back() {
+        let (p, root) = place("rustup");
+        let rust = tool("rust").unwrap();
+        script(&p.system.join("rustc"), "rustc 1.75.0");
+        script(&p.cargo[0].join("rustc"), "rustc 1.90.0 (abc 2025-09-14)");
+        script(&p.command(rust, "1.100.1", "rustc"), "rustc 1.100.1");
+        assert_eq!(active(&p, rust), ["manual:1.90.0"], "rustup's copy is found before the system's");
+
+        p.activate(rust, "1.100.1").unwrap();
+        assert_eq!(active(&p, rust), ["panel:1.100.1"]);
+        assert_eq!(p.copies(rust).len(), 3);
+        p.deactivate(rust).unwrap();
+        assert_eq!(active(&p, rust), ["manual:1.90.0"]);
+        // Other languages have no such copy.
+        assert!(p.manual_command(tool("go").unwrap()).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn chosen_versions_are_found_before_rustup() {
+        let old = "/home/u/.cargo/bin:/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/bin";
+        let new = links_before_cargo(old).unwrap();
+        assert_eq!(new, "/usr/local/bin:/home/u/.cargo/bin:/root/.cargo/bin:/usr/local/sbin:/usr/bin");
+        assert_eq!(links_before_cargo(&new), None);
+        assert_eq!(links_before_cargo("/usr/bin:/root/.cargo/bin").as_deref(), Some("/usr/bin:/usr/local/bin:/root/.cargo/bin"));
+        assert_eq!(links_before_cargo("/usr/local/bin:/usr/bin"), None);
+    }
+
+    #[test]
     fn files_put_in_place_by_hand_are_never_replaced() {
         let (p, root) = place("manual");
         let node = tool("node").unwrap();
@@ -575,6 +675,7 @@ mod tests {
     fn targets_and_servers_are_checked() {
         assert_eq!(parse_target("node@26.15.1"), Some(("node", "26.15.1")));
         assert_eq!(parse_target("java@system"), Some(("java", "system")));
+        assert_eq!(parse_target("rust@manual"), Some(("rust", "manual")));
         for bad in ["node", "node@", "node@../..", "node@1;id", "postgres@19.0", "@1.2"] {
             assert_eq!(parse_target(bad), None, "{bad}");
         }
@@ -589,7 +690,15 @@ mod tests {
         let sums = "aa  node-v26.15.1-linux-x64-musl.tar.gz\nbb  node-v26.15.1-linux-x64.tar.gz\n";
         assert_eq!(checksum_of(sums, "node-v26.15.1-linux-x64.tar.gz").as_deref(), Some("bb"));
         let java = r#"[{"release_name":"jdk-25.0.5.1+2","binary":{"package":{"link":"https://github.com/a.tar.gz","checksum":"cc"}}}]"#;
-        assert_eq!(java_download(java).unwrap().version, "25.0.5.1");
+        assert_eq!(java_download(java, "25").unwrap().version, "25.0.5.1");
+        let list = r#"[{"release_name":"jdk-25.0.5.1+2","binaries":[{"package":{"link":"https://x/1","checksum":"a1"}}]},
+            {"release_name":"jdk-25.0.5+9","binaries":[{"package":{"link":"https://x/0","checksum":"a0"}}]}]"#;
+        assert_eq!(java_download(list, "25.0.5").unwrap().checksum, "a0");
+        assert!(java_download("[]", "25.0.5").is_none());
+        assert_eq!(java_version("jdk8u402-b06").as_deref(), Some("8.0.402"));
+        assert_eq!(java_version("jdk-21+35").as_deref(), Some("21"));
+        assert!(java_list_url("21.0.3", "x64").contains("/version/%5B21.0.3,21.0.4%29?"));
+        assert!(java_list_url("21", "x64").contains("/latest/21/"));
         let dotnet = r#"{"releases":[{"sdks":[{"version":"10.0.405","files":[{"name":"dotnet-sdk-linux-x64.tar.gz","url":"https://x/a","hash":"dd"}]}]}]}"#;
         assert_eq!(dotnet_download(dotnet, "10.0.405", "linux-x64").unwrap().checksum, "dd");
         assert!(dotnet_download(dotnet, "10.0.404", "linux-x64").is_none());
@@ -603,6 +712,24 @@ mod tests {
         assert!(verify_checksum(&file, &"0".repeat(64)).unwrap_err().contains("does not match"));
         assert!(verify_checksum(&file, "").is_err());
         std::fs::remove_file(file).unwrap();
+    }
+
+    /// Reads the makers' lists for older versions: `cargo test older_versions -- --ignored`.
+    #[test]
+    #[ignore]
+    fn older_versions_are_found() {
+        for (id, version) in [("node", "18.20.4"), ("go", "1.20"), ("go", "1.21.0"), ("rust", "1.75.0"), ("java", "21.0.3"), ("java", "8.0.402"), ("dotnet", "6.0.428")] {
+            for arch in ["x86_64", "aarch64"] {
+                let d = find_download(id, version, arch).unwrap();
+                println!("{id} {version} {arch}: {} {}", d.version, d.url);
+                assert_eq!(d.version, version, "{id}");
+                assert!(matches!(d.checksum.len(), 64 | 128));
+            }
+        }
+        for (id, version) in [("node", "18.99.0"), ("go", "1.20.99"), ("rust", "1.75.9"), ("java", "21.0.99"), ("dotnet", "6.0.999"), ("dotnet", "99.0.1")] {
+            let err = find_download(id, version, "x86_64").unwrap_err();
+            assert!(err.contains("Check that this version exists"), "{id} {version}: {err}");
+        }
     }
 
     /// Downloads the real files (about 1 GB): `cargo test official_downloads -- --ignored`.

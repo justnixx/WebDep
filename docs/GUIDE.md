@@ -38,6 +38,14 @@
   not supported). Redis needs version 6 or newer; Valkey works the same way. Install the engine on
   each VPS first in **Admin Panel › VPS Modules** (**PostgreSQL**, **MariaDB / MySQL**,
   **Redis / Valkey**). Automatic install works on Linux only; on Windows, install it yourself.
+- **Language versions** (**Admin Panel › VPS Modules › Versions**): Node.js, Java, Go, Rust and
+  .NET can have several versions on one Linux server (x86_64 or ARM64, not Alpine). Install a
+  current one from the list, or type the full number of any other version to go back to an older
+  one. The version you choose is used for new starts and deployments; the others stay until you
+  remove them. A Rust copy from rustup is listed too; only `rustup self uninstall` removes it.
+- **Old PostgreSQL data** (**Admin Panel › Platform Settings › Panel Database**): after the
+  panel's own data moved to a newer PostgreSQL, the data from before is kept until an admin
+  deletes it there. This can't be undone. The move only goes to newer versions.
 - **Several IPs per VPS** (**Admin Panel › IP Addresses**): add the public IPs a VPS has, then
   choose one for each website or service. Caddy then serves its domains on that IP only; apps
   without a choice are served on every IP. Moving an app to another VPS clears the
@@ -199,7 +207,7 @@ To restart an enrolled worker later, run `& $webdep --node` from its folder.
 
 ### How releases are made
 
-Pushing to `main` runs the tests, a frontend syntax check and the SonarCloud quality gate. When they pass, [the release workflow](../.github/workflows/release.yml) builds Linux (`x86_64`, `aarch64`) and Windows binaries and publishes a release.
+`main` only changes through pull requests. Merging one runs the tests, a frontend syntax check and the SonarCloud quality gate. When they pass, [the release workflow](../.github/workflows/release.yml) builds Linux (`x86_64`, `aarch64`) and Windows binaries and publishes a release. Pushing to `develop` skips those checks, builds Linux `aarch64` only and publishes a beta.
 
 | Commit message contains | Version change |
 | :--- | :--- |

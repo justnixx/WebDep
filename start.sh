@@ -536,7 +536,7 @@ Restart=always
 RestartSec=3
 KillMode=process
 Environment=RUST_LOG=webdep=info
-Environment="PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/root/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Environment="MALLOC_ARENA_MAX=2"
 Environment="MALLOC_TRIM_THRESHOLD_=65536"
 

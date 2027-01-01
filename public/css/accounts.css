@@ -112,6 +112,8 @@
 /* Forced password change */
 .acct-force-overlay { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--bg-canvas); }
 .acct-force-card { width: 100%; max-width: 400px; padding: 28px; border-radius: var(--radius-lg); border: 1px solid var(--border-subtle); background: var(--bg-card); }
+/* While two-factor setup is required, the other tabs of this window can't be used. */
+#modal-change-password.is-setup-only .modal-tabs { display: none; }
 .acct-force-card h2 { margin: 0 0 6px; font-size: 20px; font-weight: 500; color: var(--text-main); }
 .acct-force-card > p { margin: 0 0 18px; font-size: 13px; color: var(--text-dim); line-height: 1.5; }
 

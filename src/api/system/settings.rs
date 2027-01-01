@@ -540,6 +540,25 @@ pub(crate) async fn postgres_upgrade_handler(
     Ok(Json(serde_json::json!({ "ok": true, "from": from, "to": to, "backup": backup.name })))
 }
 
+/// Deletes the data kept from before a move to a newer PostgreSQL, for good.
+pub(crate) async fn delete_old_postgres_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = verify_admin(&state, &headers).await?;
+    if !postgres_status(&state).await?.managed {
+        return Err((StatusCode::CONFLICT, "The panel uses its own DATABASE_URL.".into()));
+    }
+    let (data_dir, copy) = (state.cluster.data_dir().to_path_buf(), name.clone());
+    tokio::task::spawn_blocking(move || crate::pg_upgrade::delete_old_copy(&data_dir, &copy))
+        .await
+        .map_err(|e| crate::api::common::internal_err(&e))?
+        .map_err(|e| (StatusCode::CONFLICT, e))?;
+    log_audit(&state, &actor.username, "system.postgres_delete_old", Some("platform"), Some(&format!("Deleted the old panel data {name}"))).await;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 pub(crate) async fn download_db_backup_handler(
     State(state): State<AppState>,
     headers: HeaderMap,

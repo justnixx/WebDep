@@ -240,6 +240,10 @@ select.form-control {
 .module-version-tag { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-medium); font-size: 10.5px; color: var(--text-normal); }
 .module-version-tag.is-new { border-color: var(--info-border, rgba(59, 130, 246, 0.4)); color: var(--info-light, #93c5fd); }
 .module-version-actions { display: flex; gap: 6px; }
+.module-version-other { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
+.module-version-other label { display: block; margin-bottom: 8px; font-size: 12.5px; font-weight: 600; color: var(--text-main); }
+.module-version-other-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.module-version-other-row input { flex: 1; min-width: 0; font-family: var(--font-mono); }
 
 @media (max-width: 640px) {
   .modules-node-card { padding: 12px 14px; }

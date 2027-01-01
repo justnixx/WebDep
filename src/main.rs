@@ -121,6 +121,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     std::env::set_var("GIT_CONFIG_KEY_0", "safe.directory");
     std::env::set_var("GIT_CONFIG_VALUE_0", "*");
 
+    // Versions chosen under VPS Modules are linked into /usr/local/bin and must win over rustup's.
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var("PATH").ok().and_then(|p| crate::cluster::module_versions::links_before_cargo(&p)) {
+        std::env::set_var("PATH", path);
+    }
+
     if std::env::args()
         .nth(1)
         .map(|arg| arg == "--version" || arg == "-V")

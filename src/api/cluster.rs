@@ -1347,22 +1347,25 @@ pub(crate) async fn refresh_node_modules_handler(
     headers: HeaderMap,
     AxPath(node_id): AxPath<i64>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let _user = require_current_user(&state, &headers).await?;
+    let user = require_current_user(&state, &headers).await?;
     let mut node = state
         .cluster
         .get_node(node_id)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
         .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Node #{node_id} not found")))?;
-    let caps = refresh_single_node_caps(&state, &node, true).await?;
-    node.capabilities = caps;
-    super::module_watch::after_rescan(&state, node_id).await;
-    let watch = super::module_watch::load(&state).await;
-    let catalog = full_module_catalog(&state).await;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "node": build_node_modules_view(&node, &catalog, &watch),
-    })))
+    super::long_task::run(user.id, async move {
+        let caps = refresh_single_node_caps(&state, &node, true).await?;
+        node.capabilities = caps;
+        super::module_watch::after_rescan(&state, node_id).await;
+        let watch = super::module_watch::load(&state).await;
+        let catalog = full_module_catalog(&state).await;
+        Ok(serde_json::json!({
+            "ok": true,
+            "node": build_node_modules_view(&node, &catalog, &watch),
+        }))
+    })
+    .await
 }
 
 /// Loads a node for a module action, refusing remote nodes that are not online.
@@ -1391,10 +1394,10 @@ pub(crate) async fn install_node_modules_handler(
     let actor = verify_admin(&state, &headers).await?;
     let node = reachable_node(&state, node_id).await?;
     let catalog = full_module_catalog(&state).await;
-    let res =
-        run_install_on_single_node(&state, &actor.username, &node, &catalog, &input.module_ids)
-            .await?;
-    Ok(Json(res))
+    super::long_task::run(actor.id, async move {
+        run_install_on_single_node(&state, &actor.username, &node, &catalog, &input.module_ids).await
+    })
+    .await
 }
 
 async fn run_uninstall_on_single_node(
@@ -1425,10 +1428,10 @@ pub(crate) async fn uninstall_node_modules_handler(
     let actor = verify_admin(&state, &headers).await?;
     let node = reachable_node(&state, node_id).await?;
     let catalog = full_module_catalog(&state).await;
-    let res =
-        run_uninstall_on_single_node(&state, &actor.username, &node, &catalog, &input.module_ids)
-            .await?;
-    Ok(Json(res))
+    super::long_task::run(actor.id, async move {
+        run_uninstall_on_single_node(&state, &actor.username, &node, &catalog, &input.module_ids).await
+    })
+    .await
 }
 
 pub(crate) async fn update_node_modules_handler(
@@ -1449,8 +1452,10 @@ pub(crate) async fn update_node_modules_handler(
     if target_ids.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "No moduleIds specified for update".to_string()));
     }
-    let res = apply_modules_action(&state, &actor.username, &node, &catalog, &target_ids, ModuleAction::Update).await?;
-    Ok(Json(res))
+    super::long_task::run(actor.id, async move {
+        apply_modules_action(&state, &actor.username, &node, &catalog, &target_ids, ModuleAction::Update).await
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1481,17 +1486,17 @@ pub(crate) async fn module_version_handler(
     if crate::cluster::module_versions::parse_target(&target).is_none() {
         return Err((StatusCode::BAD_REQUEST, "Unknown module or version".into()));
     }
-    if action == VersionAction::Install {
-        let watch = super::module_watch::load(&state).await;
-        let known = watch.releases.get(input.module_id.trim()).is_some_and(|l| l.iter().any(|r| r.version == input.version.trim()));
-        if !known {
-            return Err((StatusCode::BAD_REQUEST, "This version is not in the list of current releases. Rescan and try again.".into()));
-        }
+    // Older versions are not in the list of current releases. The server looks up the official
+    // download and its checksum, so one that does not exist ends with a clear message there.
+    if action == VersionAction::Install && !crate::cluster::module_releases::is_plain_version(input.version.trim()) {
+        return Err((StatusCode::BAD_REQUEST, "Enter a version number such as 1.89.0".into()));
     }
     let node = reachable_node(&state, node_id).await?;
     let catalog = full_module_catalog(&state).await;
-    let res = apply_modules_action(&state, &actor.username, &node, &catalog, &[target], ModuleAction::Version(action)).await?;
-    Ok(Json(res))
+    super::long_task::run(actor.id, async move {
+        apply_modules_action(&state, &actor.username, &node, &catalog, &[target], ModuleAction::Version(action)).await
+    })
+    .await
 }
 
 pub(crate) async fn install_fleet_modules_handler(

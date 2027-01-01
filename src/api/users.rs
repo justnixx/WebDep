@@ -303,6 +303,7 @@ pub(crate) async fn update_user_handler(
             // The hash, not the password: `.env` keeps no plain-text password.
             crate::config::Config::sync_dotenv_admin(Some(&target.username), Some(&hashed));
         }
+        state.auth.clear_password_lockouts(&[&target.username, &target.email]);
         changes.push("password");
         if target.id != actor.id {
             revoke_reason = Some("Password reset by an administrator");
@@ -489,6 +490,7 @@ pub(crate) async fn admin_reset_user_2fa_handler(
     .await
     .map_err(db_error)?;
 
+    state.auth.clear_failures(&format!("2fa_user:{id}"));
     state.auth.invalidate_sessions();
     state.cache.invalidate_all();
     log_audit(&state, &actor.username, "user.update", Some(&target.username), Some("Reset two-factor authentication")).await;

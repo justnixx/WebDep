@@ -22,6 +22,8 @@ const NEW_DIR: &str = "pgdata-new";
 const OLD_PREFIX: &str = "pgdata-old-";
 /// A new copy that was not accepted, on its way to being deleted.
 const FAILED_DIR: &str = "pgdata-failed";
+/// An old copy an admin deleted. Renamed first, so half a folder is never taken for usable data.
+const DELETING_PREFIX: &str = "pgdata-deleting-";
 /// Room for the new server's own files, on top of a full copy of the data.
 const SPARE_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -54,7 +56,13 @@ pub struct Status {
     pub blocked_target: Option<u32>,
     pub last_result: Option<Outcome>,
     /// Copies of the data from before earlier moves.
-    pub old_copies: Vec<String>,
+    pub old_copies: Vec<OldCopy>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct OldCopy {
+    pub name: String,
+    pub bytes: u64,
 }
 
 fn control_dir(data_dir: &Path) -> PathBuf {
@@ -91,7 +99,47 @@ pub fn status(data_dir: &Path) -> Status {
     let old_installed = newer.is_some() && version.is_some_and(|v| PgBinaries::for_major(v).is_ok());
     let (target, blocked_target) = if old_installed { (newer, None) } else { (None, newer) };
     let last_result = std::fs::read_to_string(control.join(RESULT_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok());
-    Status { managed, version, target, blocked_target, last_result, old_copies: old_copies(&control) }
+    let old_copies = old_copies(&control)
+        .into_iter()
+        .map(|name| OldCopy { bytes: crate::monitor::get_path_disk_size_fresh(&control.join(&name)), name })
+        .collect();
+    Status { managed, version, target, blocked_target, last_result, old_copies }
+}
+
+/// Deletes one copy kept from an earlier move. Refuses while the panel's own data is not clearly in
+/// place, because the copy could then be the only one left. Blocking.
+pub fn delete_old_copy(data_dir: &Path, name: &str) -> Result<(), String> {
+    let control = control_dir(data_dir);
+    // Only names found in the folder count, so a name can never point anywhere else.
+    if !old_copies(&control).iter().any(|n| n == name) {
+        return Err("This copy no longer exists.".into());
+    }
+    if control.join(REQUEST_FILE).exists() {
+        return Err("The panel's data is about to be moved. Try again after that.".into());
+    }
+    let pgdata = control.join("pgdata");
+    if !matches!(data_major_version(&pgdata), Ok(Some(_))) || !read_pg_pid(&pgdata).is_some_and(is_process_alive) {
+        return Err("The panel's own database was not found running, so the old copy was kept.".into());
+    }
+    let copy = control.join(name);
+    if !std::fs::symlink_metadata(&copy).is_ok_and(|m| m.is_dir()) {
+        return Err(format!("{} is not a folder, so it was left alone.", copy.display()));
+    }
+    if read_pg_pid(&copy).is_some_and(is_process_alive) {
+        return Err("A database may still be running from this copy, so it was kept.".into());
+    }
+    let going = unused_name(&control, &format!("{DELETING_PREFIX}{}", &name[OLD_PREFIX.len()..]));
+    std::fs::rename(&copy, &going).map_err(|e| format!("Couldn't delete the old copy: {e}"))?;
+    std::fs::remove_dir_all(&going).map_err(|e| format!("Only part of the old copy could be deleted. The rest is in {}: {e}", going.display()))
+}
+
+/// Finishes deletions that a restart cut off.
+fn finish_deletions(control: &Path) {
+    for entry in std::fs::read_dir(control).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(DELETING_PREFIX) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Asks for the move at the next start of the panel.
@@ -105,6 +153,7 @@ pub fn request(data_dir: &Path, to: u32) -> Result<(), String> {
 pub async fn run_if_requested(data_dir: &Path) {
     let control = control_dir(data_dir);
     recover_interrupted_swap(&control);
+    finish_deletions(&control);
 
     let request_file = control.join(REQUEST_FILE);
     let Ok(text) = tokio::fs::read_to_string(&request_file).await else { return };
@@ -481,7 +530,7 @@ mod tests {
         if to > p.from {
             let result = after.last_result.expect("a result");
             assert!(result.ok && result.from == p.from && result.to == to, "{result:?}");
-            assert_eq!(after.old_copies, [format!("{OLD_PREFIX}{}", p.from)]);
+            assert_eq!(after.old_copies.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), [format!("{OLD_PREFIX}{}", p.from)]);
         } else {
             assert!(after.last_result.is_none() && after.old_copies.is_empty());
         }
@@ -595,6 +644,38 @@ mod tests {
         let msg = failure_message(&control, 16, 18, "Why.");
         assert!(!msg.contains("stays on") && msg.contains("pgdata-old-16") && msg.ends_with("Why."), "{msg}");
         let _ = std::fs::remove_dir_all(&control);
+    }
+
+    #[test]
+    fn an_old_copy_is_deleted_only_while_the_panels_data_is_in_use() {
+        let root = std::env::temp_dir().join(format!("webdep-pgmove-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let control = root.join("control-pg");
+        for (name, version) in [("pgdata", "18"), ("pgdata-old-16", "16"), ("pgdata-old-17", "17")] {
+            std::fs::create_dir_all(control.join(name).join("base")).unwrap();
+            std::fs::write(control.join(name).join("PG_VERSION"), version).unwrap();
+        }
+        // The panel's database is not running.
+        assert!(delete_old_copy(&root, "pgdata-old-16").is_err());
+        assert!(control.join("pgdata-old-16/PG_VERSION").exists());
+
+        // This test stands in for the running server.
+        std::fs::write(control.join("pgdata/postmaster.pid"), format!("{}\n", std::process::id())).unwrap();
+        for bad in ["pgdata", "../control-pg/pgdata", "pgdata-old-16/../pgdata", "pgdata-old-15", ""] {
+            assert!(delete_old_copy(&root, bad).is_err(), "{bad}");
+        }
+        delete_old_copy(&root, "pgdata-old-16").unwrap();
+        assert_eq!(old_copies(&control), ["pgdata-old-17"]);
+        assert!(control.join("pgdata/PG_VERSION").exists());
+
+        // A copy that a server still uses stays.
+        std::fs::write(control.join("pgdata-old-17/postmaster.pid"), format!("{}\n", std::process::id())).unwrap();
+        assert!(delete_old_copy(&root, "pgdata-old-17").is_err());
+
+        std::fs::create_dir_all(control.join("pgdata-deleting-16/base")).unwrap();
+        finish_deletions(&control);
+        assert!(!control.join("pgdata-deleting-16").exists() && control.join("pgdata-old-17").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

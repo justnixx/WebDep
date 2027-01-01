@@ -19,7 +19,7 @@ import {
   closeModal,
   formatRelativeTime,
 } from './state.js';
-import { api, toast } from './api.js';
+import { api, apiLong, toast } from './api.js';
 
 let modulesData = null;
 const activeInstalls = new Set();
@@ -127,7 +127,7 @@ export async function refreshNodeModules(nodeId, nodeName = '') {
   renderModulesView();
   try {
     // Rescan also refreshes the node's package index (up to ~2 minutes) to find updates.
-    await api(`/api/cluster/nodes/${nodeId}/modules/refresh`, { method: 'POST', timeoutMs: 180000 });
+    await apiLong(`/api/cluster/nodes/${nodeId}/modules/refresh`, { method: 'POST', timeoutMs: 180000 });
     await loadModulesView(true);
     toast(`Refreshed modules for ${nodeName || `node #${nodeId}`}`, 'success');
   } catch (err) {
@@ -144,7 +144,7 @@ export async function installNodeModules(nodeId, moduleIds = [], label = '') {
   setInstallBusy(key, true);
   renderModulesView();
   try {
-    const res = await api(`/api/cluster/nodes/${nodeId}/modules/install`, {
+    const res = await apiLong(`/api/cluster/nodes/${nodeId}/modules/install`, {
       method: 'POST',
       body: { moduleIds },
       timeoutMs: 600000,
@@ -183,7 +183,7 @@ export async function uninstallNodeModules(nodeId, moduleId, moduleName = '', no
   setInstallBusy(key, true);
   renderModulesView();
   try {
-    const res = await api(`/api/cluster/nodes/${nodeId}/modules/uninstall`, {
+    const res = await apiLong(`/api/cluster/nodes/${nodeId}/modules/uninstall`, {
       method: 'POST',
       body: { moduleIds: [moduleId] },
       timeoutMs: 600000,
@@ -221,7 +221,7 @@ export async function updateNodeModule(nodeId, moduleId, moduleName = '', nodeNa
   setInstallBusy(key, true);
   renderModulesView();
   try {
-    const res = await api(`/api/cluster/nodes/${nodeId}/modules/update`, {
+    const res = await apiLong(`/api/cluster/nodes/${nodeId}/modules/update`, {
       method: 'POST',
       body: { moduleIds: [moduleId] },
       timeoutMs: 600000,
@@ -313,6 +313,11 @@ let versionsTarget = null;
 
 export function openModuleVersions(nodeId, moduleId) {
   versionsTarget = { nodeId: Number(nodeId), moduleId };
+  const input = document.getElementById('module-version-input');
+  if (input) {
+    input.value = '';
+    input.placeholder = VERSION_EXAMPLES[moduleId] || '';
+  }
   renderVersionsModal();
   openModal('modal-module-versions');
 }
@@ -334,11 +339,15 @@ function renderVersionsModal() {
     || activeInstalls.has(`node:${nodeId}:${moduleId}`)
     || activeInstalls.has(`update:${nodeId}:${moduleId}`);
   const off = busy ? 'disabled' : '';
+  const otherButton = document.getElementById('module-version-install');
+  if (otherButton) otherButton.disabled = busy;
   const act = (action, version, shown) => `window.changeModuleVersion(${nodeId}, ${jsArg(moduleId)}, ${jsArg(version)}, ${jsArg(action)}, ${jsArg(shown)})`;
   const working = (action, version, text, busyText) => (activeInstalls.has(`version:${nodeId}:${moduleId}:${action}:${version}`) ? busyText : text);
 
+  // rustup's copy is always found ahead of the system's, so switching to that one can't work.
+  const byHand = copies.some((c) => c.source === 'manual');
   const installedRows = copies.map((c) => {
-    const target = c.source === 'system' ? 'system' : c.version;
+    const target = c.source === 'panel' ? c.version : c.source;
     const shown = c.version || shortVersion(st.version);
     const canUpgrade = c.source === 'system' && c.active && st.updateAvailable;
     return `
@@ -346,12 +355,12 @@ function renderVersionsModal() {
         <div class="module-version-info">
           <span class="module-version-number">${escapeHtml(shown)}</span>
           ${c.active ? '<span class="badge badge-success">In use</span>' : ''}
-          <span class="module-version-note">${c.source === 'system' ? 'From the system packages' : 'Installed by the panel'}</span>
+          <span class="module-version-note">${{ system: 'From the system packages', manual: 'Installed by hand (rustup)' }[c.source] || 'Installed by the panel'}</span>
         </div>
         <div class="module-version-actions">
           ${canUpgrade ? `<button type="button" class="btn btn-secondary btn-sm" ${off} onclick="window.updateNodeModule(${nodeId}, ${jsArg(moduleId)}, ${jsArg(entry.name)}, ${jsArg(moduleNodeLabel(node))}, ${jsArg(st.updateAvailable)})">Update to ${escapeHtml(st.updateAvailable)}</button>` : ''}
-          ${c.active ? '' : `<button type="button" class="btn btn-secondary btn-sm" ${off} onclick="${act('use', target, shown)}">${working('use', target, 'Use', 'Switching…')}</button>`}
-          <button type="button" class="btn btn-secondary btn-sm modules-uninstall-btn" ${off} onclick="${act('remove', target, shown)}">${working('remove', target, 'Remove', 'Removing…')}</button>
+          ${c.active || (c.source === 'system' && byHand) ? '' : `<button type="button" class="btn btn-secondary btn-sm" ${off} onclick="${act('use', target, shown)}">${working('use', target, 'Use', 'Switching…')}</button>`}
+          ${c.source === 'manual' ? '' : `<button type="button" class="btn btn-secondary btn-sm modules-uninstall-btn" ${off} onclick="${act('remove', target, shown)}">${working('remove', target, 'Remove', 'Removing…')}</button>`}
         </div>
       </li>`;
   });
@@ -402,6 +411,29 @@ function renderVersionsModal() {
     <p class="module-versions-empty">Running apps keep their version until they restart. Old versions stay until you remove them.</p>`);
 }
 
+const VERSION_EXAMPLES = { node: '20.18.1', java: '21.0.3', go: '1.22.5', rust: '1.89.0', dotnet: '8.0.404' };
+
+// Installs the version typed under "Install another version", or switches to it when it is here.
+export function installOtherVersion() {
+  const input = document.getElementById('module-version-input');
+  if (!versionsTarget || !input) return;
+  const { nodeId, moduleId } = versionsTarget;
+  const version = input.value.trim().replace(/^v/i, '');
+  if (!/^\d+(\.\d+)*$/.test(version)) {
+    toast(`Enter a version number such as ${VERSION_EXAMPLES[moduleId] || '1.2.3'}`, 'error');
+    input.focus();
+    return;
+  }
+  const node = (modulesData?.nodes || []).find((n) => Number(n.nodeId) === nodeId);
+  const copies = (node?.modules || []).find((m) => m.id === moduleId)?.copies || [];
+  const here = copies.find((c) => c.source === 'panel' && c.version === version);
+  if (here?.active) {
+    toast(`${version} is already in use`, 'info');
+    return;
+  }
+  void changeModuleVersion(nodeId, moduleId, version, here ? 'use' : 'install');
+}
+
 export async function changeModuleVersion(nodeId, moduleId, version, action, shown = version) {
   const key = `version:${nodeId}:${moduleId}:${action}:${version}`;
   if ([...activeInstalls].some((k) => k.startsWith(`version:${nodeId}:`))) return;
@@ -410,12 +442,13 @@ export async function changeModuleVersion(nodeId, moduleId, version, action, sho
   const name = (modulesData?.catalog || []).find((c) => c.id === moduleId)?.name || moduleId;
   const host = node ? moduleNodeLabel(node) : `Node #${nodeId}`;
   const copies = st?.copies || [];
-  const removing = copies.find((c) => (c.source === 'system' ? 'system' : c.version) === version);
+  const removing = copies.find((c) => (c.source === 'panel' ? c.version : c.source) === version);
   const last = copies.length < 2;
+  const listed = (modulesData?.releases?.[moduleId] || []).some((r) => r.version === version);
   const texts = {
     install: {
       title: `Install ${name} ${shown}?`,
-      message: `Install ${name} ${shown} on ${host} and use it for new starts and deployments? ${st?.installed ? 'The version you have now stays installed, and you can switch back.' : 'You can remove it at any time.'}`,
+      message: `Install ${name} ${shown} on ${host} and use it for new starts and deployments? ${st?.installed ? 'The version you have now stays installed, and you can switch back.' : 'You can remove it at any time.'}${listed ? '' : ' It is not on the list of current releases, so it may no longer get security fixes.'}`,
       confirmText: 'Install',
     },
     use: {
@@ -439,7 +472,7 @@ export async function changeModuleVersion(nodeId, moduleId, version, action, sho
   renderModulesView();
   renderVersionsModal();
   try {
-    const res = await api(`/api/cluster/nodes/${nodeId}/modules/version`, {
+    const res = await apiLong(`/api/cluster/nodes/${nodeId}/modules/version`, {
       method: 'POST',
       body: { moduleId, version, action },
       timeoutMs: 600000,
@@ -665,4 +698,5 @@ window.installNodeModules = installNodeModules;
 window.uninstallNodeModules = uninstallNodeModules;
 window.updateNodeModule = updateNodeModule;
 window.openModuleVersions = openModuleVersions;
+window.installOtherVersion = installOtherVersion;
 window.changeModuleVersion = changeModuleVersion;

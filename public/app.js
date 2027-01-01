@@ -47,6 +47,8 @@ let pollInFlight = false;
 
 async function pollTick() {
   if (pollInFlight || document.hidden || state.filesOpenPath) return;
+  // Not before sign-in, nor during the first sign-in steps.
+  if (!document.body.classList.contains('auth-verified')) return;
   pollInFlight = true;
   try {
     if (state.currentView === 'overview') {
