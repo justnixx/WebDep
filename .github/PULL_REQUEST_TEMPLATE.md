@@ -17,7 +17,7 @@ Fixes #
 - [ ] `cargo check --all-targets --locked` passes
 - [ ] `cargo test --no-fail-fast --locked` passes
 - [ ] Frontend syntax verified (if `public/` files changed, e.g., `node --check public/app.js`)
-- [ ] Tested on Linux and/or Windows target as applicable
+- [ ] Tested on Linux
 
 ## Screenshots / Notes (if UI changed)
 

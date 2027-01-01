@@ -43,8 +43,7 @@ pub fn remove_database_backups(data_dir: &Path, database_id: i64) {
 }
 
 fn tool(bins: &PgBinaries, name: &str) -> PathBuf {
-    let ext = if cfg!(windows) { ".exe" } else { "" };
-    bins.psql.with_file_name(format!("{name}{ext}"))
+    bins.psql.with_file_name(name)
 }
 
 /// Last part of a tool's error output, which is where the reason is.
@@ -62,10 +61,6 @@ fn base_command(program: &Path, conn: &DbConn) -> tokio::process::Command {
         .env("PGPASSWORD", &conn.password)
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
     cmd
 }
 

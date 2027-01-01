@@ -211,7 +211,6 @@ pub(crate) async fn create_project_handler(
     if p.deploy_dir.trim().is_empty()
         || p.deploy_dir.starts_with("./")
         || p.deploy_dir.starts_with(".\\")
-        || (cfg!(windows) && p.deploy_dir.starts_with("/var/www/") && !std::path::Path::new(&p.deploy_dir).exists())
     {
         let rel = if p.deploy_dir.starts_with("./") || p.deploy_dir.starts_with(".\\") {
             p.deploy_dir.trim_start_matches("./").trim_start_matches(".\\").to_string()

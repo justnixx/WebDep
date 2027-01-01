@@ -510,15 +510,21 @@ async fn refuse_while_busy(state: &AppState) -> Result<(), (StatusCode, String)>
     }
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct PostgresMove {
+    to: u32,
+}
+
 /// Backs the panel's database up, then restarts the panel, which moves the data while it starts.
 pub(crate) async fn postgres_upgrade_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Json(PostgresMove { to }): Json<PostgresMove>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let actor = verify_admin(&state, &headers).await?;
     let status = postgres_status(&state).await?;
-    let (Some(from), Some(to)) = (status.version, status.target) else {
-        return Err((StatusCode::CONFLICT, "There is no newer PostgreSQL version to move to.".into()));
+    let Some(from) = status.version.filter(|_| status.targets.contains(&to)) else {
+        return Err((StatusCode::CONFLICT, format!("The panel's data can't be moved to PostgreSQL {to}. Reload the page to see the versions it can move to.")));
     };
     refuse_while_busy(&state).await?;
     let data_dir = state.cluster.data_dir();
@@ -540,7 +546,7 @@ pub(crate) async fn postgres_upgrade_handler(
     Ok(Json(serde_json::json!({ "ok": true, "from": from, "to": to, "backup": backup.name })))
 }
 
-/// Deletes the data kept from before a move to a newer PostgreSQL, for good.
+/// Deletes the data kept from before a move to another PostgreSQL version, for good.
 pub(crate) async fn delete_old_postgres_handler(
     State(state): State<AppState>,
     headers: HeaderMap,

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-labelledby="t d">
   <title id="t">How releases are made</title>
-  <desc id="d">Pushing to main runs the tests and the SonarCloud check, builds Linux and Windows binaries, and publishes a release. A commit message with [minor] bumps the minor version, for example from 3.5.3 to 3.6.0.</desc>
+  <desc id="d">Pushing to main runs the tests and the SonarCloud check, builds the Linux binaries, and publishes a release. A commit message with [minor] bumps the minor version, for example from 3.5.3 to 3.6.0.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
     .code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; }
@@ -53,19 +53,14 @@
     <animate attributeName="fill" values="#64748b;#64748b;#e2e8f0;#e2e8f0;#64748b" keyTimes="0;0.6;0.62;.98;1" dur="9s" repeatCount="indefinite"/>
   </text>
   <g opacity="0">
-    <rect class="bin" x="628" y="156" width="88" height="22" rx="11"/>
-    <text class="bin-text" x="672" y="171" text-anchor="middle">Linux x86_64</text>
+    <rect class="bin" x="677" y="156" width="88" height="22" rx="11"/>
+    <text class="bin-text" x="721" y="171" text-anchor="middle">Linux x86_64</text>
     <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.62;0.65;.98;1" dur="9s" repeatCount="indefinite"/>
   </g>
   <g opacity="0">
-    <rect class="bin" x="726" y="156" width="88" height="22" rx="11"/>
-    <text class="bin-text" x="770" y="171" text-anchor="middle">Linux ARM64</text>
+    <rect class="bin" x="775" y="156" width="88" height="22" rx="11"/>
+    <text class="bin-text" x="819" y="171" text-anchor="middle">Linux ARM64</text>
     <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.67;0.7;.98;1" dur="9s" repeatCount="indefinite"/>
-  </g>
-  <g opacity="0">
-    <rect class="bin" x="824" y="156" width="88" height="22" rx="11"/>
-    <text class="bin-text" x="868" y="171" text-anchor="middle">Windows</text>
-    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.72;0.75;.98;1" dur="9s" repeatCount="indefinite"/>
   </g>
 
   <!-- the release -->

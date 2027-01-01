@@ -64,7 +64,6 @@ pub fn next_available_mesh_ip(existing: &[String]) -> String {
 /// Generates a Curve25519 (WireGuard) keypair `(private_b64, public_b64)`.
 /// Uses `wg genkey`/`wg pubkey` when installed; falls back to pure-Rust RFC 7748 X25519.
 pub fn generate_wireguard_keypair() -> (String, String) {
-    #[cfg(unix)]
     if let Some(pair) = try_wg_cli_keypair() {
         return pair;
     }
@@ -79,7 +78,6 @@ pub fn generate_wireguard_keypair() -> (String, String) {
     (STANDARD.encode(sk), STANDARD.encode(pk))
 }
 
-#[cfg(unix)]
 fn try_wg_cli_keypair() -> Option<(String, String)> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -439,9 +437,6 @@ pub fn detect_capabilities_with_p2p(p2p_port: Option<u16>) -> NodeCapabilities {
 }
 
 fn command_exists(bin: &str) -> bool {
-    #[cfg(windows)]
-    let check = std::process::Command::new("where").arg(bin).output();
-    #[cfg(not(windows))]
     let check = std::process::Command::new("which").arg(bin).output();
     check.map(|o| o.status.success()).unwrap_or(false)
 }
@@ -458,14 +453,12 @@ pub async fn reconcile_mesh_network(manifest: &NodeStateManifest, data_dir: &Pat
         .unwrap_or(true);
     if changed {
         let _ = tokio::fs::write(&local_conf_path, &rendered).await;
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = tokio::fs::set_permissions(&local_conf_path, std::fs::Permissions::from_mode(0o600)).await;
         }
     }
 
-    #[cfg(unix)]
     {
         if command_exists("wg") && command_exists("wg-quick") {
             let sys_conf = Path::new("/etc/wireguard/webdep0.conf");

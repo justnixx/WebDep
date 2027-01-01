@@ -482,18 +482,10 @@ export async function generateNodeEnrollToken() {
     const freshEl = document.getElementById('add-node-fresh-cmd');
     const svcEl = document.getElementById('add-node-service-cmd');
     const cmdEl = document.getElementById('add-node-join-cmd');
-    const psEl = document.getElementById('add-node-ps-cmd');
     const tokEl = document.getElementById('add-node-raw-token');
     if (freshEl) freshEl.value = res.freshVpsCommand || '';
     if (svcEl) svcEl.value = res.serviceCommand || '';
     if (cmdEl) cmdEl.value = res.joinCommand || '';
-    if (psEl) {
-      const idx = Math.max(2, (state.nodes || []).length + 1);
-      const safeDir = `C:\\tmp\\webdep-node${idx}`;
-      const port = 4690 + idx;
-      const flags = (res.joinCommand || '').replace(/^webdep\s+/, '');
-      psEl.value = `mkdir ${safeDir} -Force | Out-Null; cd ${safeDir}; Set-Content .env @("DATA_DIR=${safeDir}\\data", "PORT=${port}"); $env:WEBDEP_NODE_P2P_BIND="127.0.0.1"; $env:WEBDEP_NODE_P2P_PORT="0"; webdep.exe ${flags}`;
-    }
     if (tokEl) tokEl.textContent = res.token || '';
     const ttlMin = Math.round(ttlSeconds / 60);
     setText('add-node-result-title', `Join command for ${label}`);

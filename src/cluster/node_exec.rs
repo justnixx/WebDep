@@ -3008,13 +3008,6 @@ fn remove_path_any(path: &Path) -> Result<(), String> {
         }
     }
     if meta.is_dir() {
-        #[cfg(windows)]
-        {
-            // Also remove Windows junctions cleanly without following targets
-            if std::fs::remove_dir(path).is_ok() {
-                return Ok(());
-            }
-        }
         std::fs::remove_dir_all(path)
             .map_err(|e| format!("Failed removing '{}': {e}", path.display()))
     } else {
@@ -3032,20 +3025,9 @@ fn copy_path_preserving_symlinks(src: &Path, dst: &Path) -> Result<(), String> {
         if let Some(parent) = dst.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&target, dst)
                 .map_err(|e| format!("Failed creating symlink '{}': {e}", dst.display()))?;
-        }
-        #[cfg(windows)]
-        {
-            if src.is_dir() {
-                std::os::windows::fs::symlink_dir(&target, dst)
-                    .map_err(|e| format!("Failed creating dir symlink '{}': {e}", dst.display()))?;
-            } else {
-                std::os::windows::fs::symlink_file(&target, dst)
-                    .map_err(|e| format!("Failed creating file symlink '{}': {e}", dst.display()))?;
-            }
         }
         return Ok(());
     }
@@ -3065,7 +3047,6 @@ fn copy_path_preserving_symlinks(src: &Path, dst: &Path) -> Result<(), String> {
     }
     std::fs::copy(src, dst)
         .map_err(|e| format!("Failed copying '{}': {e}", src.display()))?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(meta.permissions().mode()));
@@ -3507,7 +3488,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
-    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_panel_can_cancel_a_deployment_that_builds_or_waits() {
         let data_dir = temp_dir("webdep-cancel");

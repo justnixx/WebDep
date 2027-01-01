@@ -479,7 +479,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
     #[test]
     fn app_home_resolves_symlinked_current_directory() {
         let dir = std::env::temp_dir().join(format!("webdep-app-home-{}", std::process::id()));

@@ -1,5 +1,4 @@
 use std::path::Path;
-#[cfg(unix)]
 use tokio::process::Command;
 
 /// Parse and validate an IPv4/IPv6 address or CIDR notation so malformed/injected rules cannot enter pg_hba.conf or ufw.
@@ -24,17 +23,13 @@ pub fn parse_valid_ip_or_cidr(raw: &str) -> Option<String> {
 }
 
 /// Subnet of the WireGuard mesh between nodes.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub const MESH_SUBNET: &str = "10.200.0.0/16";
 
 pub fn generate_pg_hba(access_mode: &str, allowed_ips: &str) -> String {
     let mut hba = String::new();
     hba.push_str("# PostgreSQL Client Authentication Configuration File (WebDep Managed)\n");
     hba.push_str("# TYPE  DATABASE        USER            ADDRESS                 METHOD\n");
-    // Unix-socket ("local") rules are not supported on Windows and make PostgreSQL reject pg_hba.conf
-    if !cfg!(windows) {
-        hba.push_str("local   all             all                                     trust\n");
-    }
+    hba.push_str("local   all             all                                     trust\n");
     hba.push_str("host    all             all             127.0.0.1/32            scram-sha-256\n");
     hba.push_str("host    all             all             ::1/128                 scram-sha-256\n");
     // Allow encrypted Web-Node WireGuard P2P mesh subnet for cross-node DB connections
@@ -142,7 +137,6 @@ pub async fn sync_firewall_rules(port: u16, access_mode: &str, allowed_ips: &str
     if port == 0 || !crate::runtime::port::firewall_management_enabled() {
         return;
     }
-    #[cfg(unix)]
     {
         // The WireGuard mesh is private and encrypted: other nodes (and the core) may always reach
         // the database over it, whatever the public access mode is.
@@ -171,17 +165,12 @@ pub async fn sync_firewall_rules(port: u16, access_mode: &str, allowed_ips: &str
             }
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (port, access_mode, allowed_ips);
-    }
 }
 
 pub async fn remove_firewall_rules(port: u16, allowed_ips: &str) {
     if port == 0 || !crate::runtime::port::firewall_management_enabled() {
         return;
     }
-    #[cfg(unix)]
     {
         let _ = Command::new("sudo").args(["ufw", "delete", "allow", &format!("{}/tcp", port)]).output().await;
         let _ = Command::new("sudo")
@@ -200,10 +189,6 @@ pub async fn remove_firewall_rules(port: u16, allowed_ips: &str) {
                     .await;
             }
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (port, allowed_ips);
     }
 }
 

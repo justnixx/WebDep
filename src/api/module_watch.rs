@@ -105,7 +105,7 @@ fn updates_on(node: &ClusterNode, releases: &ReleaseMap) -> Vec<(String, String)
         .filter(|m| m.installed)
         .filter_map(|m| {
             let name = catalog.iter().find(|c| c.id == m.id)?.name.clone();
-            let newer = module_releases::newer_release(&m.version, module_releases::releases_for(releases, &m.id, &m.version));
+            let newer = module_releases::newer_release(&module_releases::installed_version(&m.id, &m.version), module_releases::releases_for(releases, &m.id, &m.version));
             let version = newer.map(|r| r.version.clone()).or_else(|| (!m.update_available.is_empty()).then(|| m.update_available.clone()))?;
             Some((name, version))
         })

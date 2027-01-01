@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::engines::{detect_mariadb, redis_index, Engine};
+use super::engines::{mariadb_tools, redis_index, Engine};
 use super::resp::{Client, Reply};
 use crate::db_backups::{DbConn, DumpInfo};
 
@@ -25,17 +25,6 @@ fn tail(text: &[u8]) -> String {
     let start = t.len().saturating_sub(500);
     let start = (start..=t.len()).find(|i| t.is_char_boundary(*i)).unwrap_or(0);
     t[start..].to_string()
-}
-
-fn no_window(cmd: &mut tokio::process::Command) {
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = cmd;
-    }
 }
 
 async fn prepare_part(dest: &Path) -> Result<PathBuf, String> {
@@ -98,12 +87,11 @@ fn maria_base(program: &Path, conn: &DbConn) -> tokio::process::Command {
         .env("MYSQL_PWD", &conn.password)
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    no_window(&mut cmd);
     cmd
 }
 
 async fn mariadb_dump(conn: &DbConn, dest: &Path) -> Result<DumpInfo, String> {
-    let bins = detect_mariadb()?;
+    let bins = mariadb_tools()?;
     let part = prepare_part(dest).await?;
     let mut cmd = maria_base(&bins.dump, conn);
     cmd.args([
@@ -157,7 +145,7 @@ async fn file_ends_with_mark(path: &Path, mark: &str) -> bool {
 }
 
 async fn mariadb_run_sql(conn: &DbConn, sql: &str) -> Result<(), String> {
-    let bins = detect_mariadb()?;
+    let bins = mariadb_tools()?;
     let mut cmd = maria_base(&bins.client, conn);
     cmd.arg("-e").arg(sql).stdout(Stdio::null()).stderr(Stdio::piped());
     let out = tokio::time::timeout(Duration::from_secs(120), cmd.output())
@@ -176,7 +164,7 @@ async fn mariadb_wipe(conn: &DbConn) -> Result<(), String> {
 }
 
 async fn mariadb_load(conn: &DbConn, file: &Path) -> Result<(), String> {
-    let bins = detect_mariadb()?;
+    let bins = mariadb_tools()?;
     let input = tokio::fs::File::open(file).await.map_err(|e| format!("Couldn't read the backup file: {e}"))?.into_std().await;
     let mut cmd = maria_base(&bins.client, conn);
     cmd.args(["--max-allowed-packet=256M", "--default-character-set=utf8mb4"])

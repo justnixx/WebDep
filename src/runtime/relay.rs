@@ -1,7 +1,7 @@
 //! Log relay: keeps apps running, with their output captured, while the panel restarts.
 //!
 //! Without it an app's stdout/stderr are pipes into the panel process. When the panel restarts
-//! those pipes break, so the panel has to restart every app to read its output again. On Unix the
+//! those pipes break, so the panel has to restart every app to read its output again. The
 //! panel instead starts each app through `webdep --log-relay <socket> -- sh -c <command>`: a small
 //! process that owns the app's pipes and passes the lines on over a Unix socket in the app's
 //! `run/` folder. The panel (or a restarted panel) connects to that socket and reads.
@@ -17,9 +17,6 @@
 //! console.rs). Relays from protocol 1 never read the connection, so the panel only sends to 2+.
 //!
 //! `WEBDEP_LOG_RELAY=0` turns it off (apps are then piped straight into the panel, as before).
-//! Windows always pipes straight into the panel.
-
-#![cfg_attr(not(unix), allow(dead_code))]
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -64,8 +61,7 @@ pub enum Msg {
 /// program run with a flag, and under `cargo test` this program is the test runner
 /// (tests/log_relay.rs runs the real binary instead).
 pub fn enabled() -> bool {
-    cfg!(unix)
-        && !cfg!(test)
+    !cfg!(test)
         && !std::env::var(ENV_ENABLE).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"))
 }
 
@@ -198,20 +194,11 @@ async fn pump<W: AsyncWrite + Unpin>(queue: &Mutex<Queue>, writer: &mut W) -> st
 
 /// The exit status a relay reports, as an `ExitStatus` for the code that waits on apps.
 pub fn exit_status(code: Option<i32>, signal: Option<i32>) -> ExitStatus {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        match (code, signal) {
-            (_, Some(sig)) => ExitStatus::from_raw(sig & 0x7f),
-            (Some(code), None) => ExitStatus::from_raw((code & 0xff) << 8),
-            (None, None) => ExitStatus::from_raw(0),
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::ExitStatusExt;
-        let _ = signal;
-        ExitStatus::from_raw(code.unwrap_or(1) as u32)
+    use std::os::unix::process::ExitStatusExt;
+    match (code, signal) {
+        (_, Some(sig)) => ExitStatus::from_raw(sig & 0x7f),
+        (Some(code), None) => ExitStatus::from_raw((code & 0xff) << 8),
+        (None, None) => ExitStatus::from_raw(0),
     }
 }
 
@@ -265,7 +252,6 @@ impl AppProcess {
         if let Some(child) = self.child.as_mut() {
             return child.start_kill();
         }
-        #[cfg(unix)]
         if self.pid > 1 && self.pid <= i32::MAX as u32 {
             // SAFETY: plain kill(2) on a known positive pid.
             unsafe {
@@ -319,10 +305,8 @@ where
     Ok((relay_pid, version))
 }
 
-#[cfg(unix)]
 pub use unix::{connect, run};
 
-#[cfg(unix)]
 mod unix {
     use super::*;
     use tokio::net::{UnixListener, UnixStream};
@@ -663,7 +647,6 @@ mod tests {
     #[test]
     fn exit_status_maps_codes() {
         assert_eq!(exit_status(Some(2), None).code(), Some(2));
-        #[cfg(unix)]
         {
             use std::os::unix::process::ExitStatusExt;
             assert_eq!(exit_status(None, Some(9)).signal(), Some(9));

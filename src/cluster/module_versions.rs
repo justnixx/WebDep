@@ -1,15 +1,21 @@
-//! Several versions of one language on a server, side by side.
+//! Several versions of one module on a server, side by side.
 //!
-//! Node.js, Java, Go, Rust and .NET publish ready-made Linux downloads. The panel installs a chosen
-//! version into its own folder, `/usr/local/lib/webdep-modules/<module>/<version>`, and links its
-//! commands into `/usr/local/bin`, which comes before the system's `/usr/bin`. So:
+//! The panel installs a chosen version into its own folder,
+//! `/usr/local/lib/webdep-modules/<module>/<version>`, and links its commands into
+//! `/usr/local/bin`, which comes before the system's `/usr/bin`. So:
 //!
 //! * the package manager's copy stays where it is and works again as soon as the links are gone;
 //! * switching back and forth only changes links;
 //! * an admin removes an old version when nothing needs it any more. Nothing is removed on its own.
 //!
-//! Every download is checked against the checksum its maker publishes, and the new version must
-//! run on this server before any link changes.
+//! Every download is checked against the checksum its maker publishes (RARLAB publishes none for
+//! UnRAR), and the new version must run on this server before any link changes. Node.js, Java, Go,
+//! Rust and .NET have ready-made downloads; `module_sources.rs` has the others.
+//!
+//! Database engines are not linked into `/usr/local/bin`. A link named `current` in the module's
+//! folder says which version new databases get, and every existing database keeps one that can read
+//! its data (`databases/versions.rs`). PostgreSQL versions are packages, which already live side by
+//! side in `/usr/lib/postgresql`.
 
 // Installing runs only on Linux; other systems keep the code for the tests.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
@@ -21,13 +27,16 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::module_releases::{compare, fetch_text, is_plain_version, version_number};
+use super::module_sources::{jobs, recipe, recipe_command};
 use super::modules::ModuleInstallResult;
+use crate::databases::PgBinaries;
 
 /// Where the panel keeps the versions it installs.
 pub const STORE: &str = "/usr/local/lib/webdep-modules";
-#[cfg(unix)]
 pub const JAVA_STORE: &str = "/usr/local/lib/webdep-modules/java";
 const LINKS: &str = "/usr/local/bin";
+/// Link in an engine's folder that names the version for new databases.
+pub const CURRENT: &str = "current";
 /// Name of the package manager's copy in requests (`node@system`).
 pub const SYSTEM: &str = "system";
 /// Name of a copy someone installed with the language's own installer (rustup) in requests.
@@ -72,30 +81,54 @@ struct Tool {
     /// Commands to link. The first one must exist and identifies the module.
     commands: &'static [&'static str],
     version_args: &'static [&'static str],
+    /// The package manager's command when it is not the first one in `/usr/bin`.
+    system: &'static [&'static str],
+    /// A database engine, which is chosen by the `current` link.
+    engine: bool,
 }
 
+/// What most tools have in common.
+const TOOL: Tool = Tool { id: "", bin_dir: "bin", commands: &[], version_args: &["--version"], system: &[], engine: false };
+
 const TOOLS: &[Tool] = &[
-    Tool { id: "node", bin_dir: "bin", commands: &["node", "npm", "npx", "corepack"], version_args: &["--version"] },
-    Tool { id: "java", bin_dir: "bin", commands: &["java", "javac", "jar", "javadoc", "jshell", "jlink", "jpackage", "jcmd", "keytool"], version_args: &["-version"] },
-    Tool { id: "go", bin_dir: "bin", commands: &["go", "gofmt"], version_args: &["version"] },
-    Tool { id: "rust", bin_dir: "bin", commands: &["rustc", "cargo", "rustdoc", "rustfmt", "cargo-fmt", "cargo-clippy", "clippy-driver"], version_args: &["--version"] },
-    Tool { id: "dotnet", bin_dir: "", commands: &["dotnet"], version_args: &["--version"] },
+    Tool { id: "node", bin_dir: "bin", commands: &["node", "npm", "npx", "corepack"], ..TOOL },
+    Tool { id: "java", bin_dir: "bin", commands: &["java", "javac", "jar", "javadoc", "jshell", "jlink", "jpackage", "jcmd", "keytool"], version_args: &["-version"], ..TOOL },
+    Tool { id: "go", bin_dir: "bin", commands: &["go", "gofmt"], version_args: &["version"], ..TOOL },
+    Tool { id: "rust", bin_dir: "bin", commands: &["rustc", "cargo", "rustdoc", "rustfmt", "cargo-fmt", "cargo-clippy", "clippy-driver"], ..TOOL },
+    Tool { id: "dotnet", bin_dir: "", commands: &["dotnet"], ..TOOL },
+    Tool { id: "python", commands: &["python3", "python", "pip3", "pip"], ..TOOL },
+    Tool { id: "ruby", commands: &["ruby", "gem", "bundle", "bundler", "irb", "rake", "erb"], ..TOOL },
+    Tool { id: "php", commands: &["php", "composer", "php-fpm", "phpize", "php-config"], ..TOOL },
+    Tool { id: "git", commands: &["git", "git-receive-pack", "git-upload-pack", "git-upload-archive", "git-shell"], ..TOOL },
+    Tool { id: "unrar", bin_dir: "", commands: &["unrar"], version_args: &[], ..TOOL },
+    Tool { id: "mariadb", bin_dir: "usr/sbin", commands: &["mariadbd"], system: &["../sbin/mariadbd", "../sbin/mysqld"], engine: true, ..TOOL },
+    Tool { id: "redis", commands: &["redis-server"], system: &["redis-server", "valkey-server"], engine: true, ..TOOL },
 ];
+
+/// The link to the PostgreSQL folder whose version new databases get.
+pub fn postgres_choice() -> PathBuf {
+    Path::new(STORE).join(POSTGRES).join(CURRENT)
+}
+const POSTGRES: &str = "postgres";
 
 fn tool(id: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|t| t.id == id)
 }
 
-/// Whether versions of `id` can be installed from their maker's downloads on such a server.
-/// Alpine is left out: these downloads need glibc.
+/// Whether the panel can install versions of `id` on such a server. Alpine is left out: the
+/// downloads need glibc. What is compiled, or comes as Debian packages, needs apt-get.
 pub fn supported(id: &str, os: &str, arch: &str, package_manager: &str) -> bool {
-    tool(id).is_some() && os == "linux" && matches!(arch, "x86_64" | "aarch64") && package_manager != "apk"
+    let needs_apt = matches!(id, POSTGRES | "mariadb") || recipe(id).is_some();
+    (tool(id).is_some() || id == POSTGRES)
+        && os == "linux"
+        && matches!(arch, "x86_64" | "aarch64")
+        && if needs_apt { package_manager == "apt-get" } else { package_manager != "apk" }
 }
 
 /// Splits `node@26.15.1` or `node@system`; `None` when either half is not acceptable.
 pub fn parse_target(target: &str) -> Option<(&str, &str)> {
     let (id, version) = target.split_once('@')?;
-    (tool(id).is_some() && (version == SYSTEM || version == MANUAL || is_plain_version(version))).then_some((id, version))
+    ((tool(id).is_some() || id == POSTGRES) && (version == SYSTEM || version == MANUAL || is_plain_version(version))).then_some((id, version))
 }
 
 /// The folders to work in, so the tests can use their own.
@@ -137,14 +170,19 @@ impl Place {
 
     /// The version a link in `/usr/local/bin` points to, when it is one of ours.
     fn linked(&self, tool: &Tool, name: &str) -> Option<String> {
+        if tool.engine {
+            return std::fs::read_link(self.store.join(tool.id).join(CURRENT)).ok()?.into_os_string().into_string().ok();
+        }
         let target = std::fs::read_link(self.links.join(name)).ok()?;
         let rest = target.strip_prefix(self.store.join(tool.id)).ok()?;
         rest.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned())
     }
 
     fn system_command(&self, tool: &Tool) -> Option<PathBuf> {
-        let path = self.system.join(tool.commands[0]);
-        path.is_file().then_some(path)
+        let names = if tool.system.is_empty() { &tool.commands[..1] } else { tool.system };
+        let sbin = self.system.with_file_name("sbin");
+        let path = |n: &&str| n.strip_prefix("../sbin/").map_or_else(|| self.system.join(n), |n| sbin.join(n));
+        names.iter().map(path).find(|p| p.is_file())
     }
 
     /// A copy from rustup. It is used ahead of the package manager's when nothing is linked.
@@ -157,7 +195,7 @@ impl Place {
 
     fn copies(&self, tool: &Tool) -> Vec<ModuleCopy> {
         let linked = self.linked(tool, tool.commands[0]);
-        let unlinked = linked.is_none() && !self.links.join(tool.commands[0]).exists();
+        let unlinked = linked.is_none() && (tool.engine || !self.links.join(tool.commands[0]).exists());
         let manual = self.manual_command(tool);
         let mut copies: Vec<ModuleCopy> = self
             .installed(tool)
@@ -190,20 +228,66 @@ pub fn copies(id: &str) -> Vec<ModuleCopy> {
     if !cfg!(target_os = "linux") {
         return Vec::new();
     }
+    if id == POSTGRES {
+        return postgres_copies();
+    }
     tool(id).map(|t| Place::server().copies(t)).unwrap_or_default()
 }
 
+/// Installed PostgreSQL versions; the first one found is for new databases.
+fn postgres_copies() -> Vec<ModuleCopy> {
+    let mut majors = Vec::new();
+    let mut copies: Vec<ModuleCopy> = Vec::new();
+    for bins in PgBinaries::installed() {
+        let Some(major) = bins.major_version().filter(|m| !majors.contains(m)) else { continue };
+        majors.push(major);
+        let version = run_version(&bins.pg_ctl, &["--version"]).ok().and_then(|b| version_number(&b)).unwrap_or_else(|| major.to_string());
+        copies.push(ModuleCopy { version, source: "panel".into(), active: copies.is_empty() });
+    }
+    copies.sort_by(|a, b| compare(&b.version, &a.version));
+    copies
+}
+
+/// Why the system's copy of `id` can't be removed from this server, mostly databases that need it.
+/// `server` limits the question to one copy of an engine.
+pub fn needed_by(id: &str, server: Option<&Path>) -> Option<String> {
+    use crate::databases::{engines::Engine, versions};
+    let data = crate::config::data_dir();
+    let users = match id {
+        "mariadb" => versions::used_by(&data, Engine::MariaDb, server),
+        "redis" => versions::used_by(&data, Engine::Redis, server),
+        POSTGRES => versions::postgres_used_by(&data, server.and_then(|s| PgBinaries::from_dir(s.parent()?)?.major_version())),
+        // apt-get would take large parts of the system with it.
+        "python" => return Some("The system itself needs its own Python, so it can't be removed.".into()),
+        _ => return None,
+    };
+    (!users.is_empty()).then(|| format!("It is still needed by {}. Delete or move that first.", users.join(", ")))
+}
+
 /// A file to download and the checksum its maker publishes for it.
-#[derive(Debug, PartialEq)]
-struct Download {
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Download {
     /// The exact version, which for Java can have one more number than the one asked for.
-    version: String,
-    url: String,
-    checksum: String,
+    pub version: String,
+    /// The archive; empty when the version consists of the `extra` files alone.
+    pub url: String,
+    /// Empty when its maker publishes none.
+    pub checksum: String,
+    pub extra: Vec<ExtraFile>,
+    /// System packages the files need to run.
+    pub libraries: Vec<String>,
+}
+
+/// One more file of a version.
+#[derive(Debug, PartialEq)]
+pub(super) struct ExtraFile {
+    pub name: String,
+    pub url: String,
+    pub checksum: String,
 }
 
 /// The checksum of `file` in a `<hash>  <file>` list.
-fn checksum_of(list: &str, file: &str) -> Option<String> {
+pub(super) fn checksum_of(list: &str, file: &str) -> Option<String> {
     list.lines().find_map(|l| {
         let (hash, name) = l.split_once(char::is_whitespace)?;
         (name.trim().trim_start_matches('*') == file).then(|| hash.to_string())
@@ -215,7 +299,7 @@ fn dotnet_download(body: &str, version: &str, rid: &str) -> Option<Download> {
     let sdk = v["releases"].as_array()?.iter().flat_map(|r| r["sdks"].as_array().into_iter().flatten().chain([&r["sdk"]])).find(|s| s["version"] == version)?;
     let name = format!("dotnet-sdk-{rid}.tar.gz");
     let file = sdk["files"].as_array()?.iter().find(|f| f["name"] == name.as_str())?;
-    Some(Download { version: version.into(), url: file["url"].as_str()?.into(), checksum: file["hash"].as_str()?.into() })
+    Some(Download { version: version.into(), url: file["url"].as_str()?.into(), checksum: file["hash"].as_str()?.into(), ..Default::default() })
 }
 
 /// The version in a Temurin release name: `jdk-21.0.3+9`, or `jdk8u402-b06` (8.0.402) for Java 8.
@@ -239,7 +323,7 @@ fn java_download(body: &str, wanted: &str) -> Option<Download> {
             let binary = release["binaries"].get(0).unwrap_or(&release["binary"]);
             let package = &binary["package"];
             let version = java_version(release["release_name"].as_str()?)?;
-            Some(Download { version, url: package["link"].as_str()?.into(), checksum: package["checksum"].as_str()?.into() })
+            Some(Download { version, url: package["link"].as_str()?.into(), checksum: package["checksum"].as_str()?.into(), ..Default::default() })
         })
         .collect();
     let exact = found.iter().position(|d| d.version == wanted).unwrap_or(0);
@@ -269,18 +353,18 @@ fn find_download(id: &str, version: &str, arch: &str) -> Result<Download, String
             let base = format!("https://nodejs.org/dist/v{version}");
             let file = format!("node-v{version}-linux-{}.tar.gz", if arm { "arm64" } else { "x64" });
             let checksum = checksum_of(&fetch_text(&format!("{base}/SHASUMS256.txt"))?, &file).ok_or_else(missing)?;
-            Download { version: version.into(), url: format!("{base}/{file}"), checksum }
+            Download { version: version.into(), url: format!("{base}/{file}"), checksum, ..Default::default() }
         }
         "go" => {
             let url = format!("https://dl.google.com/go/go{version}.linux-{}.tar.gz", if arm { "arm64" } else { "amd64" });
             let checksum = fetch_text(&format!("{url}.sha256"))?.trim().to_string();
-            Download { version: version.into(), url, checksum }
+            Download { version: version.into(), url, checksum, ..Default::default() }
         }
         "rust" => {
             let file = format!("rust-{version}-{arch}-unknown-linux-gnu.tar.gz");
             let url = format!("https://static.rust-lang.org/dist/{file}");
             let checksum = checksum_of(&fetch_text(&format!("{url}.sha256"))?, &file).ok_or_else(missing)?;
-            Download { version: version.into(), url, checksum }
+            Download { version: version.into(), url, checksum, ..Default::default() }
         }
         "java" => {
             let url = java_list_url(version, if arm { "aarch64" } else { "x64" });
@@ -291,10 +375,17 @@ fn find_download(id: &str, version: &str, arch: &str) -> Result<Download, String
             let url = format!("https://builds.dotnet.microsoft.com/dotnet/release-metadata/{channel}/releases.json");
             dotnet_download(&fetch_text(&url)?, version, if arm { "linux-arm64" } else { "linux-x64" }).ok_or_else(missing)?
         }
-        _ => return Err(missing()),
+        _ => {
+            if let Some(oldest) = super::module_sources::oldest(id).filter(|o| compare(version, o).is_lt()) {
+                return Err(format!("The panel can install {id} {oldest} and newer. {version} is too old for current systems."));
+            }
+            super::module_sources::find(id, version, arch)?.ok_or_else(missing)?
+        }
     };
     // Both end up in paths and commands, so they are checked even though they come from the maker.
-    if !is_plain_version(&found.version) || !found.url.starts_with("https://") {
+    let addresses = found.extra.iter().map(|f| &f.url).chain([&found.url].into_iter().filter(|u| !u.is_empty() || found.extra.is_empty()));
+    let plain_name = |f: &ExtraFile| f.name.chars().all(|c| c.is_ascii_alphanumeric() || "-.".contains(c));
+    if !is_plain_version(&found.version) || addresses.into_iter().any(|u| !u.starts_with("https://")) || !found.extra.iter().all(plain_name) {
         return Err(format!("The download list for {id} {version} was not understood"));
     }
     Ok(found)
@@ -325,9 +416,138 @@ fn verify_checksum(file: &Path, expected: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(unix)]
 mod sys {
     use super::*;
+    use super::super::modules::{is_effective_root, run_pkg_cmd};
+
+    fn apt(args: &[&str]) -> Result<String, String> {
+        let all = [&["-o", "DPkg::Lock::Timeout=300", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"], args].concat();
+        run_pkg_cmd(!is_effective_root(), "apt-get", &all, &[("DEBIAN_FRONTEND", "noninteractive")])
+    }
+
+    /// Installs the system packages a version needs. Those this system doesn't have are left out:
+    /// names differ between releases, and the version is tried out before it is used.
+    fn install_packages(names: &[&str]) -> Result<(), String> {
+        if super::super::modules::detect_package_manager() != "apt-get" {
+            return Ok(());
+        }
+        // An index that can't be refreshed may still be good enough.
+        let _ = apt(&["update"]);
+        let known: Vec<&str> = names.iter().copied().filter(|n| offered(n)).collect();
+        if known.is_empty() {
+            return Ok(());
+        }
+        apt(&[&["install", "-y", "--no-install-recommends"], known.as_slice()].concat())
+            .map(|_| ())
+            .map_err(|e| format!("The system packages it needs could not be installed: {e}"))
+    }
+
+    /// Whether apt-get can install `package`.
+    fn offered(package: &str) -> bool {
+        let out = Command::new("apt-cache").args(["policy", package]).env("LC_ALL", "C").stdin(Stdio::null()).output();
+        out.is_ok_and(|o| {
+            let text = String::from_utf8_lossy(&o.stdout);
+            text.lines().any(|l| l.trim().strip_prefix("Candidate: ").is_some_and(|v| v != "(none)"))
+        })
+    }
+
+    /// PostgreSQL versions are packages that live side by side in `/usr/lib/postgresql`.
+    mod postgres {
+        use super::*;
+
+        /// The PostgreSQL project's own packages, for the versions this system doesn't have.
+        /// `$1` is the name of the release. Only what PostgreSQL itself needs may replace packages of
+        /// the system: everything else from there ranks below them.
+        const ADD_REPOSITORY: &str = r#"
+            set -e
+            umask 022
+            curl -fsSL --proto =https --max-time 30 -o /dev/null "https://apt.postgresql.org/pub/repos/apt/dists/$1-pgdg/InRelease"
+            mkdir -p /etc/apt/keyrings /etc/apt/sources.list.d /etc/apt/preferences.d
+            curl -fsSL --proto =https --max-time 60 -o /etc/apt/keyrings/webdep-pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            chmod 755 /etc/apt/keyrings
+            chmod 644 /etc/apt/keyrings/webdep-pgdg.asc
+            printf '%s
+' 'Package: *' 'Pin: origin apt.postgresql.org' 'Pin-Priority: 100' ''                 'Package: postgresql-common postgresql-common-dev postgresql-client-common libpq5 libpq-dev libpq-oauth'                 'Pin: origin apt.postgresql.org' 'Pin-Priority: 500' > /etc/apt/preferences.d/webdep-pgdg
+            echo "deb [signed-by=/etc/apt/keyrings/webdep-pgdg.asc] https://apt.postgresql.org/pub/repos/apt $1-pgdg main" > /etc/apt/sources.list.d/webdep-pgdg.list
+        "#;
+        /// A package would otherwise start a PostgreSQL of its own on port 5432 or the next free one.
+        const NO_SERVER_OF_ITS_OWN: &str = r#"
+            set -e
+            umask 022
+            mkdir -p /etc/postgresql-common/createcluster.d
+            echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.d/webdep.conf
+        "#;
+
+        fn shell(script: &str, arg: &str) -> Result<String, String> {
+            run_pkg_cmd(!is_effective_root(), "sh", &["-c", script, "sh", arg], &[])
+        }
+
+        fn folder(major: u32) -> PathBuf {
+            PathBuf::from(format!("/usr/lib/postgresql/{major}"))
+        }
+
+        /// Makes `major` the version for new databases.
+        fn choose(major: u32) -> Result<(), String> {
+            let link = postgres_choice();
+            let dir = link.parent().unwrap_or(Path::new(STORE));
+            let sudo = !is_effective_root();
+            run_pkg_cmd(sudo, "mkdir", &["-p", &dir.to_string_lossy()], &[])?;
+            run_pkg_cmd(sudo, "chmod", &["755", STORE, &dir.to_string_lossy()], &[])?;
+            run_pkg_cmd(sudo, "ln", &["-sfn", &folder(major).to_string_lossy(), &link.to_string_lossy()], &[])?;
+            match PgBinaries::detect().ok().and_then(|b| b.major_version()) {
+                Some(found) if found == major => Ok(()),
+                _ => Err("PG_BIN_DIR is set for this server and decides which PostgreSQL is used. Remove it from WebDep's settings first.".into()),
+            }
+        }
+
+        fn install(major: u32) -> Result<String, String> {
+            if super::super::super::module_sources::oldest(POSTGRES).is_some_and(|o| compare(&major.to_string(), o).is_lt()) {
+                return Err(format!("PostgreSQL {major} no longer gets security fixes, so the panel does not install it."));
+            }
+            let package = format!("postgresql-{major}");
+            let _ = apt(&["update"]);
+            if !offered(&package) {
+                let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+                let field = |name: &str| os.lines().find_map(|l| l.strip_prefix(name)).map(|v| v.trim_matches('"').to_string());
+                let release = field("UBUNTU_CODENAME=").or_else(|| field("VERSION_CODENAME=")).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase()));
+                let release = release.ok_or("The release of this system could not be read from /etc/os-release")?;
+                shell(ADD_REPOSITORY, &release).map_err(|e| format!("The PostgreSQL project has no packages for this system ({release}), or they could not be reached: {e}"))?;
+                apt(&["update"]).map_err(|e| format!("The package list could not be read: {e}"))?;
+                if !offered(&package) {
+                    return Err(format!("There is no PostgreSQL {major} for this system. Check that this version exists."));
+                }
+            }
+            shell(NO_SERVER_OF_ITS_OWN, "")?;
+            apt(&["install", "-y", "--no-install-recommends", &package])?;
+            let bins = PgBinaries::from_dir(&folder(major).join("bin")).ok_or_else(|| format!("{package} was installed, but its programs were not found"))?;
+            let version = run_version(&bins.pg_ctl, &["--version"])?;
+            choose(major)?;
+            Ok(format!("{} is installed and used for new databases. Existing databases and the panel's data keep their version.", version_number(&version).unwrap_or(version)))
+        }
+
+        pub(super) fn apply(version: &str, action: VersionAction) -> Result<String, String> {
+            let major: u32 = version.split('.').next().and_then(|m| m.parse().ok()).ok_or("Unknown version")?;
+            if action == VersionAction::Install {
+                return install(major);
+            }
+            let bins = PgBinaries::for_major(major)?;
+            if !bins.pg_ctl.starts_with(folder(major)) {
+                return Err(format!("{} was not installed as a package, so it can't be changed from here.", bins.pg_ctl.display()));
+            }
+            if action == VersionAction::Use {
+                choose(major)?;
+                return Ok(format!("PostgreSQL {major} is used for new databases now"));
+            }
+            if let Some(why) = needed_by(POSTGRES, Some(&bins.pg_ctl)) {
+                return Err(why);
+            }
+            let done = super::super::super::module_updates::remove_owning_package("apt-get", &folder(major).join("bin").to_string_lossy(), "pg_ctl")?;
+            if std::fs::read_link(postgres_choice()).is_ok_and(|l| l == folder(major)) {
+                run_pkg_cmd(!is_effective_root(), "rm", &["-f", &postgres_choice().to_string_lossy()], &[])?;
+            }
+            Ok(format!("{done}. Data that other programs made with it in /var/lib/postgresql/{major} was not deleted."))
+        }
+    }
 
     /// One change at a time: two installs would fight over the same links.
     static BUSY: Mutex<()> = Mutex::new(());
@@ -335,8 +555,8 @@ mod sys {
     impl Place {
         /// Runs a command with the rights needed to change system folders.
         fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
-            let sudo = self.store == Path::new(STORE) && !super::super::modules::is_effective_root();
-            super::super::modules::run_pkg_cmd(sudo, program, args, &[])
+            let sudo = self.store == Path::new(STORE) && !is_effective_root();
+            run_pkg_cmd(sudo, program, args, &[])
         }
 
         fn remove_tree(&self, dir: &Path) -> Result<(), String> {
@@ -345,6 +565,10 @@ mod sys {
 
         /// Points the commands in `/usr/local/bin` at `version`.
         pub(super) fn activate(&self, tool: &Tool, version: &str) -> Result<(), String> {
+            if tool.engine {
+                let link = self.store.join(tool.id).join(CURRENT);
+                return self.run("ln", &["-sfn", version, &link.to_string_lossy()]).map(|_| ());
+            }
             let main = self.links.join(tool.commands[0]);
             if main.symlink_metadata().is_ok() && self.linked(tool, tool.commands[0]).is_none() {
                 return Err(format!("{} was put there by hand. Move or delete it first, then try again.", main.display()));
@@ -365,6 +589,9 @@ mod sys {
 
         /// Removes our links, so the system's copy is used again.
         pub(super) fn deactivate(&self, tool: &Tool) -> Result<(), String> {
+            if tool.engine {
+                return self.run("rm", &["-f", &self.store.join(tool.id).join(CURRENT).to_string_lossy()]).map(|_| ());
+            }
             for name in tool.commands.iter().filter(|n| self.linked(tool, n).is_some()) {
                 self.run("rm", &["-f", &self.links.join(name).to_string_lossy()])?;
             }
@@ -395,11 +622,41 @@ mod sys {
                 self.run("mkdir", &["-p", &out_s])?;
                 // The panel runs with a strict umask; apps run as another user and must get in.
                 self.run("chmod", &["755", &self.store.to_string_lossy(), &home.to_string_lossy(), &stage_s])?;
-                self.run("curl", &["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "480", "-o", &archive_s, &download.url])
-                    .map_err(|e| format!("Download failed: {e}"))?;
-                self.run("chmod", &["644", &archive_s])?;
-                verify_checksum(&archive, &download.checksum)?;
+                let fetch = |url: &str, file: &Path, checksum: &str| -> Result<(), String> {
+                    let name = file.to_string_lossy();
+                    self.run("curl", &["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "480", "-o", &name, url])
+                        .map_err(|e| format!("Download failed: {e}"))?;
+                    self.run("chmod", &["644", &name])?;
+                    if checksum.is_empty() && tool.id == "unrar" {
+                        return Ok(());
+                    }
+                    verify_checksum(file, checksum)
+                };
+                if !download.url.is_empty() {
+                    fetch(&download.url, &archive, &download.checksum)?;
+                }
+                for file in &download.extra {
+                    fetch(&file.url, &stage.join(&file.name), &file.checksum)?;
+                }
                 match tool.id {
+                    "mariadb" => {
+                        install_packages(&download.libraries.iter().map(String::as_str).collect::<Vec<_>>())?;
+                        for file in &download.extra {
+                            self.run("dpkg-deb", &["-x", &stage.join(&file.name).to_string_lossy(), &out_s])?;
+                        }
+                    }
+                    id if recipe(id).is_some() => {
+                        let Some(recipe) = recipe(id) else { unreachable!() };
+                        let (src, target) = (stage.join("src"), self.version_dir(tool, &download.version));
+                        let (src_s, target_s) = (src.to_string_lossy(), target.to_string_lossy());
+                        install_packages(recipe.packages)?;
+                        self.run("mkdir", &["-p", &src_s])?;
+                        self.run("tar", &["-xzf", &archive_s, "-C", &src_s, "--strip-components=1", "--no-same-owner"])?;
+                        self.run("rmdir", &[&out_s])?;
+                        let (script, jobs) = (recipe_command(recipe.script), jobs().to_string());
+                        self.run("nice", &["-n", "15", "sh", "-c", &script, "sh", &src_s, &out_s, &target_s, &jobs, &stage_s])
+                            .map_err(|e| format!("{} could not be compiled on this server: {e}", download.version))?;
+                    }
                     "rust" => {
                         let src = stage.join("src");
                         let src_s = src.to_string_lossy();
@@ -445,7 +702,11 @@ mod sys {
                 }
             }
             self.switch(tool, version, before.as_deref())?;
-            Ok(format!("{version} is installed and in use. Older versions stay until you remove them."))
+            Ok(if tool.engine {
+                format!("{version} is installed and used for new databases. Existing databases keep their version.")
+            } else {
+                format!("{version} is installed and in use. Older versions stay until you remove them.")
+            })
         }
 
         /// Links `version` and makes sure the panel now finds it.
@@ -457,7 +718,8 @@ mod sys {
                 return Err(e);
             }
             let found = super::super::modules::check_single_module(tool.id).binary_path;
-            if Path::new(&found) != self.links.join(tool.commands[0]) {
+            let expected = if tool.engine { self.command(tool, version, tool.commands[0]) } else { self.links.join(tool.commands[0]) };
+            if Path::new(&found) != expected {
                 self.restore(tool, before);
                 return Err(format!("Another copy at {found} is found first on this server. Remove it, then try again."));
             }
@@ -468,6 +730,9 @@ mod sys {
             let was_active = self.linked(tool, tool.commands[0]).as_deref() == Some(version);
             if !self.version_dir(tool, version).is_dir() {
                 return Ok(format!("{version} was already removed"));
+            }
+            if let Some(why) = tool.engine.then(|| needed_by(tool.id, Some(&self.command(tool, version, tool.commands[0])))).flatten() {
+                return Err(why);
             }
             if was_active {
                 // Move to another copy first, so there is no moment without a working one.
@@ -492,12 +757,15 @@ mod sys {
 
     pub fn apply(target: &str, action: VersionAction) -> Result<String, String> {
         let (id, version) = parse_target(target).ok_or("Unknown module or version")?;
-        let tool = tool(id).ok_or("Unknown module")?;
         let pm = super::super::modules::detect_package_manager();
         if !supported(id, std::env::consts::OS, std::env::consts::ARCH, &pm) {
             return Err("Choosing versions works on Linux servers (x86_64 and ARM64) other than Alpine.".into());
         }
         let _busy = BUSY.lock().unwrap_or_else(|p| p.into_inner());
+        if id == POSTGRES {
+            return postgres::apply(version, action);
+        }
+        let tool = tool(id).ok_or("Unknown module")?;
         let place = Place::server();
         if version == MANUAL {
             let Some(path) = place.manual_command(tool) else {
@@ -517,7 +785,7 @@ mod sys {
                 }
                 let before = place.linked(tool, tool.commands[0]);
                 place.switch(tool, version, before.as_deref())?;
-                Ok(format!("{version} is in use now"))
+                Ok(if tool.engine { format!("{version} is used for new databases now") } else { format!("{version} is in use now") })
             }
             (VersionAction::Remove, false) => place.remove(tool, version),
             (VersionAction::Use, true) => {
@@ -528,9 +796,16 @@ mod sys {
                     return Err(format!("The copy at {} is used ahead of the package manager's. Remove it first: rustup self uninstall", path.display()));
                 }
                 place.deactivate(tool)?;
-                Ok("The package manager's version is in use now".into())
+                Ok(if tool.engine { "The package manager's version is used for new databases now" } else { "The package manager's version is in use now" }.into())
             }
-            (VersionAction::Remove, true) => super::super::module_updates::remove_owning_package(&pm, "/usr/bin", tool.commands[0]),
+            (VersionAction::Remove, true) => {
+                let path = place.system_command(tool).ok_or("This server has no package manager copy")?;
+                if let Some(why) = needed_by(id, Some(&path)) {
+                    return Err(why);
+                }
+                let (dir, name) = (path.parent().unwrap_or(Path::new("/")), path.file_name().unwrap_or_default());
+                super::super::module_updates::remove_owning_package(&pm, &dir.to_string_lossy(), &name.to_string_lossy())
+            }
             (VersionAction::Install, true) => Err("Use the normal install for the package manager's version".into()),
         }
     }
@@ -548,7 +823,6 @@ mod sys {
     }
 }
 
-#[cfg(unix)]
 pub use sys::remove_all;
 
 /// Runs one action on each `module@version` target. Blocking, and an install can take minutes.
@@ -556,13 +830,7 @@ pub fn apply_sync(targets: &[String], action: VersionAction) -> Vec<ModuleInstal
     targets
         .iter()
         .map(|target| {
-            #[cfg(unix)]
             let res = sys::apply(target, action);
-            #[cfg(not(unix))]
-            let res: Result<String, String> = {
-                let _ = action;
-                Err("Choosing versions works on Linux servers.".into())
-            };
             let (success, message) = match res {
                 Ok(m) => (true, m),
                 Err(m) => (false, m),
@@ -572,7 +840,7 @@ pub fn apply_sync(targets: &[String], action: VersionAction) -> Vec<ModuleInstal
         .collect()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
@@ -619,6 +887,21 @@ mod tests {
         p.deactivate(node).unwrap();
         assert_eq!(active(&p, node), ["system:22.1.0"]);
         assert_eq!(p.copies(node).len(), 3, "switching removes nothing");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_chosen_engine_is_never_linked_into_the_path() {
+        let (p, root) = place("engine");
+        let maria = tool("mariadb").unwrap();
+        script(&root.join("sbin/mariadbd"), "mariadbd  Ver 11.8.5-MariaDB for Linux");
+        script(&p.command(maria, "11.4.4", "mariadbd"), "mariadbd  Ver 11.4.4-MariaDB");
+        assert_eq!(active(&p, maria), ["system:11.8.5"]);
+        p.activate(maria, "11.4.4").unwrap();
+        assert_eq!(active(&p, maria), ["panel:11.4.4"]);
+        assert_eq!(std::fs::read_dir(&p.links).unwrap().count(), 0);
+        p.deactivate(maria).unwrap();
+        assert_eq!(active(&p, maria), ["system:11.8.5"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -676,13 +959,18 @@ mod tests {
         assert_eq!(parse_target("node@26.15.1"), Some(("node", "26.15.1")));
         assert_eq!(parse_target("java@system"), Some(("java", "system")));
         assert_eq!(parse_target("rust@manual"), Some(("rust", "manual")));
-        for bad in ["node", "node@", "node@../..", "node@1;id", "postgres@19.0", "@1.2"] {
+        for bad in ["node", "node@", "node@../..", "node@1;id", "postgres@main", "nginx@1.2", "@1.2"] {
             assert_eq!(parse_target(bad), None, "{bad}");
         }
         assert!(supported("go", "linux", "aarch64", "apt-get"));
         assert!(!supported("go", "linux", "x86_64", "apk"));
         assert!(!supported("go", "macos", "aarch64", "none"));
-        assert!(!supported("php", "linux", "x86_64", "apt-get"));
+        for id in ["php", "git", "redis", "mariadb", "postgres"] {
+            assert!(supported(id, "linux", "aarch64", "apt-get"), "{id}");
+            assert!(!supported(id, "linux", "x86_64", "dnf"), "{id}");
+        }
+        assert!(supported("python", "linux", "x86_64", "dnf"));
+        assert!(!supported("nginx", "linux", "x86_64", "apt-get"));
     }
 
     #[test]
@@ -718,15 +1006,17 @@ mod tests {
     #[test]
     #[ignore]
     fn older_versions_are_found() {
-        for (id, version) in [("node", "18.20.4"), ("go", "1.20"), ("go", "1.21.0"), ("rust", "1.75.0"), ("java", "21.0.3"), ("java", "8.0.402"), ("dotnet", "6.0.428")] {
+        for (id, version) in [("node", "18.20.4"), ("go", "1.20"), ("go", "1.21.0"), ("rust", "1.75.0"), ("java", "21.0.3"), ("java", "8.0.402"), ("dotnet", "6.0.428"),
+            ("python", "3.12.4"), ("python", "3.9.19"), ("git", "2.40.0"), ("ruby", "3.1.2"), ("php", "8.1.2"), ("php", "8.3.10"), ("redis", "7.2.4"), ("redis", "6.2.14"), ("unrar", "6.2.12")] {
             for arch in ["x86_64", "aarch64"] {
                 let d = find_download(id, version, arch).unwrap();
                 println!("{id} {version} {arch}: {} {}", d.version, d.url);
                 assert_eq!(d.version, version, "{id}");
-                assert!(matches!(d.checksum.len(), 64 | 128));
+                assert!(matches!(d.checksum.len(), 64 | 128) || id == "unrar");
             }
         }
-        for (id, version) in [("node", "18.99.0"), ("go", "1.20.99"), ("rust", "1.75.9"), ("java", "21.0.99"), ("dotnet", "6.0.999"), ("dotnet", "99.0.1")] {
+        for (id, version) in [("node", "18.99.0"), ("go", "1.20.99"), ("rust", "1.75.9"), ("java", "21.0.99"), ("dotnet", "6.0.999"), ("dotnet", "99.0.1"),
+            ("python", "3.12.99"), ("git", "2.40.99"), ("ruby", "3.1.99"), ("php", "8.1.99"), ("redis", "7.2.99"), ("unrar", "6.2.99"), ("mariadb", "11.4.99")] {
             let err = find_download(id, version, "x86_64").unwrap_err();
             assert!(err.contains("Check that this version exists"), "{id} {version}: {err}");
         }
@@ -738,8 +1028,11 @@ mod tests {
     fn official_downloads_unpack() {
         let mut map = super::super::module_releases::ReleaseMap::new();
         super::super::module_releases::fetch_all(&mut map, crate::db::now()).unwrap();
-        for t in TOOLS {
-            let version = &super::super::module_releases::recommended(&map[t.id]).unwrap().version;
+        // One of them: `WEBDEP_TEST_MODULE=git`, or `git@2.40.0` for a certain version.
+        let only = std::env::var("WEBDEP_TEST_MODULE").unwrap_or_default();
+        let (only_id, only_version) = only.split_once('@').unwrap_or((&only, ""));
+        for t in TOOLS.iter().filter(|t| only_id.is_empty() || t.id == only_id) {
+            let version = if only_version.is_empty() { &super::super::module_releases::recommended(&map[t.id]).unwrap().version } else { only_version };
             for arch in ["x86_64", "aarch64"] {
                 let d = find_download(t.id, version, arch).unwrap();
                 println!("{} {arch}: {} {}", t.id, d.version, d.url);

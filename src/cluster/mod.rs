@@ -3,6 +3,7 @@ pub mod manager;
 pub mod mesh;
 pub mod models;
 pub mod module_releases;
+mod module_sources;
 pub mod module_updates;
 pub mod module_versions;
 pub mod modules;

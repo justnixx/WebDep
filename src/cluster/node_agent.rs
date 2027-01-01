@@ -71,7 +71,6 @@ pub fn save_manifest(data_dir: &Path, manifest: &NodeStateManifest) -> Result<()
         .map_err(|e| format!("Failed serializing node manifest: {e}"))?;
     std::fs::write(&tmp, &json)
         .map_err(|e| format!("Failed writing {}: {e}", tmp.display()))?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));

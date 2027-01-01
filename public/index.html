@@ -2066,11 +2066,11 @@
                 </div>
               </div>
 
-              <div class="settings-card-inset" style="font-size: 12px; color: var(--text-dim); line-height: 1.5;"
+              <div class="settings-card-inset" style="font-size: 12px; color: var(--text-dim); line-height: 1.5; overflow-wrap: anywhere;"
                 id="postgres-message"></div>
 
               <div class="project-card-actions" style="justify-content: flex-start; flex-wrap: wrap;">
-                <button type="button" class="btn btn-secondary btn-sm" id="postgres-upgrade-btn"></button>
+                <span id="postgres-moves" style="display: contents;"></span>
                 <span id="postgres-old-copies" style="display: contents;"></span>
               </div>
             </div>
@@ -2523,7 +2523,7 @@
               <tbody id="limits-list-body"></tbody>
             </table>
           </div>
-          <p class="acct-muted" style="margin-top:10px">CPU and memory are enforced on Linux servers (as root) and on Windows. Limits are checked shortly after an app starts or restarts and then every 2 minutes. An app that grows past its disk limit is stopped and can't be started until it is under the limit; an app at its memory or CPU limit keeps running but is slowed down. In each case the people who can see the app get a pop-up explaining it. Backups is the most an app can hold at a time.</p>
+          <p class="acct-muted" style="margin-top:10px">CPU and memory are enforced when WebDep runs as root. Limits are checked shortly after an app starts or restarts and then every 2 minutes. An app that grows past its disk limit is stopped and can't be started until it is under the limit; an app at its memory or CPU limit keeps running but is slowed down. In each case the people who can see the app get a pop-up explaining it. Backups is the most an app can hold at a time.</p>
         </section>
 
         <section id="view-moves" class="view-section">
@@ -3232,8 +3232,6 @@
               <input id="cm-pkg-apk" class="form-control" placeholder="Package names"></div>
             <div class="form-group"><label class="form-label" for="cm-pkg-pacman">pacman (Arch)</label>
               <input id="cm-pkg-pacman" class="form-control" placeholder="Package names"></div>
-            <div class="form-group"><label class="form-label" for="cm-pkg-winget">winget (Windows)</label>
-              <input id="cm-pkg-winget" class="form-control" placeholder="Package IDs"></div>
           </div>
         </form>
       </div>
@@ -3918,13 +3916,6 @@
                 <div style="display: flex; gap: 8px; align-items: center;">
                   <input type="text" class="form-control" id="add-node-join-cmd" aria-label="webdep --node join command" readonly style="font-family: var(--font-mono); font-size: 11px;">
                   <button type="button" class="btn btn-secondary btn-sm" onclick="copyNodeJoinCommand('add-node-join-cmd')">Copy</button>
-                </div>
-              </div>
-              <div>
-                <div style="font-size: 11.5px; color: var(--text-dim); margin-bottom: 4px;">Windows PowerShell (test on this PC)</div>
-                <div style="display: flex; gap: 8px; align-items: center;">
-                  <input type="text" class="form-control" id="add-node-ps-cmd" aria-label="Windows PowerShell join command" readonly style="font-family: var(--font-mono); font-size: 11px;">
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="copyNodeJoinCommand('add-node-ps-cmd')">Copy</button>
                 </div>
               </div>
               <div style="font-size: 11px; color: var(--text-dim);">Token (shown once): <code id="add-node-raw-token" style="word-break: break-all;"></code></div>

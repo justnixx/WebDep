@@ -193,66 +193,44 @@ pub fn module_catalog() -> Vec<ModuleCatalogEntry> {
 }
 
 fn find_command_path(bin: &str) -> Option<PathBuf> {
-    #[cfg(windows)]
+    if let Ok(out) = Command::new("which")
+        .arg(bin)
+        .stdin(Stdio::null())
+        .output()
     {
-        if let Ok(out) = Command::new("where")
-            .arg(bin)
-            .stdin(Stdio::null())
-            .output()
-        {
-            if out.status.success() {
-                if let Some(first) = String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                {
-                    return Some(PathBuf::from(first));
-                }
+        if out.status.success() {
+            if let Some(first) = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+            {
+                return Some(PathBuf::from(first));
             }
         }
-        None
     }
-    #[cfg(not(windows))]
-    {
-        if let Ok(out) = Command::new("which")
-            .arg(bin)
-            .stdin(Stdio::null())
-            .output()
-        {
-            if out.status.success() {
-                if let Some(first) = String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                {
-                    return Some(PathBuf::from(first));
-                }
-            }
-        }
-        let mut search_dirs = vec![
-            PathBuf::from("/usr/local/sbin"),
-            PathBuf::from("/usr/local/bin"),
-            PathBuf::from("/usr/sbin"),
-            PathBuf::from("/usr/bin"),
-            PathBuf::from("/sbin"),
-            PathBuf::from("/bin"),
-            PathBuf::from("/usr/local/go/bin"),
-            PathBuf::from("/root/.cargo/bin"),
-        ];
-        if let Ok(home) = std::env::var("HOME") {
-            let hp = PathBuf::from(home);
-            search_dirs.push(hp.join(".cargo/bin"));
-            search_dirs.push(hp.join(".local/bin"));
-            search_dirs.push(hp.join(".dotnet"));
-        }
-        for dir in search_dirs {
-            let candidate = dir.join(bin);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        None
+    let mut search_dirs = vec![
+        PathBuf::from("/usr/local/sbin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/sbin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/sbin"),
+        PathBuf::from("/bin"),
+        PathBuf::from("/usr/local/go/bin"),
+        PathBuf::from("/root/.cargo/bin"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        let hp = PathBuf::from(home);
+        search_dirs.push(hp.join(".cargo/bin"));
+        search_dirs.push(hp.join(".local/bin"));
+        search_dirs.push(hp.join(".dotnet"));
     }
+    for dir in search_dirs {
+        let candidate = dir.join(bin);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 fn run_version_line(bin_path: &PathBuf, args: &[&str]) -> Option<String> {
@@ -284,23 +262,12 @@ fn first_nonempty_line(text: &str) -> String {
 }
 
 pub fn detect_package_manager() -> String {
-    #[cfg(windows)]
-    {
-        if find_command_path("winget").is_some() {
-            "winget".to_string()
-        } else {
-            "manual".to_string()
+    for pm in ["apt-get", "dnf", "yum", "apk", "pacman"] {
+        if find_command_path(pm).is_some() {
+            return pm.to_string();
         }
     }
-    #[cfg(not(windows))]
-    {
-        for pm in ["apt-get", "dnf", "yum", "apk", "pacman"] {
-            if find_command_path(pm).is_some() {
-                return pm.to_string();
-            }
-        }
-        "none".to_string()
-    }
+    "none".to_string()
 }
 
 impl NodeModuleStatus {
@@ -419,7 +386,6 @@ pub(super) fn check_single_module(id: &str) -> NodeModuleStatus {
                         .status()
                         .map(|s| s.success())
                         .unwrap_or(false);
-                #[cfg(unix)]
                 let has_venv = Command::new(&py)
                     .args(["-c", "import venv, ensurepip"])
                     .stdin(Stdio::null())
@@ -428,8 +394,6 @@ pub(super) fn check_single_module(id: &str) -> NodeModuleStatus {
                     .status()
                     .map(|s| s.success())
                     .unwrap_or(false);
-                #[cfg(windows)]
-                let has_venv = true;
 
                 let installed = has_pip && has_venv;
                 let mut missing = Vec::new();
@@ -577,6 +541,10 @@ pub fn detect_node_modules_sync() -> NodeModulesSnapshot {
     super::module_updates::fill_updates(&pm, &mut modules);
     for st in &mut modules {
         st.copies = super::module_versions::copies(&st.id);
+        // UnRAR prints 7.11 for 7.1.6. A copy installed by the panel has its exact number.
+        if let Some(own) = st.copies.iter().find(|c| st.id == "unrar" && c.active && c.source == "panel") {
+            st.version = own.version.clone();
+        }
     }
     NodeModulesSnapshot {
         package_manager: pm,
@@ -584,7 +552,6 @@ pub fn detect_node_modules_sync() -> NodeModulesSnapshot {
     }
 }
 
-#[cfg(unix)]
 pub(super) fn is_effective_root() -> bool {
     Command::new("id")
         .arg("-u")
@@ -596,7 +563,6 @@ pub(super) fn is_effective_root() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(unix)]
 pub(super) fn run_pkg_cmd(
     use_sudo: bool,
     program: &str,
@@ -635,7 +601,6 @@ pub(super) fn run_pkg_cmd(
     }
 }
 
-#[cfg(unix)]
 fn package_candidates(pm: &str, module_id: &str) -> Vec<Vec<&'static str>> {
     match (pm, module_id) {
         ("apt-get", "unrar") => vec![vec!["unrar"], vec!["unar"]],
@@ -713,7 +678,6 @@ fn package_candidates(pm: &str, module_id: &str) -> Vec<Vec<&'static str>> {
     }
 }
 
-#[cfg(unix)]
 #[derive(Clone, Copy)]
 enum PkgOp {
     Install,
@@ -721,7 +685,6 @@ enum PkgOp {
 }
 
 /// Installs or removes `pkgs` with the detected package manager (non-interactive flags).
-#[cfg(unix)]
 fn run_pkg_manager(use_sudo: bool, pm: &str, op: PkgOp, pkgs: &[&str]) -> Result<String, String> {
     const APT_INSTALL: &[&str] = &[
         "-o",
@@ -758,48 +721,9 @@ fn run_pkg_manager(use_sudo: bool, pm: &str, op: PkgOp, pkgs: &[&str]) -> Result
 
 pub fn install_node_modules_sync(module_ids: &[String]) -> (Vec<ModuleInstallResult>, NodeModulesSnapshot) {
     let catalog = module_catalog();
-    #[cfg_attr(not(unix), allow(unused_variables))]
     let pm = detect_package_manager();
     let mut results = Vec::new();
 
-    #[cfg(not(unix))]
-    {
-        for raw_id in module_ids {
-            let id = raw_id.trim().to_ascii_lowercase();
-            if !catalog.iter().any(|c| c.id == id) {
-                results.push(ModuleInstallResult::new(
-                    id,
-                    false,
-                    false,
-                    "Unknown module id".to_string(),
-                    String::new(),
-                ));
-                continue;
-            }
-            let st = check_single_module(&id);
-            if st.installed {
-                results.push(ModuleInstallResult::new(
-                    id,
-                    true,
-                    true,
-                    format!("Already installed ({})", st.version),
-                    String::new(),
-                ));
-            } else {
-                results.push(ModuleInstallResult::new(
-                    id,
-                    false,
-                    false,
-                    "Automatic package installation is supported on Linux VPS nodes (apt/dnf/yum/apk/pacman); install manually on Windows dev hosts."
-                        .to_string(),
-                    String::new(),
-                ));
-            }
-        }
-        (results, detect_node_modules_sync())
-    }
-
-    #[cfg(unix)]
     {
         let use_sudo = !is_effective_root();
         let mut index_refreshed = false;
@@ -925,48 +849,9 @@ pub fn install_node_modules_sync(module_ids: &[String]) -> (Vec<ModuleInstallRes
 
 pub fn uninstall_node_modules_sync(module_ids: &[String]) -> (Vec<ModuleInstallResult>, NodeModulesSnapshot) {
     let catalog = module_catalog();
-    #[cfg_attr(not(unix), allow(unused_variables))]
     let pm = detect_package_manager();
     let mut results = Vec::new();
 
-    #[cfg(not(unix))]
-    {
-        for raw_id in module_ids {
-            let id = raw_id.trim().to_ascii_lowercase();
-            if !catalog.iter().any(|c| c.id == id) {
-                results.push(ModuleInstallResult::new(
-                    id,
-                    false,
-                    false,
-                    "Unknown module id".to_string(),
-                    String::new(),
-                ));
-                continue;
-            }
-            let st = check_single_module(&id);
-            if !st.installed {
-                results.push(ModuleInstallResult::new(
-                    id,
-                    true,
-                    false,
-                    "Not installed".to_string(),
-                    String::new(),
-                ));
-            } else {
-                results.push(ModuleInstallResult::new(
-                    id,
-                    false,
-                    true,
-                    "Automatic package uninstallation is supported on Linux VPS nodes (apt/dnf/yum/apk/pacman); uninstall manually on Windows dev hosts."
-                        .to_string(),
-                    String::new(),
-                ));
-            }
-        }
-        (results, detect_node_modules_sync())
-    }
-
-    #[cfg(unix)]
     {
         let use_sudo = !is_effective_root();
 
@@ -980,6 +865,11 @@ pub fn uninstall_node_modules_sync(module_ids: &[String]) -> (Vec<ModuleInstallR
                     "Unknown module id".to_string(),
                     String::new(),
                 ));
+                continue;
+            }
+
+            if let Some(why) = super::module_versions::needed_by(&id, None) {
+                results.push(ModuleInstallResult::new(id, false, true, why, String::new()));
                 continue;
             }
 
@@ -1125,7 +1015,7 @@ mod tests {
 /// Prefix that marks custom module ids (built-in ids never use it).
 pub const CUSTOM_MODULE_PREFIX: &str = "x-";
 /// Package-manager keys a custom module can map packages for.
-pub const CUSTOM_PACKAGE_KEYS: &[&str] = &["apt", "dnf", "apk", "pacman", "winget"];
+pub const CUSTOM_PACKAGE_KEYS: &[&str] = &["apt", "dnf", "apk", "pacman"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1150,11 +1040,6 @@ fn valid_token(s: &str, max: usize, extra: &[char]) -> bool {
         && s.len() <= max
         && !s.starts_with('-')
         && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
-}
-
-fn last_lines(text: &str, n: usize) -> String {
-    let tail: Vec<&str> = text.lines().rev().take(n).collect();
-    tail.into_iter().rev().collect::<Vec<_>>().join("\n")
 }
 
 impl CustomModule {
@@ -1182,6 +1067,10 @@ impl CustomModule {
         let mut cleaned = std::collections::BTreeMap::new();
         for (key, pkgs) in &self.packages {
             let key = key.trim().to_ascii_lowercase();
+            // Saved by versions that also ran on Windows. The rest of the module still works.
+            if key == "winget" {
+                continue;
+            }
             if !CUSTOM_PACKAGE_KEYS.contains(&key.as_str()) {
                 return Err(format!("Unknown package manager '{key}'."));
             }
@@ -1268,27 +1157,6 @@ pub fn custom_modules_from_params(params: &serde_json::Value) -> Vec<CustomModul
         .collect()
 }
 
-fn run_winget(op: &str, ids: &[String]) -> Result<String, String> {
-    let mut last = String::new();
-    for id in ids {
-        let mut args = vec![op, "--id", id.as_str(), "-e", "--silent", "--disable-interactivity", "--accept-source-agreements"];
-        if op == "install" {
-            args.push("--accept-package-agreements");
-        }
-        let out = Command::new("winget")
-            .args(&args)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("Failed executing winget: {e}"))?;
-        last = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        if !out.status.success() {
-            return Err(last_lines(&last, 20));
-        }
-    }
-    Ok(last_lines(&last, 20))
-}
-
-#[cfg(unix)]
 fn run_custom_pkg(pm: &str, pkgs: &[String], install: bool) -> Result<String, String> {
     let use_sudo = !is_effective_root();
     let refs: Vec<&str> = pkgs.iter().map(String::as_str).collect();
@@ -1301,11 +1169,6 @@ fn run_custom_pkg(pm: &str, pkgs: &[String], install: bool) -> Result<String, St
         );
     }
     run_pkg_manager(use_sudo, pm, if install { PkgOp::Install } else { PkgOp::Remove }, &refs)
-}
-
-#[cfg(not(unix))]
-fn run_custom_pkg(pm: &str, _pkgs: &[String], _install: bool) -> Result<String, String> {
-    Err(format!("Package manager '{pm}' isn't supported here."))
 }
 
 /// Installs (`install = true`) or removes the given custom modules on this machine.
@@ -1333,11 +1196,7 @@ pub fn apply_custom_modules_sync(defs: &[CustomModule], ids: &[String], install:
             ));
             continue;
         };
-        let outcome = if pm == "winget" {
-            run_winget(if install { "install" } else { "uninstall" }, pkgs)
-        } else {
-            run_custom_pkg(&pm, pkgs, install)
-        };
+        let outcome = run_custom_pkg(&pm, pkgs, install);
         let after = check_custom_module(def);
         let (success, message) = match (&outcome, install) {
             (Ok(_), true) if after.installed => (true, format!("Installed {}", after.version)),
@@ -1373,11 +1232,19 @@ mod custom_module_tests {
 
     #[test]
     fn validates_and_slugs_custom_modules() {
-        let mut m = def("ffmpeg", &[("apt", &["ffmpeg"]), ("winget", &["Gyan.FFmpeg"])]);
+        let mut m = def("ffmpeg", &[("apt", &["ffmpeg"]), ("pacman", &["ffmpeg"])]);
         m.validate().unwrap();
         assert_eq!(m.id, "x-ffmpeg-tools");
         assert_eq!(m.packages_for("apt-get").unwrap(), &vec!["ffmpeg".to_string()]);
         assert!(m.packages_for("dnf").is_none());
+    }
+
+    #[test]
+    fn a_module_saved_with_a_windows_package_still_loads() {
+        let saved = def("ffmpeg", &[("apt", &["ffmpeg"]), ("winget", &["Gyan.FFmpeg"])]);
+        let loaded = custom_modules_from_params(&serde_json::json!({ "customModules": [saved] }));
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].packages.keys().collect::<Vec<_>>(), ["apt"]);
     }
 
     #[test]

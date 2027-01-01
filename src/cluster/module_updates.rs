@@ -12,9 +12,6 @@
 //! Every query reads the local package index, which is refreshed on Rescan
 //! ([`refresh_package_index`], at most every few minutes) and before each update.
 
-// The parsers run only on Unix nodes; Windows builds keep them for the tests.
-#![cfg_attr(not(unix), allow(dead_code))]
-
 use super::modules::{ModuleInstallResult, NodeModuleStatus};
 
 /// Version as shown in the panel: epoch and distro revision removed
@@ -81,7 +78,6 @@ fn parse_apk_upgrade(out: &str, pkg: &str) -> Option<String> {
     })
 }
 
-#[cfg(unix)]
 mod sys {
     use super::*;
     use std::process::{Command, Stdio};
@@ -283,42 +279,21 @@ mod sys {
 
 /// Fills `package` and `update_available` for each installed module (no-op off Unix).
 pub fn fill_updates(pm: &str, modules: &mut [NodeModuleStatus]) {
-    #[cfg(unix)]
     for st in modules.iter_mut() {
         sys::fill_update(pm, st);
     }
-    #[cfg(not(unix))]
-    let _ = (pm, modules);
 }
 
 /// Refreshes the package index (throttled unless `force`). No-op off Unix.
 pub fn refresh_package_index(pm: &str, force: bool) -> Result<(), String> {
-    #[cfg(unix)]
-    return sys::refresh_package_index(pm, force);
-    #[cfg(not(unix))]
-    {
-        let _ = (pm, force);
-        Ok(())
-    }
+    sys::refresh_package_index(pm, force)
 }
 
-#[cfg(unix)]
 pub use sys::remove_owning_package;
 
 /// Updates the given built-in modules through the package manager.
 pub fn update_node_modules_sync(ids: &[String]) -> Vec<ModuleInstallResult> {
-    #[cfg(unix)]
-    return sys::update_modules(&super::modules::detect_package_manager(), ids);
-    #[cfg(not(unix))]
-    ids.iter()
-        .map(|id| ModuleInstallResult {
-            module_id: id.clone(),
-            success: false,
-            already_installed: false,
-            message: "Updating from the panel works on Linux VPS nodes (apt/dnf/yum/apk).".into(),
-            output: String::new(),
-        })
-        .collect()
+    sys::update_modules(&super::modules::detect_package_manager(), ids)
 }
 
 #[cfg(test)]

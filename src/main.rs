@@ -106,13 +106,7 @@ const RESUME_AT_ONCE: usize = 4;
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // `webdep --log-relay <socket> -- <command>`: run as an app's log relay (runtime/relay.rs).
     if std::env::args().nth(1).as_deref() == Some(crate::runtime::relay::FLAG) {
-        #[cfg(unix)]
         std::process::exit(crate::runtime::relay::run(std::env::args().collect()).await);
-        #[cfg(not(unix))]
-        {
-            eprintln!("the log relay is only used on Linux");
-            std::process::exit(2);
-        }
     }
 
     // Isolated apps own their folders (including the git clone), while the panel runs git as another
@@ -363,7 +357,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             resume_runtime.allow_firewall_port(80, None);
             resume_runtime.allow_firewall_port(443, None);
             if panel_local_only {
-                #[cfg(unix)]
                 if crate::runtime::port::firewall_management_enabled() {
                     let closed = tokio::task::spawn_blocking(move || crate::runtime::port::sync_firewall_ports(&[], &[platform_port])).await;
                     if let Ok(Err(e)) = closed {
@@ -530,7 +523,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let app = create_router(state);
 
-    // Background binary hot-reload watcher: if target/release/webdep.exe is rebuilt on disk,
+    // Background binary hot-reload watcher: if target/release/webdep is rebuilt on disk,
     // automatically hand off to the new binary so changes take effect without manual restarts.
     // Not under systemd (INVOCATION_ID is set for services): there the hand-off makes the managed
     // process exit 0 while an unmanaged copy keeps running, which systemd treats as a clean stop
@@ -539,7 +532,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if !under_systemd { tokio::spawn(async move {
         let exe_path = std::path::PathBuf::from("target")
             .join("release")
-            .join(if cfg!(windows) { "webdep.exe" } else { "webdep" });
+            .join("webdep");
         let initial_mtime = tokio::fs::metadata(&exe_path)
             .await
             .and_then(|m| m.modified())
@@ -556,11 +549,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             .stdin(std::process::Stdio::null())
                             .stdout(std::process::Stdio::null())
                             .stderr(std::process::Stdio::null());
-                        #[cfg(windows)]
-                        {
-                            use std::os::windows::process::CommandExt;
-                            cmd.creation_flags(0x00000008 | 0x00000200);
-                        }
                         if cmd.spawn().is_ok() {
                             tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
                             std::process::exit(0);

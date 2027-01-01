@@ -138,8 +138,7 @@ pub async fn backup_now(data_dir: &Path, kind: &str) -> Result<BackupFile, Strin
     let raw = tokio::fs::read_to_string(&conn_path).await.map_err(|e| format!("Can't read {}: {e}", conn_path.display()))?;
     let cfg: crate::pg_control::ControlPgConfig = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let bins = crate::databases::binaries::PgBinaries::newest_tools()?;
-    let ext = if cfg!(windows) { ".exe" } else { "" };
-    let pg_dump = bins.psql.with_file_name(format!("pg_dump{ext}"));
+    let pg_dump = bins.psql.with_file_name("pg_dump");
     if !pg_dump.is_file() {
         return Err("pg_dump wasn't found next to the PostgreSQL tools.".into());
     }
@@ -214,7 +213,7 @@ fn last_sent() -> &'static Mutex<HashMap<String, i64>> {
 }
 
 /// Sends `text` to the configured webhook (fire and forget). Uses `curl`, which ships with
-/// Linux servers and Windows 10+, so the panel needs no HTTP client of its own.
+/// Linux servers, so the panel needs no HTTP client of its own.
 pub async fn notify(db: &DbPool, event: &str, text: String) {
     let Some(url) = setting(db, WEBHOOK_SETTING).await.filter(|u| is_valid_webhook(u)) else {
         return;

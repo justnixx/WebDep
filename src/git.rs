@@ -52,7 +52,6 @@ pub fn snapshot_local_files(app_dir: &Path, destination_dir: &Path) -> Result<()
 fn output_until(cmd: &mut Command, clock: Option<&DeployClock>) -> std::io::Result<std::process::Output> {
     use std::io::Read;
     let Some(clock) = clock else { return cmd.output() };
-    #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(cmd, 0);
     let mut child = cmd
         .stdin(std::process::Stdio::null())
@@ -74,7 +73,6 @@ fn output_until(cmd: &mut Command, clock: Option<&DeployClock>) -> std::io::Resu
             break status;
         }
         if let Err(why) = clock.check() {
-            #[cfg(unix)]
             if let Ok(group) = libc::pid_t::try_from(child.id()) {
                 // SAFETY: the child leads its own group and has not been waited for yet.
                 unsafe { libc::kill(-group, libc::SIGKILL) };
@@ -101,7 +99,6 @@ impl Git {
         let pub_path = key_dir.join(format!("deploy_key_{project_id}.pub"));
         if !private_key.trim().is_empty() {
             std::fs::write(&key_path, private_key).map_err(|e| e.to_string())?;
-            #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
@@ -225,28 +222,22 @@ impl Git {
     /// writable by others and include no symlink. Otherwise it is deleted, and the next fetch
     /// clones it again from the remote. Does nothing unless the panel runs as root on Unix.
     pub fn ensure_trusted_clone(repo_dir: &Path) {
-        #[cfg(unix)]
-        {
-            // SAFETY: geteuid has no preconditions.
-            if unsafe { libc::geteuid() } != 0 {
-                return;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(repo_dir) else { return };
-            if !Self::root_owned_tree(repo_dir, &meta, false) {
-                tracing::warn!(
-                    "Git clone at {} was changed by a non-root user; removing it so it is cloned again",
-                    repo_dir.display()
-                );
-                let _ = if meta.is_dir() { std::fs::remove_dir_all(repo_dir) } else { std::fs::remove_file(repo_dir) };
-            }
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            return;
         }
-        #[cfg(not(unix))]
-        let _ = repo_dir;
+        let Ok(meta) = std::fs::symlink_metadata(repo_dir) else { return };
+        if !Self::root_owned_tree(repo_dir, &meta, false) {
+            tracing::warn!(
+                "Git clone at {} was changed by a non-root user; removing it so it is cloned again",
+                repo_dir.display()
+            );
+            let _ = if meta.is_dir() { std::fs::remove_dir_all(repo_dir) } else { std::fs::remove_file(repo_dir) };
+        }
     }
 
     /// True when `p` (already `lstat`ed as `meta`) is a root-owned entry that others cannot write
     /// and, for `repo/` itself, its `.git` tree is too. `deep` walks every entry below `p`.
-    #[cfg(unix)]
     fn root_owned_tree(p: &Path, meta: &std::fs::Metadata, deep: bool) -> bool {
         use std::os::unix::fs::MetadataExt;
         if meta.file_type().is_symlink() || meta.uid() != 0 || meta.mode() & 0o002 != 0 {
@@ -640,7 +631,6 @@ impl Git {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn a_hanging_git_command_ends_with_its_deployment() {
         let start = std::time::Instant::now();

@@ -18,13 +18,10 @@ impl Runtime {
         if p.memory_limit_mb <= 0 {
             return;
         }
-        #[cfg(unix)]
         let killed = {
             use std::os::unix::process::ExitStatusExt;
             status.signal() == Some(9)
         };
-        #[cfg(not(unix))]
-        let killed = false;
         let started = p.app_started_at.unwrap_or(0);
         let soon = started > 0 && crate::db::now().saturating_sub(started) < 60_000;
         let Some(msg) = crate::app_limits::memory_crash_message(&p.name, p.memory_limit_mb, &status.to_string(), killed, soon) else {
@@ -234,7 +231,7 @@ async fn reqwest_or_hyper(url_str: &str, timeout: Duration) -> Result<bool, Stri
         None => (host_port, 80),
     };
 
-    // Normalize localhost to 127.0.0.1 to avoid Windows IPv6 (::1) bind mismatches
+    // Normalize localhost to 127.0.0.1 to avoid IPv6 (::1) bind mismatches
     let host = if raw_host == "localhost" { "127.0.0.1" } else { raw_host };
     // The health check is for the app's own port. Any other host would let a user make the
     // server probe its private network or the cloud metadata service (169.254.169.254).

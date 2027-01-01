@@ -794,7 +794,6 @@ mod tests {
     }
 
     /// A named pipe in an app's folder must be refused, not waited on.
-    #[cfg(unix)]
     #[tokio::test]
     async fn named_pipe_is_refused_without_blocking() {
         let root = std::env::temp_dir().join(format!("webdep-fifo-{}", std::process::id()));
@@ -809,7 +808,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn read_through_symlink_to_dotenv_needs_env_power() {
         let root = std::env::temp_dir().join(format!("webdep-files-{}", std::process::id()));

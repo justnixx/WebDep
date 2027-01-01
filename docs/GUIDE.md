@@ -37,24 +37,34 @@
   MySQL and MariaDB run on the same MariaDB-compatible server (MariaDB, or MySQL 5.7; MySQL 8 is
   not supported). Redis needs version 6 or newer; Valkey works the same way. Install the engine on
   each VPS first in **Admin Panel › VPS Modules** (**PostgreSQL**, **MariaDB / MySQL**,
-  **Redis / Valkey**). Automatic install works on Linux only; on Windows, install it yourself.
-- **Language versions** (**Admin Panel › VPS Modules › Versions**): Node.js, Java, Go, Rust and
-  .NET can have several versions on one Linux server (x86_64 or ARM64, not Alpine). Install a
-  current one from the list, or type the full number of any other version to go back to an older
-  one. The version you choose is used for new starts and deployments; the others stay until you
-  remove them. A Rust copy from rustup is listed too; only `rustup self uninstall` removes it.
-- **Old PostgreSQL data** (**Admin Panel › Platform Settings › Panel Database**): after the
-  panel's own data moved to a newer PostgreSQL, the data from before is kept until an admin
-  deletes it there. This can't be undone. The move only goes to newer versions.
+  **Redis / Valkey**).
+- **Module versions** (**Admin Panel › VPS Modules › Versions**): every module can have several
+  versions on one server (x86_64 or ARM64, not Alpine). Install a current one from the list, or
+  type the full number of any other version to go back to an older one.
+  - **Node.js, Java, Go, Rust, .NET, Python, Ruby, PHP, Git and UnRAR**: the version you choose is
+    used for new starts and deployments; the others stay until you remove them. The system's own
+    copy is never replaced. Deploy Python and Ruby apps again after changing to another line, such
+    as 3.14 to 3.12. A Rust copy from rustup is listed too; only `rustup self uninstall` removes it.
+  - **PostgreSQL, MariaDB and Redis**: the version you choose is used for new databases. Every
+    existing database keeps a version that can read its data, and a version a database still needs
+    can't be removed. The panel does not move existing databases to another version.
+  - Git, PHP, Ruby, Redis and UnRAR are compiled on the server from the official source, which can
+    take several minutes. These and PostgreSQL and MariaDB need Debian or Ubuntu. Oldest versions:
+    Git 2.30, PHP 8.1, Ruby 3.1, Python 3.8, UnRAR 6.0, MariaDB 10.6, Redis 6.2, PostgreSQL 14.
+- **PostgreSQL version of the panel's data** (**Admin Panel › Platform Settings › Panel
+  Database**): move the panel's own data up or down to any other PostgreSQL installed on the
+  server (14 or newer). Both versions must be installed during the move. The panel backs up first,
+  compares every table afterwards and stays on its version if anything fails. The data from before
+  is kept until an admin deletes it there, which can't be undone. Databases created in the panel
+  are not moved.
 - **Several IPs per VPS** (**Admin Panel › IP Addresses**): add the public IPs a VPS has, then
   choose one for each website or service. Caddy then serves its domains on that IP only; apps
   without a choice are served on every IP. Moving an app to another VPS clears the
   choice. An IP can only be removed once no app uses it.
 - **Resource limits** (set when creating a website, service, or database; changed later by
   admins in **Admin Panel › App Configs**): CPU (100% = one core), memory, disk, and number of
-  backups. Empty or 0 means no limit. CPU and memory are enforced with cgroups v2 on Linux
-  (WebDep runs as root there) and with Job Objects on
-  Windows (a hard CPU cap and a memory limit for the app and everything it starts). Where limits
+  backups. Empty or 0 means no limit. CPU and memory are enforced with cgroups v2,
+  which is why WebDep runs as root. Where limits
   can't be enforced, the App Configs page says why and the app's log notes it. Disk is a soft
   limit checked every minute on this server: an app over
   it is stopped and can't be started until it is under the limit or an admin raises it (apps on
@@ -167,47 +177,47 @@ Everything lives under `DATA_DIR`.
 | `caddy/`, `mesh/`, `keys/` | Proxy configuration, WireGuard mesh, deploy keys |
 | `node-state.json` | A node's enrolment |
 
-### WebDep runs as root (Linux)
+### WebDep runs as root
 
 Only root can enforce CPU and memory limits and keep apps apart from each other, so `install.sh` and `start.sh` always run WebDep as root. Apps themselves run as an unprivileged user, and databases as `postgres`.
 
 Before this, an install made with `sudo` ran as the user who typed it, and the panel said that limits are not enforced and app isolation cannot be used. Take a snapshot of the server, then run the install command again (or `sudo ./start.sh --update`) from an SSH session. It stops the apps and databases, gives the files to root and starts everything again. If a database does not stop within 90 seconds, nothing is changed. An update from inside the panel cannot make this switch.
 
-### Practise with three processes on one Windows PC
+### Practise with three processes on one computer
 
 Build once from the repository folder, and remember where the program is:
 
-```powershell
+```bash
 cargo build --locked
-$webdep = "$PWD\target\debug\webdep.exe"
+export WEBDEP="$PWD/target/debug/webdep"
 ```
 
-**Window 1, Web-Core.** Each process needs its own folder and `.env`.
+**Terminal 1, Web-Core.** Each process needs its own folder and `.env`.
 
-```powershell
-mkdir C:\tmp\webdep-core -Force | Out-Null; cd C:\tmp\webdep-core
-Set-Content .env "HOST=127.0.0.1`nPORT=4600`nDATA_DIR=C:\tmp\webdep-core\data"
-& $webdep --core
+```bash
+mkdir -p ~/webdep-core && cd ~/webdep-core
+printf 'HOST=127.0.0.1\nPORT=4600\nDATA_DIR=%s/data\n' "$PWD" > .env
+"$WEBDEP" --core
 ```
 
 The generated admin password is saved in that `.env`. Sign in at `http://127.0.0.1:4600`, then create a join token under **Nodes › + Add Node** using **Use 127.0.0.1 (Local)**.
 
-**Window 2, first worker.** Set `$webdep` again and paste your token:
+**Terminal 2, first worker.** Set `WEBDEP` again and paste your token:
 
-```powershell
-mkdir C:\tmp\webdep-node1 -Force | Out-Null; cd C:\tmp\webdep-node1
-Set-Content .env "DATA_DIR=C:\tmp\webdep-node1\data`nPORT=4691"
-$env:WEBDEP_NODE_P2P_BIND="127.0.0.1"
-& $webdep --node --join http://127.0.0.1:4600 --token "PASTE_TOKEN_HERE" --name "VPS-1" --public-ip 127.0.0.1
+```bash
+mkdir -p ~/webdep-node1 && cd ~/webdep-node1
+printf 'DATA_DIR=%s/data\nPORT=4691\n' "$PWD" > .env
+export WEBDEP_NODE_P2P_BIND=127.0.0.1
+"$WEBDEP" --node --join http://127.0.0.1:4600 --token "PASTE_TOKEN_HERE" --name "VPS-1" --public-ip 127.0.0.1
 ```
 
-**Window 3, second worker:** repeat with folder `webdep-node2`, port `4692`, name `VPS-2` and a new token.
+**Terminal 3, second worker:** repeat with folder `webdep-node2`, port `4692`, name `VPS-2` and a new token.
 
-To restart an enrolled worker later, run `& $webdep --node` from its folder.
+To restart an enrolled worker later, run `"$WEBDEP" --node` from its folder.
 
 ### How releases are made
 
-`main` only changes through pull requests. Merging one runs the tests, a frontend syntax check and the SonarCloud quality gate. When they pass, [the release workflow](../.github/workflows/release.yml) builds Linux (`x86_64`, `aarch64`) and Windows binaries and publishes a release. Pushing to `develop` skips those checks, builds Linux `aarch64` only and publishes a beta.
+`main` only changes through pull requests. Merging one runs the tests, a frontend syntax check and the SonarCloud quality gate. When they pass, [the release workflow](../.github/workflows/release.yml) builds the Linux binaries (`x86_64`, `aarch64`) and publishes a release. Pushing to `develop` skips those checks, builds Linux `aarch64` only and publishes a beta.
 
 | Commit message contains | Version change |
 | :--- | :--- |

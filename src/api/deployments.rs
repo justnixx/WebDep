@@ -678,7 +678,6 @@ mod tests {
         panic!("deployment {id} never finished");
     }
 
-    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_cancelled_build_ends_at_once_and_frees_the_app() {
         let state = tests_state_helper().await;
@@ -726,13 +725,11 @@ mod tests {
     }
 
     /// A repository served over plain HTTP, the way git reads one without a git server.
-    #[cfg(unix)]
     struct Repo {
         work: std::path::PathBuf,
         url: String,
     }
 
-    #[cfg(unix)]
     impl Repo {
         async fn new(root: &Path) -> Self {
             let work = root.join("work");
@@ -766,7 +763,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_service_keeps_its_working_version_when_the_next_one_fails() {
         let state = tests_state_helper().await;
@@ -823,7 +819,6 @@ mod tests {
     }
 
     /// Each build waits for the other one to begin, so both succeed only when they overlap.
-    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn two_apps_build_together_when_the_setting_allows_it() {
         for (limit, together) in [("2", true), ("1", false)] {

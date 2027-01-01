@@ -329,9 +329,9 @@ document.getElementById('audit-category-filter')?.addEventListener('change', () 
 // ============================================================================
 // Panel Control (Restart Panel / Clear Server Cache)
 // ============================================================================
-let postgresTarget = null;
+let postgresVersion = null;
 
-/** Shows which PostgreSQL runs the panel's own data, and offers a newer installed one. */
+/** Shows which PostgreSQL runs the panel's own data, and offers the other installed versions. */
 async function loadPostgresCard() {
   const card = document.getElementById('settings-postgres-card');
   if (!card) return;
@@ -344,7 +344,8 @@ async function loadPostgresCard() {
   card.style.display = s?.managed && s.version ? '' : 'none';
   if (!s?.managed || !s.version) return;
 
-  postgresTarget = s.target ? { from: s.version, to: s.target } : null;
+  postgresVersion = s.version;
+  const targets = s.targets || [];
   document.getElementById('postgres-version').textContent = `PostgreSQL ${s.version}`;
   const lines = [];
   const copies = s.oldCopies || [];
@@ -352,13 +353,12 @@ async function loadPostgresCard() {
   if (s.lastResult && !s.lastResult.ok) lines.push(s.lastResult.message);
   else if (s.lastResult?.to === s.version) lines.push(copies.length ? s.lastResult.message : `Moved to PostgreSQL ${s.version}.`);
   if (copies.length) lines.push('The panel no longer uses the old data. Delete it when everything works.');
-  if (s.target) lines.push(`PostgreSQL ${s.target} is installed. You can move the panel's data to it.`);
+  if (targets.length) lines.push(`PostgreSQL ${targets.join(', ')} ${targets.length > 1 ? 'are' : 'is'} also installed. You can move the panel's data there.`);
   if (s.blockedTarget) lines.push(`PostgreSQL ${s.blockedTarget} is installed, but PostgreSQL ${s.version} is not. Install PostgreSQL ${s.version} again to move the panel's data.`);
-  if (!lines.length) lines.push('The panel uses the newest installed version.');
+  if (!targets.length && !s.blockedTarget) lines.push('To move the panel\'s data to a newer or older version, install that version on this server next to this one.');
   document.getElementById('postgres-message').textContent = lines.join(' ');
-  const btn = document.getElementById('postgres-upgrade-btn');
-  btn.style.display = s.target ? '' : 'none';
-  btn.textContent = `Move to PostgreSQL ${s.target}`;
+  setHtmlIfChanged(document.getElementById('postgres-moves'), targets.map((v) => `
+    <button type="button" class="btn btn-secondary btn-sm" data-move-to="${Number(v)}">Move ${v > s.version ? 'up' : 'down'} to PostgreSQL ${Number(v)}</button>`).join(''));
   setHtmlIfChanged(document.getElementById('postgres-old-copies'), copies.map((c) => `
     <button type="button" class="btn btn-danger btn-sm" data-old-copy="${escapeHtml(c.name)}">Delete ${escapeHtml(oldCopyLabel(c.name))} (${Math.max(1, Math.round(c.bytes / 1048576))} MB)</button>`).join(''));
 }
@@ -394,21 +394,22 @@ document.getElementById('postgres-old-copies')?.addEventListener('click', async 
   }
 });
 
-document.getElementById('postgres-upgrade-btn')?.addEventListener('click', async (e) => {
-  if (!postgresTarget) return;
-  const { from, to } = postgresTarget;
+document.getElementById('postgres-moves')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-move-to]');
+  if (!btn || !postgresVersion) return;
+  const from = postgresVersion;
+  const to = Number(btn.dataset.moveTo);
   const ok = await showConfirmDialog({
     title: `Move to PostgreSQL ${to}`,
-    message: `The panel backs up its database, restarts and copies the data to PostgreSQL ${to}. It is unavailable until that is done, usually under a minute. Your apps keep running. The old data is kept, and the panel stays on version ${from} if anything goes wrong. Databases you created in the panel are not moved: keep PostgreSQL ${from} installed for them.`,
+    message: `The panel backs up its database, restarts and copies the data to PostgreSQL ${to}. It is unavailable until that is done, usually under a minute. Your apps keep running. The old data is kept, and the panel stays on version ${from} if anything goes wrong. Databases you created in the panel are not moved: keep PostgreSQL ${from} installed for them.${to < from ? ` PostgreSQL ${to} is older, so it stops getting security fixes sooner.` : ''}`,
     confirmText: `Move to PostgreSQL ${to}`,
   });
   if (!ok) return;
 
-  const btn = e.target;
   btn.disabled = true;
   try {
     const initialHealth = await probeHealthBoot();
-    await api('/api/system/postgres/upgrade', { method: 'POST' });
+    await api('/api/system/postgres/upgrade', { method: 'POST', body: { to }, timeoutMs: 600000 });
     toast('Moving the panel database. Reconnecting when it is done', 'info', 10000);
     const back = await pollReconnectionAfterUpdate(initialHealth.boot, {
       maxAttempts: 900,

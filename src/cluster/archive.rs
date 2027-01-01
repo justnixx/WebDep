@@ -315,13 +315,10 @@ fn append_dir_recursive<W: Write>(
         } else if meta.is_file() {
             *files += 1;
             let size = meta.len();
-            #[cfg(unix)]
             let mode = {
                 use std::os::unix::fs::PermissionsExt;
                 meta.permissions().mode() & 0o777
             };
-            #[cfg(not(unix))]
-            let mode = 0o644u32;
 
             write_tar_entry_header(writer, &rel, mode, size, mtime, b'0')?;
             let mut file = File::open(&path)
@@ -647,14 +644,9 @@ pub fn unpack_tar_gz_safe(src_tar_gz: &Path, dest_dir: &Path) -> Result<u64, Str
                     .read_exact(&mut pad_buf)
                     .map_err(|e| format!("Failed reading tar padding bytes: {e}"))?;
             }
-            #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(&target_path, fs::Permissions::from_mode(mode & 0o777));
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = mode;
             }
         } else {
             // Skip unknown metadata entry safely
@@ -1126,13 +1118,10 @@ fn append_dir_to_zip(
             writer.write_dir(&rel, 0o755, mtime)?;
             append_dir_to_zip(writer, &path, &rel, subtree_root, skip_names)?;
         } else if meta.is_file() {
-            #[cfg(unix)]
             let mode = {
                 use std::os::unix::fs::PermissionsExt;
                 meta.permissions().mode() & 0o777
             };
-            #[cfg(not(unix))]
-            let mode = 0o644u32;
 
             writer.write_file(&rel, &path, mode, mtime)?;
         }
@@ -1192,13 +1181,10 @@ pub fn pack_project_shift_to_zip(
                     };
                     append_dir_to_zip(&mut writer, &path, &name_str, &path, skips)?;
                 } else if meta.is_file() {
-                    #[cfg(unix)]
                     let mode = {
                         use std::os::unix::fs::PermissionsExt;
                         meta.permissions().mode() & 0o777
                     };
-                    #[cfg(not(unix))]
-                    let mode = 0o644u32;
                     writer.write_file(&name_str, &path, mode, mtime)?;
                 }
             }
@@ -1511,7 +1497,6 @@ pub fn unpack_zip_safe(src_zip: &Path, dest_dir: &Path) -> Result<u64, String> {
         drop(out);
         total_extracted += written;
 
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let perm = unix_mode & 0o777;
@@ -1527,18 +1512,8 @@ pub fn unpack_zip_safe(src_zip: &Path, dest_dir: &Path) -> Result<u64, String> {
             let _ = fs::create_dir_all(parent);
         }
         let _ = fs::remove_file(&link_path);
-        #[cfg(unix)]
         {
             let _ = std::os::unix::fs::symlink(&link_target, &link_path);
-        }
-        #[cfg(windows)]
-        {
-            let resolved_check = link_path.parent().map(|p| p.join(&link_target));
-            if resolved_check.as_ref().map(|p| p.is_dir()).unwrap_or(false) {
-                let _ = std::os::windows::fs::symlink_dir(&link_target, &link_path);
-            } else {
-                let _ = std::os::windows::fs::symlink_file(&link_target, &link_path);
-            }
         }
     }
 

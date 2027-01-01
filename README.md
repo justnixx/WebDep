@@ -27,7 +27,7 @@ Host websites, backend services and databases on your own servers, from one simp
 - **Teams.** Add users, decide exactly what each one can do, and see everything in the audit log.
 - **Uptime page** that checks everything every minute.
 
-One small Rust program. No Docker needed. Runs on Linux (x86_64, ARM64) and Windows.
+One small Rust program. No Docker needed. Runs on Linux (x86_64, ARM64).
 
 ## Install
 
@@ -46,7 +46,7 @@ Then:
 > [!TIP]
 > The first sign-in is over plain HTTP. To keep it private, open an SSH tunnel from your computer, `ssh -N -L 4600:127.0.0.1:4600 root@YOUR_SERVER_IP`, and use `http://localhost:4600`. Add a domain with HTTPS afterwards.
 
-The Linux installer also sets up [Caddy](https://caddyserver.com), which serves your domains with HTTPS. If another web server already uses port 80 or 443, it skips Caddy and tells you.
+The installer also sets up [Caddy](https://caddyserver.com), which serves your domains with HTTPS. If another web server already uses port 80 or 443, it skips Caddy and tells you.
 
 <details>
 <summary><b>Other ways to install</b></summary>
@@ -67,13 +67,7 @@ curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | s
 
 **Panel domain:** the menu asks for it when you install. Point the domain's DNS A record at the server and ports 80 and 443 open; the panel is then at `https://<your-domain>`. Without the menu, add `--domain panel.yourdomain.com`.
 
-**Windows** (PowerShell, no admin needed; installs to `%LOCALAPPDATA%\WebDep` and starts at logon):
-
-```powershell
-irm https://raw.githubusercontent.com/justnixx/WebDep/main/install.ps1 | iex
-```
-
-**From a checkout** (Linux):
+**From a checkout:**
 
 ```bash
 git clone https://github.com/justnixx/WebDep.git webdep && cd webdep && sudo ./start.sh --service
@@ -235,11 +229,11 @@ Versions 3.0.12 and older can't be updated in place; install fresh instead. See 
 
 <br>
 
-On Linux, apps start through a small log relay. When the panel restarts or updates, your apps keep running and their logs wait in memory (up to 1,000 lines) until the panel is back.
+Apps start through a small log relay. When the panel restarts or updates, your apps keep running and their logs wait in memory (up to 1,000 lines) until the panel is back.
 
 <img src="docs/images/relay.svg" alt="The panel restarts while the app keeps running; the relay holds its output and hands it over when the panel reconnects" width="100%">
 
-Set `WEBDEP_LOG_RELAY=0` to turn it off. Windows doesn't use it.
+Set `WEBDEP_LOG_RELAY=0` to turn it off.
 
 </details>
 
@@ -315,14 +309,14 @@ Every setting, the command-line flags and the data folder layout are in the [ref
 
 <br>
 
-<img src="docs/images/release.svg" alt="A push runs the tests and SonarCloud, builds Linux and Windows binaries and publishes a release, bumping the version" width="100%">
+<img src="docs/images/release.svg" alt="A push runs the tests and SonarCloud, builds the Linux binaries and publishes a release, bumping the version" width="100%">
 
 ```bash
 cargo test --locked
 cargo clippy --tests
 ```
 
-Pushing to `main` runs the tests and the SonarCloud check, then builds and publishes a release. Put `[minor]` or `[major]` in the commit message for a bigger version bump, or start it with `docs:` to skip the release ([details](docs/GUIDE.md#how-releases-are-made)). To try several servers on one Windows PC, see [this walkthrough](docs/GUIDE.md#practise-with-three-processes-on-one-windows-pc). See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+Pushing to `main` runs the tests and the SonarCloud check, then builds and publishes a release. Put `[minor]` or `[major]` in the commit message for a bigger version bump, or start it with `docs:` to skip the release ([details](docs/GUIDE.md#how-releases-are-made)). To try several servers on one computer, see [this walkthrough](docs/GUIDE.md#practise-with-three-processes-on-one-computer). See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 </details>
 

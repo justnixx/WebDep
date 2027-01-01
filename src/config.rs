@@ -38,6 +38,11 @@ pub struct Config {
     pub force_secure_cookies: bool,
 }
 
+/// The data folder of this server, for code that runs without the panel's state.
+pub fn data_dir() -> PathBuf {
+    absolute_data_dir(&std::env::var("DATA_DIR").unwrap_or_default())
+}
+
 /// `DATA_DIR` as a full path. Apps are started from their own folder, where a path relative to the
 /// panel's folder points somewhere else.
 fn absolute_data_dir(setting: &str) -> PathBuf {
@@ -101,11 +106,8 @@ impl Config {
 
     fn write_private_file(path: &Path, content: &str) {
         if std::fs::write(path, content).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-            }
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         }
     }
 

@@ -4,8 +4,8 @@
  * and language runners (Node.js, Python, Java, Go, Rust, PHP, Ruby, .NET),
  * and installs or removes modules on each VPS. Nothing is shown as "missing": operators install what they need.
  *
- * The panel looks for new versions once a day and only reports them. Node.js, Java, Go, Rust and .NET can have
- * several versions on one Linux server: the Versions window installs, switches and removes them.
+ * The panel looks for new versions once a day and only reports them. A module can have several versions
+ * on one server: the Versions window installs, switches and removes them.
  */
 
 import {
@@ -311,12 +311,31 @@ const isNodeReachable = (n) => Boolean(n.isLocal || n.status === 'online' || n.s
 
 let versionsTarget = null;
 
+// Here the chosen version is for new databases; each existing one keeps a version that can read its data.
+const ENGINES = ['postgres', 'mariadb', 'redis'];
+// Compiled on the server, which can take a while.
+const COMPILED = ['git', 'php', 'ruby', 'redis', 'unrar'];
+// Apps install packages per version line, such as 3.14.
+const PACKAGES_PER_LINE = { python: 'Python', ruby: 'Ruby' };
+// Database engines keep their full name ("MariaDB / MySQL"); other built-in modules show their first word.
+const shortName = (entry) => {
+  if (entry.category === 'custom') return entry.name;
+  return entry.category === 'database' ? entry.name.replace(/ database engine$/i, '') : entry.name.split(' ')[0];
+};
+const versionLine = (v) => String(v || '').split('.').slice(0, 2).join('.');
+
 export function openModuleVersions(nodeId, moduleId) {
   versionsTarget = { nodeId: Number(nodeId), moduleId };
   const input = document.getElementById('module-version-input');
   if (input) {
     input.value = '';
     input.placeholder = VERSION_EXAMPLES[moduleId] || '';
+  }
+  const hint = document.getElementById('module-version-hint');
+  if (hint) {
+    hint.textContent = moduleId === 'postgres'
+      ? 'Enter a main version, such as 16. Its newest update is installed.'
+      : 'Use this to go back to an older version. Enter its full number.';
   }
   renderVersionsModal();
   openModal('modal-module-versions');
@@ -332,7 +351,7 @@ function renderVersionsModal() {
   if (!node || !entry || !st) return;
 
   const title = document.getElementById('module-versions-title');
-  if (title) title.textContent = `${entry.name} on ${moduleNodeLabel(node)}`;
+  if (title) title.textContent = `${shortName(entry)} on ${moduleNodeLabel(node)}`;
 
   const copies = Array.isArray(st.copies) ? st.copies : [];
   const busy = [...activeInstalls].some((k) => k.startsWith(`version:${nodeId}:`))
@@ -344,23 +363,28 @@ function renderVersionsModal() {
   const act = (action, version, shown) => `window.changeModuleVersion(${nodeId}, ${jsArg(moduleId)}, ${jsArg(version)}, ${jsArg(action)}, ${jsArg(shown)})`;
   const working = (action, version, text, busyText) => (activeInstalls.has(`version:${nodeId}:${moduleId}:${action}:${version}`) ? busyText : text);
 
+  const engine = ENGINES.includes(moduleId);
+  const inUse = engine ? 'For new databases' : 'In use';
   // rustup's copy is always found ahead of the system's, so switching to that one can't work.
   const byHand = copies.some((c) => c.source === 'manual');
   const installedRows = copies.map((c) => {
     const target = c.source === 'panel' ? c.version : c.source;
     const shown = c.version || shortVersion(st.version);
-    const canUpgrade = c.source === 'system' && c.active && st.updateAvailable;
+    const canUpgrade = (c.source === 'system' || moduleId === 'postgres') && c.active && st.updateAvailable;
+    // Ubuntu and Debian need their own Python.
+    const keep = c.source === 'manual' || (moduleId === 'python' && c.source === 'system');
+    const origin = moduleId === 'postgres' ? 'System package' : { system: 'From the system packages', manual: 'Installed by hand (rustup)' }[c.source] || 'Installed by the panel';
     return `
       <li class="module-version-row">
         <div class="module-version-info">
           <span class="module-version-number">${escapeHtml(shown)}</span>
-          ${c.active ? '<span class="badge badge-success">In use</span>' : ''}
-          <span class="module-version-note">${{ system: 'From the system packages', manual: 'Installed by hand (rustup)' }[c.source] || 'Installed by the panel'}</span>
+          ${c.active ? `<span class="badge badge-success">${inUse}</span>` : ''}
+          <span class="module-version-note">${origin}</span>
         </div>
         <div class="module-version-actions">
           ${canUpgrade ? `<button type="button" class="btn btn-secondary btn-sm" ${off} onclick="window.updateNodeModule(${nodeId}, ${jsArg(moduleId)}, ${jsArg(entry.name)}, ${jsArg(moduleNodeLabel(node))}, ${jsArg(st.updateAvailable)})">Update to ${escapeHtml(st.updateAvailable)}</button>` : ''}
           ${c.active || (c.source === 'system' && byHand) ? '' : `<button type="button" class="btn btn-secondary btn-sm" ${off} onclick="${act('use', target, shown)}">${working('use', target, 'Use', 'Switching…')}</button>`}
-          ${c.source === 'manual' ? '' : `<button type="button" class="btn btn-secondary btn-sm modules-uninstall-btn" ${off} onclick="${act('remove', target, shown)}">${working('remove', target, 'Remove', 'Removing…')}</button>`}
+          ${keep ? '' : `<button type="button" class="btn btn-secondary btn-sm modules-uninstall-btn" ${off} onclick="${act('remove', target, shown)}">${working('remove', target, 'Remove', 'Removing…')}</button>`}
         </div>
       </li>`;
   });
@@ -408,10 +432,15 @@ function renderVersionsModal() {
     ${installedRows.length ? `<ul class="module-versions-list">${installedRows.join('')}</ul>` : '<p class="module-versions-empty">Not installed yet.</p>'}
     <h4 class="module-versions-heading">Available</h4>
     ${availableRows.length ? `<ul class="module-versions-list">${availableRows.join('')}</ul>` : `<p class="module-versions-empty">${releases.length ? 'Every current version is installed.' : 'The version list has not been read yet. Click Rescan on the server.'}</p>`}
-    <p class="module-versions-empty">Running apps keep their version until they restart. Old versions stay until you remove them.</p>`);
+    <p class="module-versions-empty">${engine
+    ? 'New databases use the chosen version. Existing ones keep a version that can read their data, and a version that is still needed can\'t be removed.'
+    : 'Running apps keep their version until they restart. Old versions stay until you remove them.'}${COMPILED.includes(moduleId) ? ' This module is compiled on the server, which can take several minutes.' : ''}</p>`);
 }
 
-const VERSION_EXAMPLES = { node: '20.18.1', java: '21.0.3', go: '1.22.5', rust: '1.89.0', dotnet: '8.0.404' };
+const VERSION_EXAMPLES = {
+  node: '20.18.1', java: '21.0.3', go: '1.22.5', rust: '1.89.0', dotnet: '8.0.404', python: '3.12.4', ruby: '3.3.5',
+  php: '8.3.10', git: '2.47.1', unrar: '7.1.6', mariadb: '11.4.4', redis: '7.2.4', postgres: '16',
+};
 
 // Installs the version typed under "Install another version", or switches to it when it is here.
 export function installOtherVersion() {
@@ -439,27 +468,35 @@ export async function changeModuleVersion(nodeId, moduleId, version, action, sho
   if ([...activeInstalls].some((k) => k.startsWith(`version:${nodeId}:`))) return;
   const node = (modulesData?.nodes || []).find((n) => Number(n.nodeId) === Number(nodeId));
   const st = (node?.modules || []).find((m) => m.id === moduleId);
-  const name = (modulesData?.catalog || []).find((c) => c.id === moduleId)?.name || moduleId;
+  const name = shortName((modulesData?.catalog || []).find((c) => c.id === moduleId) || { name: moduleId });
   const host = node ? moduleNodeLabel(node) : `Node #${nodeId}`;
   const copies = st?.copies || [];
   const removing = copies.find((c) => (c.source === 'panel' ? c.version : c.source) === version);
   const last = copies.length < 2;
-  const listed = (modulesData?.releases?.[moduleId] || []).some((r) => r.version === version);
+  const engine = ENGINES.includes(moduleId);
+  const use = engine ? 'for new databases' : 'for new starts and deployments';
+  const kept = engine ? ' Existing databases stay on their version.' : '';
+  const compiled = COMPILED.includes(moduleId) ? ' It is compiled on the server, which can take several minutes and some processor time.' : '';
+  const now = copies.find((c) => c.active)?.version || (st?.installed ? shortVersion(st.version) : '');
+  const packages = PACKAGES_PER_LINE[moduleId] && now && versionLine(now) !== versionLine(shown)
+    ? ` Deploy your ${PACKAGES_PER_LINE[moduleId]} apps again afterwards: their packages were installed for ${versionLine(now)} and are not found by ${versionLine(shown)}.` : '';
+  const listed = (modulesData?.releases?.[moduleId] || []).some((r) => r.version === version || (moduleId === 'postgres' && r.line === version));
   const texts = {
     install: {
       title: `Install ${name} ${shown}?`,
-      message: `Install ${name} ${shown} on ${host} and use it for new starts and deployments? ${st?.installed ? 'The version you have now stays installed, and you can switch back.' : 'You can remove it at any time.'}${listed ? '' : ' It is not on the list of current releases, so it may no longer get security fixes.'}`,
+      message: `Install ${name} ${shown} on ${host} and use it ${use}? ${st?.installed ? 'The version you have now stays installed, and you can switch back.' : 'You can remove it at any time.'}${kept}${packages}${compiled}${listed ? '' : ' It is not on the list of current releases, so it may no longer get security fixes.'}`,
       confirmText: 'Install',
     },
     use: {
       title: `Use ${name} ${shown}?`,
-      message: `Use ${name} ${shown} on ${host} for new starts and deployments? Running apps change when they restart.`,
+      message: `Use ${name} ${shown} on ${host} ${use}?${engine ? kept : ` Running apps change when they restart.${packages}`}`,
       confirmText: 'Use this version',
     },
     remove: {
       title: `Remove ${name} ${shown}?`,
       message: `Remove ${name} ${shown} from ${host}? ${
-        removing?.active && last ? 'It is the only version here: apps that need it will stop working.'
+        engine ? 'This is refused while a database still needs it.'
+          : removing?.active && last ? 'It is the only version here: apps that need it will stop working.'
           : removing?.active ? 'It is in use now. Another installed version takes over, and running apps should be restarted.'
             : 'Apps still running on it should be restarted first.'}`,
       confirmText: 'Remove',
@@ -475,7 +512,7 @@ export async function changeModuleVersion(nodeId, moduleId, version, action, sho
     const res = await apiLong(`/api/cluster/nodes/${nodeId}/modules/version`, {
       method: 'POST',
       body: { moduleId, version, action },
-      timeoutMs: 600000,
+      timeoutMs: 3600000,
     });
     appendInstallLog(`${texts[action].confirmText} ${name} ${shown} on ${host}`, res);
     const message = res?.results?.[0]?.message || '';
@@ -549,12 +586,7 @@ export function renderModulesView() {
           }
           const isCustom = entry.category === 'custom';
           const update = updatePill(n, entry, st, label, isMainAdmin);
-          // Database engines keep their full name ("MariaDB / MySQL"); other modules show their first word.
-          const tileName = isCustom
-            ? entry.name
-            : entry.category === 'database'
-              ? entry.name.replace(/ database engine$/i, '')
-              : entry.name.split(' ')[0];
+          const tileName = shortName(entry);
           return `
             <div class="modules-tile${st.installed ? ' is-installed' : ''}" title="${escapeHtml(entry.description || entry.name)}">
               <div class="modules-tile-top">
@@ -612,7 +644,7 @@ function renderModulesLogs() {
 // ---------------------------------------------------------------------------
 // Custom modules (admins add tools the built-in list doesn't have)
 // ---------------------------------------------------------------------------
-const PKG_KEYS = ['apt', 'dnf', 'apk', 'pacman', 'winget'];
+const PKG_KEYS = ['apt', 'dnf', 'apk', 'pacman'];
 const splitWords = (v) => String(v || '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
 
 export function openCustomModuleEditor(id = '') {

@@ -30,33 +30,10 @@ pub fn switch_current(current_link: &Path, target_dir: &Path) {
             cwd.join(clean)
         }
     });
-    // Strip Windows \\?\ extended-length prefix if canonicalize added it, and ensure clean backslashes for cmd.exe
-    #[cfg(windows)]
-    let target_str = abs_target.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").to_string();
-    #[cfg(windows)]
-    let link_str = abs_link.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").to_string();
-
     if abs_link.exists() || fs::symlink_metadata(&abs_link).is_ok() {
-        #[cfg(windows)]
-        {
-            let _ = std::process::Command::new("cmd")
-                .args(["/C", "rmdir", &link_str])
-                .output();
-        }
         let _ = fs::remove_file(&abs_link);
         let _ = fs::remove_dir_all(&abs_link);
     }
-    #[cfg(windows)]
-    {
-        // Try mklink /J (NTFS junction, does not require admin rights) with absolute paths
-        let out = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J", &link_str, &target_str])
-            .output();
-        if out.map(|o| !o.status.success()).unwrap_or(true) {
-            let _ = std::os::windows::fs::symlink_dir(&abs_target, &abs_link);
-        }
-    }
-    #[cfg(unix)]
     {
         let _ = std::os::unix::fs::symlink(&abs_target, &abs_link);
     }
@@ -133,17 +110,8 @@ async fn run_once<F>(
 where
     F: Fn(&str, &str, &str) + Send + Sync,
 {
-    #[cfg(windows)]
-    let mut cmd = tokio::process::Command::new("cmd");
-    #[cfg(windows)]
-    {
-        cmd.arg("/C");
-        cmd.raw_arg(cmd_str);
-    }
 
-    #[cfg(unix)]
     let mut resolved_shell_cmd = cmd_str.to_string();
-    #[cfg(unix)]
     {
         let has_python = std::path::Path::new("/usr/bin/python").exists()
             || std::path::Path::new("/usr/local/bin/python").exists()
@@ -186,9 +154,7 @@ where
         }
     }
 
-    #[cfg(unix)]
     let mut cmd = tokio::process::Command::new("sh");
-    #[cfg(unix)]
     cmd.args(["-c", &resolved_shell_cmd]);
 
     crate::config::Config::scrub_control_plane_env(&mut cmd);
@@ -213,9 +179,6 @@ where
     if let Some((_, ref java_home)) = crate::runtime::detect_java_exe() {
         let bin_dir = java_home.join("bin");
         let cur_path = std::env::var("PATH").unwrap_or_default();
-        #[cfg(windows)]
-        let new_path = format!("{};{}", bin_dir.display(), cur_path);
-        #[cfg(unix)]
         let new_path = format!("{}:{}", bin_dir.display(), cur_path);
 
         cmd.env("PATH", new_path);
@@ -231,16 +194,10 @@ where
         None
     };
     if let Some(ref venv) = venv_dir {
-        #[cfg(windows)]
-        let venv_bin = venv.join("Scripts");
-        #[cfg(not(windows))]
         let venv_bin = venv.join("bin");
 
         if venv_bin.exists() {
             let cur_path = std::env::var("PATH").unwrap_or_default();
-            #[cfg(windows)]
-            let new_path = format!("{};{}", venv_bin.display(), cur_path);
-            #[cfg(not(windows))]
             let new_path = format!("{}:{}", venv_bin.display(), cur_path);
 
             cmd.env("PATH", new_path);
@@ -271,7 +228,6 @@ where
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     // Its own process group, so that a time limit reaches the programs it started as well.
-    #[cfg(unix)]
     cmd.process_group(0);
     share.apply(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| StepError::Failed(e.to_string()))?;
@@ -463,12 +419,12 @@ fn without_word(cmd: &str, word: &str) -> String {
 fn upgrade_segment(segment: &str) -> String {
     let words: Vec<&str> = segment.split_whitespace().collect();
     let Some(install_at) = words.windows(2).position(|w| {
-        let tool = w[0].rsplit(['/', '\\']).next().unwrap_or(w[0]).trim_end_matches(".exe");
+        let tool = w[0].rsplit(['/', '\\']).next().unwrap_or(w[0]);
         matches!(tool, "pip" | "pip3" | "npm") && w[1] == "install"
     }) else {
         return segment.to_string();
     };
-    let tool = words[install_at].rsplit(['/', '\\']).next().unwrap_or("").trim_end_matches(".exe");
+    let tool = words[install_at].rsplit(['/', '\\']).next().unwrap_or("");
     let args = &words[install_at + 2..];
     if tool == "npm" {
         // Only a whole-project install: `npm install express` installs a named package.
@@ -529,7 +485,6 @@ pub fn recorded_release_start_cmd(release_dir: &Path) -> Option<String> {
 mod tests {
     use super::with_latest_versions as latest;
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_build_that_ran_out_of_memory_next_to_others_is_tried_again() {
         use super::{run_shell_cmd_with_logger, BuildShare};
@@ -546,7 +501,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_command_over_its_time_limit_is_ended_with_everything_it_started() {
         use super::{run_shell_cmd_with_logger, TimeLimit};
@@ -585,10 +539,6 @@ mod tests {
         assert_eq!(
             latest("pip install -r requirements.txt --break-system-packages --ignore-installed"),
             "pip install --upgrade -r requirements.txt --break-system-packages --ignore-installed"
-        );
-        assert_eq!(
-            latest(r"(if not exist .venv\Scripts\python.exe python -m venv .venv) && .venv\Scripts\python -m pip install -r requirements.txt"),
-            r"(if not exist .venv\Scripts\python.exe python -m venv .venv) && .venv\Scripts\python -m pip install --upgrade -r requirements.txt"
         );
         assert_eq!(latest("venv/bin/pip3 install -r req.txt"), "venv/bin/pip3 install --upgrade -r req.txt");
         // Already upgrading, or not an install: unchanged.

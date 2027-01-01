@@ -911,11 +911,7 @@ fn build_node_modules_view(
         }
     }
     let pm = if node.capabilities.package_manager.trim().is_empty() {
-        if node.capabilities.os == "windows" {
-            "manual".to_string()
-        } else {
-            "apt-get".to_string()
-        }
+        "apt-get".to_string()
     } else {
         node.capabilities.package_manager.clone()
     };
@@ -928,7 +924,7 @@ fn build_node_modules_view(
             let releases = module_releases::releases_for(&watch.releases, &m.id, &m.version);
             let mut v = serde_json::to_value(m).unwrap_or_default();
             if m.installed {
-                let newer = module_releases::newer_release(&m.version, releases).map(|r| r.version.as_str());
+                let newer = module_releases::newer_release(&module_releases::installed_version(&m.id, &m.version), releases).map(|r| r.version.as_str());
                 v["newRelease"] = serde_json::json!(newer.unwrap_or(""));
             }
             v["latestRelease"] = serde_json::json!(module_releases::recommended(releases).map(|r| r.version.as_str()).unwrap_or(""));
@@ -1197,7 +1193,8 @@ async fn apply_modules_action(
                 node.id,
                 action.rpc_method(),
                 serde_json::json!({ "moduleIds": target_ids, "customModules": custom }),
-                std::time::Duration::from_secs(600),
+                // Compiling a version on a small server can take most of an hour.
+                std::time::Duration::from_secs(if matches!(action, ModuleAction::Version(VersionAction::Install)) { 3600 } else { 600 }),
             )
             .await
             .map_err(|(code, msg)| {

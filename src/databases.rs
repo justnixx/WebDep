@@ -3,6 +3,7 @@ pub mod dumps;
 pub mod engines;
 pub mod resp;
 pub mod security;
+pub mod versions;
 
 pub use binaries::*;
 pub use engines::Engine;
@@ -1263,7 +1264,7 @@ async fn start_postgres_engine(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Se
     log("info", &format!("[DB #{}] Spawning isolated PostgreSQL engine process on port {}...", id, port));
     let data_str = to_clean_path_str(&data_dir);
     let log_str = to_clean_path_str(&log_file);
-    // Pin the port in postgresql.conf (passing '-o "-p N"' is mangled by Windows argument quoting)
+    // Pin the port in postgresql.conf
     {
         let conf_path = data_dir.join("postgresql.conf");
         if let Ok(existing) = tokio::fs::read_to_string(&conf_path).await {
@@ -1324,20 +1325,6 @@ async fn start_postgres_engine(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Se
     }
 
     let _ = tokio::time::timeout(tokio::time::Duration::from_secs(5), async {
-        // Windows: pg_ctl and the server it starts run in a job with the database's limits.
-        #[cfg(windows)]
-        {
-            if limits.cpu > 0 || limits.memory_mb > 0 {
-                if let Ok(mut child) = start_cmd.spawn() {
-                    if let Some(handle) = child.raw_handle() {
-                        if let Err(e) = crate::runtime::limits::apply_to_process(handle, limits.cpu, limits.memory_mb) {
-                            warn!("[DB #{}] Resource limits not applied: {}. The database runs without limits.", id, e);
-                        }
-                    }
-                    return child.wait().await;
-                }
-            }
-        }
         start_cmd.status().await
     })
     .await;

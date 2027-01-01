@@ -111,7 +111,6 @@ pub async fn spawn_project_process_pure(
         final_cmd = "node server.js".to_string();
     }
 
-    #[cfg(unix)]
     {
         let has_python = std::path::Path::new("/usr/bin/python").exists()
             || std::path::Path::new("/usr/local/bin/python").exists()
@@ -168,22 +167,10 @@ pub async fn spawn_project_process_pure(
 
     let java_info = detect_java_exe();
 
-    #[cfg(windows)]
-    let mut cmd = tokio::process::Command::new("cmd");
-    #[cfg(windows)]
-    {
-        cmd.arg("/C");
-        cmd.raw_arg(&final_cmd);
-    }
-
     // Through the log relay (see relay.rs) the app survives a panel restart with its output still
     // captured; without it the app's output is piped straight into this process.
-    #[cfg(unix)]
     let relay_socket = super::relay::socket_path(&container.run_dir);
-    #[cfg(not(unix))]
-    let relay_socket: Option<PathBuf> = None;
 
-    #[cfg(unix)]
     let mut cmd = match &relay_socket {
         Some(socket) => {
             let mut c = tokio::process::Command::new(super::relay::self_exe());
@@ -221,7 +208,6 @@ pub async fn spawn_project_process_pure(
     #[cfg(not(target_os = "linux"))]
     let _ = &limits_procs;
 
-    #[cfg(unix)]
     unsafe {
         cmd.pre_exec(move || {
             #[cfg(target_os = "linux")]
@@ -258,9 +244,6 @@ pub async fn spawn_project_process_pure(
     if let Some((_, ref java_home)) = java_info {
         let bin_dir = java_home.join("bin");
         let cur_path = std::env::var("PATH").unwrap_or_default();
-        #[cfg(windows)]
-        let new_path = format!("{};{}", bin_dir.display(), cur_path);
-        #[cfg(unix)]
         let new_path = format!("{}:{}", bin_dir.display(), cur_path);
 
         cmd.env("PATH", new_path);
@@ -275,16 +258,10 @@ pub async fn spawn_project_process_pure(
         None
     };
     if let Some(ref venv) = venv_dir {
-        #[cfg(windows)]
-        let venv_bin = venv.join("Scripts");
-        #[cfg(not(windows))]
         let venv_bin = venv.join("bin");
 
         if venv_bin.exists() {
             let cur_path = std::env::var("PATH").unwrap_or_default();
-            #[cfg(windows)]
-            let new_path = format!("{};{}", venv_bin.display(), cur_path);
-            #[cfg(not(windows))]
             let new_path = format!("{}:{}", venv_bin.display(), cur_path);
 
             cmd.env("PATH", new_path);
@@ -327,22 +304,11 @@ pub async fn spawn_project_process_pure(
         )
     })?;
 
-    // Windows: put the app under its CPU and memory limits as soon as it exists.
-    #[cfg(windows)]
-    if p.cpu_limit > 0 || p.memory_limit_mb > 0 {
-        if let Some(handle) = child.raw_handle() {
-            if let Err(e) = crate::runtime::limits::apply_to_process(handle, p.cpu_limit, p.memory_limit_mb) {
-                log_cb("system", "warn", &format!("Resource limits not applied: {e}. The app runs without limits."));
-            }
-        }
-    }
-
     let pid = child.id().unwrap_or(0);
     clear_container_pids_in(container);
     record_container_pid_to(container, pid);
 
     let exit_slot: super::relay::ExitSlot = Arc::default();
-    #[cfg(unix)]
     if let Some(ref socket) = relay_socket {
         let attached = match super::relay::connect(socket, Duration::from_secs(5)).await {
             Ok(stream) => {
@@ -456,26 +422,18 @@ pub async fn reattach_app(
     container: &WebsiteContainer,
     log_cb: super::relay::LogCb,
 ) -> Option<AppProcess> {
-    #[cfg(unix)]
-    {
-        let socket = super::relay::socket_path(&container.run_dir)?;
-        if !socket.exists() {
-            return None;
-        }
-        let stream = super::relay::connect(&socket, Duration::from_millis(500)).await.ok()?;
-        let (read_half, write_half) = stream.into_split();
-        let exit: super::relay::ExitSlot = Arc::default();
-        let (relay_pid, version) = super::relay::attach(read_half, log_cb, pid_noter(&container.run_dir), exit.clone()).await.ok()?;
-        if version >= super::relay::CONSOLE_PROTOCOL {
-            super::console::attach(&container.run_dir, write_half, super::console::Wire::Relay);
-        }
-        Some(AppProcess::reattached(relay_pid, exit))
+    let socket = super::relay::socket_path(&container.run_dir)?;
+    if !socket.exists() {
+        return None;
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (container, log_cb);
-        None
+    let stream = super::relay::connect(&socket, Duration::from_millis(500)).await.ok()?;
+    let (read_half, write_half) = stream.into_split();
+    let exit: super::relay::ExitSlot = Arc::default();
+    let (relay_pid, version) = super::relay::attach(read_half, log_cb, pid_noter(&container.run_dir), exit.clone()).await.ok()?;
+    if version >= super::relay::CONSOLE_PROTOCOL {
+        super::console::attach(&container.run_dir, write_half, super::console::Wire::Relay);
     }
+    Some(AppProcess::reattached(relay_pid, exit))
 }
 
 impl Runtime {

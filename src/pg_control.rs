@@ -209,9 +209,8 @@ async fn backup_before_migrate(
         warn!("Skipping the pre-upgrade database backup (WEBDEP_SKIP_DB_BACKUP is set)");
         return Ok(());
     }
-    let ext = if cfg!(windows) { ".exe" } else { "" };
     let tools = PgBinaries::newest_tools()?;
-    let pg_dump = tools.psql.with_file_name(format!("pg_dump{ext}"));
+    let pg_dump = tools.psql.with_file_name("pg_dump");
     if !pg_dump.is_file() {
         warn!("pg_dump not found next to psql; upgrading the control database without a backup");
         return Ok(());
@@ -284,7 +283,6 @@ pub(crate) async fn init_cluster(
     let pwfile_path = control_dir.join(".init_pw");
     tokio::fs::write(&pwfile_path, format!("{}\n", cfg.password)).await.map_err(|e| e.to_string())?;
     ensure_pg_permissions(control_dir, Some(pgdata_dir));
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         // Owner-only: ensure_pg_permissions above already chowned it to the user initdb runs as.
@@ -458,7 +456,6 @@ pub async fn ensure_local_pg_with_port(
         };
         let serialized = serde_json::to_string_pretty(&new_cfg)?;
         tokio::fs::write(&conn_json_path, serialized).await?;
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = tokio::fs::set_permissions(&conn_json_path, std::fs::Permissions::from_mode(0o600)).await;

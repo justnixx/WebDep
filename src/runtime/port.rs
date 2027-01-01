@@ -23,7 +23,6 @@ pub fn firewall_management_enabled() -> bool {
 
 /// Which firewall tools a host has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(unix), allow(dead_code))]
 pub struct FirewallTools {
     pub ufw: bool,
     pub iptables: bool,
@@ -37,7 +36,6 @@ pub const FIREWALL_PROTOCOLS: [&str; 2] = ["tcp", "udp"];
 /// The commands that allow `allow` ports and remove WebDep's allow rules for `deny` ports, for
 /// both TCP and UDP. Pure (no I/O) so it can be tested anywhere. Each iptables delete is listed
 /// once; the executor repeats it until the rule is gone.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub fn plan_firewall_commands(tools: FirewallTools, allow: &[u16], deny: &[u16]) -> Vec<Vec<String>> {
     let mut cmds = Vec::new();
     let rule = |p: u16, proto: &str| format!("{p}/{proto}");
@@ -79,7 +77,6 @@ pub fn plan_firewall_commands(tools: FirewallTools, allow: &[u16], deny: &[u16])
 
 /// Runs a command directly, then through `sudo -n` (non-root installs need passwordless
 /// sudo for ufw/iptables). Returns (success, stderr).
-#[cfg(unix)]
 fn run_privileged(args: &[String]) -> (bool, String) {
     let attempt = |sudo: bool| {
         let mut cmd = if sudo {
@@ -103,7 +100,6 @@ fn run_privileged(args: &[String]) -> (bool, String) {
     }
 }
 
-#[cfg(unix)]
 pub fn detect_firewall_tools() -> FirewallTools {
     let ufw = run_privileged(&["ufw".into(), "status".into()]).0;
     let iptables = run_privileged(&["iptables".into(), "-S".into(), "INPUT".into()]).0;
@@ -117,7 +113,6 @@ pub fn sync_firewall_ports(allow: &[u16], deny: &[u16]) -> Result<(), String> {
     if !firewall_management_enabled() || (allow.is_empty() && deny.is_empty()) {
         return Ok(());
     }
-    #[cfg(unix)]
     {
         let tools = detect_firewall_tools();
         if !tools.ufw && !tools.iptables {
@@ -155,10 +150,6 @@ pub fn sync_firewall_ports(allow: &[u16], deny: &[u16]) -> Result<(), String> {
             Err(format!("Some firewall changes failed: {}", failures.join("; ")))
         }
     }
-    #[cfg(not(unix))]
-    {
-        Ok(())
-    }
 }
 
 impl Runtime {
@@ -174,7 +165,6 @@ impl Runtime {
             }
         }
 
-        #[cfg(unix)]
         {
             let _ = &self.logs;
             let _ = project_id;
@@ -198,10 +188,6 @@ impl Runtime {
                 }
             });
         }
-        #[cfg(not(unix))]
-        {
-            let _ = project_id;
-        }
     }
 
 
@@ -212,23 +198,6 @@ impl Runtime {
         let mut pids = HashSet::new();
         let self_pid = std::process::id();
 
-        #[cfg(windows)]
-        {
-            for proto in ["TCP", "UDP"] {
-                let Ok(out) = std::process::Command::new("netstat")
-                    .args(["-ano", "-p", proto])
-                    .stdin(Stdio::null())
-                    .stderr(Stdio::null())
-                    .output()
-                else {
-                    continue;
-                };
-                let text = String::from_utf8_lossy(&out.stdout);
-                pids.extend(windows_netstat_owners(&text, port).into_iter().filter(|&p| p != self_pid));
-            }
-        }
-
-        #[cfg(unix)]
         {
             for proto in ["tcp", "udp"] {
                 let Ok(out) = std::process::Command::new("lsof")
@@ -306,40 +275,9 @@ impl Runtime {
 
 }
 
-/// PIDs owning `port` in `netstat -ano` output: TCP rows in LISTENING state
-/// (`Proto Local Foreign State PID`) and UDP rows, which have no state (`Proto Local Foreign PID`).
-#[cfg_attr(not(windows), allow(dead_code))]
-fn windows_netstat_owners(text: &str, port: u16) -> Vec<u32> {
-    let suffix = format!(":{port}");
-    text.lines()
-        .filter_map(|line| {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            let pid = match parts.as_slice() {
-                [proto, local, _, state, pid] if proto.eq_ignore_ascii_case("TCP") && state.eq_ignore_ascii_case("LISTENING") && local.ends_with(&suffix) => pid,
-                [proto, local, _, pid] if proto.eq_ignore_ascii_case("UDP") && local.ends_with(&suffix) => pid,
-                _ => return None,
-            };
-            pid.parse::<u32>().ok().filter(|&p| p > 0)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod firewall_plan_tests {
     use super::*;
-
-    #[test]
-    fn netstat_owners_include_udp_sockets() {
-        let text = "  Proto  Local Address          Foreign Address        State           PID
-  TCP    0.0.0.0:25565          0.0.0.0:0              LISTENING       4100
-  TCP    10.0.0.2:25565         10.0.0.9:51000         ESTABLISHED     4100
-  TCP    0.0.0.0:255650         0.0.0.0:0              LISTENING       77
-  UDP    0.0.0.0:8211           *:*                                    5200
-  UDP    [::]:8211              *:*                                    5200";
-        assert_eq!(windows_netstat_owners(text, 25565), vec![4100]);
-        assert_eq!(windows_netstat_owners(text, 8211), vec![5200, 5200]);
-        assert!(windows_netstat_owners(text, 9999).is_empty());
-    }
 
     #[test]
     fn ufw_hosts_use_ufw_and_also_clean_iptables_on_deny() {
