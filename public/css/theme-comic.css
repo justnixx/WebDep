@@ -1,0 +1,438 @@
+/**
+ * Comic Book theme: component layer. Colours live in themes.css ("comic-book"); this file adds what
+ * tokens cannot: ink outlines, hard drop shadows, halftone dots, caption boxes, speech bubbles and
+ * lettering. Every rule is scoped to html[data-theme="comic-book"], so no other theme is affected.
+ *
+ * Yellow box: narration (labels, headings). Blue: the main action and where you are.
+ * Names typed by users stay in Comic Neue: Bangers draws lowercase letters as capitals.
+ */
+@font-face { font-family: "Bangers"; src: url("/vendor/fonts/bangers-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Comic Neue"; src: url("/vendor/fonts/comic-neue-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Comic Neue"; src: url("/vendor/fonts/comic-neue-latin-700-normal.woff2") format("woff2"); font-weight: 500 700; font-display: swap; }
+
+html[data-theme="comic-book"] {
+  --comic-ink: #17120f;
+  --comic-yellow: #ffd21f;
+  --comic-red: #d81e26;
+  --comic-cyan: #7fd3ee;
+  --comic-display: "Bangers", "Comic Neue", Impact, sans-serif;
+  --comic-line: 2.5px solid var(--comic-ink);
+  --comic-shadow-sm: 2px 2px 0 var(--comic-ink);
+  --comic-shadow: 4px 4px 0 var(--comic-ink);
+  --comic-shadow-lg: 8px 8px 0 var(--comic-ink);
+  --comic-dots: radial-gradient(circle, rgba(23, 18, 15, 0.16) 1.1px, transparent 1.4px) 0 0 / 6px 6px;
+}
+/* Matches the weight of the --accent-2 rule in brand.css, which would otherwise win. */
+html[data-theme="comic-book"][data-theme] { --accent-2: #2f9be0; }
+
+/* Comic Neue is drawn light; the platform's own smoothing gives it the weight of printed ink. */
+html[data-theme="comic-book"] body { font-size: 14px; -webkit-font-smoothing: auto; -moz-osx-font-smoothing: auto; }
+
+/* ---------- The page: newsprint with a halftone fade rising from the bottom ---------- */
+html[data-theme="comic-book"] .main-wrapper { background: url("/img/comic/newsprint.svg"), var(--bg-canvas); }
+html[data-theme="comic-book"] .main-wrapper::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 240px;
+  background: #e9573f;
+  opacity: 0.3;
+  -webkit-mask: url("/img/comic/halftone-fade.svg") repeat-x left bottom;
+  mask: url("/img/comic/halftone-fade.svg") repeat-x left bottom;
+  pointer-events: none;
+}
+
+/* ---------- Sidebar: the cover ---------- */
+html[data-theme="comic-book"] .sidebar {
+  position: relative;
+  isolation: isolate;
+  border-right: 3px solid var(--comic-ink);
+}
+html[data-theme="comic-book"] .sidebar::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 240px;
+  z-index: -1;
+  background: #f58a1f;
+  opacity: 0.7;
+  -webkit-mask: url("/img/comic/halftone-fade.svg") repeat-x left bottom;
+  mask: url("/img/comic/halftone-fade.svg") repeat-x left bottom;
+  pointer-events: none;
+}
+html[data-theme="comic-book"] .brand {
+  background: var(--comic-dots), var(--comic-red);
+  border-bottom: 3px solid var(--comic-ink);
+}
+html[data-theme="comic-book"] .brand-name {
+  font: 400 27px/1 var(--comic-display);
+  letter-spacing: 0.05em;
+  color: #ffffff;
+  -webkit-text-stroke: 5px var(--comic-ink);
+  paint-order: stroke fill;
+}
+html[data-theme="comic-book"] .sidebar-collapse-btn { color: #ffffff; }
+html[data-theme="comic-book"] .sidebar-collapse-btn:hover { background: var(--comic-ink); color: #ffffff; }
+html[data-theme="comic-book"] .nav-section-title {
+  font: 400 15px/1 var(--comic-display);
+  letter-spacing: 0.05em;
+  color: var(--comic-ink);
+}
+html[data-theme="comic-book"] .nav-item {
+  border: 2px solid transparent;
+  color: var(--comic-ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+html[data-theme="comic-book"] .nav-item svg { opacity: 1; stroke-width: 2; }
+html[data-theme="comic-book"] .nav-item:hover { background: #fff3b8; border-color: var(--comic-ink); }
+html[data-theme="comic-book"] .nav-item.active {
+  background: var(--accent) !important;
+  border-color: var(--comic-ink);
+  box-shadow: 3px 3px 0 var(--comic-ink);
+  color: #ffffff !important;
+  font-weight: 700;
+}
+html[data-theme="comic-book"] .nav-item.active svg { color: #ffffff; }
+html[data-theme="comic-book"] .nav-item.active::before { content: none; }
+html[data-theme="comic-book"] .nav-badge,
+html[data-theme="comic-book"] .nav-item.active .nav-badge {
+  background: #ffffff;
+  border: 1.5px solid var(--comic-ink);
+  color: var(--comic-ink);
+  font-weight: 700;
+}
+html[data-theme="comic-book"] .nav-badge.nav-badge-alert { background: var(--comic-red); color: #ffffff; }
+html[data-theme="comic-book"] .nav-item-admin-entry { background: #ffffff; border-color: var(--comic-ink); }
+html[data-theme="comic-book"] .sidebar-footer { border-top: var(--comic-line); background: #fff3b8; }
+html[data-theme="comic-book"] .user-avatar,
+html[data-theme="comic-book"] .acct-avatar {
+  background: var(--comic-cyan);
+  border: 2px solid var(--comic-ink);
+  color: var(--comic-ink);
+  font-weight: 700;
+}
+
+html[data-theme="comic-book"] .user-snippet.active { background: var(--comic-yellow); box-shadow: inset 0 0 0 2px var(--comic-ink); }
+
+/* ---------- Header: the section name is a narration box ---------- */
+html[data-theme="comic-book"] .top-header { border-bottom: 3px solid var(--comic-ink); }
+html[data-theme="comic-book"] .crumb-section {
+  padding: 5px 14px 4px;
+  background: var(--comic-yellow);
+  border: var(--comic-line);
+  box-shadow: 3px 3px 0 var(--comic-ink);
+  font: 400 19px/1.1 var(--comic-display);
+  letter-spacing: 0.05em;
+  color: var(--comic-ink);
+}
+html[data-theme="comic-book"] .server-pill {
+  background: #ffffff;
+  border: 2px solid var(--comic-ink);
+  color: var(--comic-ink);
+  font-weight: 700;
+}
+html[data-theme="comic-book"] .server-pill:has(.status-dot.offline) { background: var(--danger-bg); }
+html[data-theme="comic-book"] .status-dot { width: 11px; height: 11px; border: 2px solid var(--comic-ink); }
+
+/* ---------- Lettering ---------- */
+html[data-theme="comic-book"] .btn-text-action,
+html[data-theme="comic-book"] .btn-text-back { font-family: inherit; font-weight: 700; }
+html[data-theme="comic-book"] .overview-head h1,
+html[data-theme="comic-book"] .view-title-group h1,
+html[data-theme="comic-book"] .card-title,
+html[data-theme="comic-book"] .modal-title,
+html[data-theme="comic-book"] .settings-section-label,
+html[data-theme="comic-book"] .uptime-group-title,
+html[data-theme="comic-book"] .login-card-header-text h2 {
+  font-family: var(--comic-display);
+  font-weight: 400;
+  letter-spacing: 0.045em;
+  color: var(--comic-ink);
+}
+html[data-theme="comic-book"] .overview-head h1,
+html[data-theme="comic-book"] .view-title-group h1 { font-size: 30px; line-height: 1.1; }
+html[data-theme="comic-book"] .card-title { font-size: 18px; }
+html[data-theme="comic-book"] .card-title strong { font-family: var(--font-sans); font-size: 15px; letter-spacing: 0; }
+html[data-theme="comic-book"] .modal-title { font-size: 21px; }
+html[data-theme="comic-book"] .settings-section-label,
+html[data-theme="comic-book"] .uptime-group-title { font-size: 19px; }
+html[data-theme="comic-book"] .stat-value,
+html[data-theme="comic-book"] .app-usage-value {
+  font-family: var(--comic-display);
+  font-weight: 400;
+  letter-spacing: 0.03em;
+}
+html[data-theme="comic-book"] .stat-value { font-size: 30px; line-height: 1.1; }
+html[data-theme="comic-book"] .app-usage-value { font-size: 28px; }
+
+/* ---------- Panels ---------- */
+html[data-theme="comic-book"] .card,
+html[data-theme="comic-book"] .stat-card,
+html[data-theme="comic-book"] .project-card,
+html[data-theme="comic-book"] .node-card,
+html[data-theme="comic-book"] .ws-banner,
+html[data-theme="comic-book"] .log-console-wrapper,
+html[data-theme="comic-book"] .uptime-list,
+html[data-theme="comic-book"] .acct-table-wrap,
+html[data-theme="comic-book"] .acct-access-list,
+html[data-theme="comic-book"] .overview-inspect-topbar,
+html[data-theme="comic-book"] .modal-container.is-embedded {
+  border: var(--comic-line);
+  box-shadow: var(--comic-shadow);
+}
+html[data-theme="comic-book"] .project-card.website-card,
+html[data-theme="comic-book"] .project-card.service-card,
+html[data-theme="comic-book"] .project-card.database-card {
+  transition: translate var(--transition-fast), box-shadow var(--transition-fast), background-color var(--transition-fast);
+}
+html[data-theme="comic-book"] .project-card.website-card:hover,
+html[data-theme="comic-book"] .project-card.service-card:hover,
+html[data-theme="comic-book"] .project-card.database-card:hover {
+  translate: -2px -2px;
+  box-shadow: 6px 6px 0 var(--comic-ink);
+}
+html[data-theme="comic-book"] .project-info-title { font-weight: 700; font-size: 16px; }
+html[data-theme="comic-book"] .project-card-actions { border-top: 2px dashed var(--border-subtle); }
+
+/* Title strip of a panel: cyan plate printed through a dot screen. */
+html[data-theme="comic-book"] .card-header,
+html[data-theme="comic-book"] .log-toolbar {
+  background: var(--comic-dots), var(--comic-cyan);
+  border-bottom: var(--comic-line);
+}
+html[data-theme="comic-book"] .modal-header {
+  background: var(--comic-dots), var(--comic-yellow);
+  border-bottom: var(--comic-line);
+}
+html[data-theme="comic-book"] .modal-footer { border-top: var(--comic-line); background: var(--bg-alt); }
+
+/* Narration boxes on the numbers. */
+html[data-theme="comic-book"] .stat-label,
+html[data-theme="comic-book"] .app-usage-label {
+  align-self: flex-start;
+  gap: 6px;
+  padding: 1px 8px;
+  background: var(--comic-yellow);
+  border: 2px solid var(--comic-ink);
+  color: var(--comic-ink);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+html[data-theme="comic-book"] .stat-label svg,
+html[data-theme="comic-book"] .app-usage-label svg { opacity: 1; color: var(--comic-ink); }
+html[data-theme="comic-book"] .resource-summary-bar { background: #fff3c4; border-bottom: 2px solid var(--comic-ink); }
+html[data-theme="comic-book"] .res-summary-label { font-weight: 700; color: var(--text-muted); }
+
+/* ---------- Meters ---------- */
+html[data-theme="comic-book"] .progress-bar,
+html[data-theme="comic-book"] .app-usage-meter,
+html[data-theme="comic-book"] .res-mini-bar,
+html[data-theme="comic-book"] .shift-progress-track {
+  height: 11px !important;
+  background: #ffffff;
+  border: 2px solid var(--comic-ink);
+  border-radius: 0;
+}
+html[data-theme="comic-book"] .progress-fill,
+html[data-theme="comic-book"] .app-usage-meter-fill,
+html[data-theme="comic-book"] .res-mini-fill,
+html[data-theme="comic-book"] .shift-progress-fill {
+  border-radius: 0;
+  background-image: repeating-linear-gradient(115deg, rgba(255, 255, 255, 0.4) 0 3px, transparent 3px 8px) !important;
+}
+html[data-theme="comic-book"] .progress-fill:not(.green):not(.amber):not(.rose) { background-color: var(--accent); }
+html[data-theme="comic-book"] .app-usage-net-chart { border: 2px solid var(--comic-ink); background: var(--comic-dots), #ffffff; }
+html[data-theme="comic-book"] .app-net-pill { background: #ffffff; border-color: var(--comic-ink); color: var(--comic-ink); }
+html[data-theme="comic-book"] .app-net-pill.net-in { background: var(--success-bg); }
+html[data-theme="comic-book"] .app-net-pill.net-out { background: var(--info-bg); }
+html[data-theme="comic-book"] .app-net-scale-chip { background: #ffffff; }
+html[data-theme="comic-book"] .app-net-crosshair { background: var(--comic-ink); }
+
+/* ---------- Buttons: pressed into the page ---------- */
+html[data-theme="comic-book"] .btn,
+html[data-theme="comic-book"] .page-btn,
+html[data-theme="comic-book"] .preset-chip,
+html[data-theme="comic-book"] .env-visibility-btn {
+  border: 2px solid var(--comic-ink) !important;
+  font-weight: 700;
+}
+html[data-theme="comic-book"] .btn {
+  box-shadow: var(--comic-shadow-sm);
+  transition: background-color var(--transition-fast), color var(--transition-fast), translate 0.08s, box-shadow 0.08s;
+}
+html[data-theme="comic-book"] .btn:active:not(:disabled) { translate: 2px 2px; box-shadow: 0 0 0 var(--comic-ink); }
+html[data-theme="comic-book"] .btn svg { stroke-width: 2; }
+html[data-theme="comic-book"] .btn-primary,
+html[data-theme="comic-book"] .project-card .btn-primary,
+html[data-theme="comic-book"] .table .btn-primary,
+html[data-theme="comic-book"] .ws-btn-deploy { background: var(--accent) !important; color: #ffffff !important; }
+html[data-theme="comic-book"] .btn-primary:hover:not(:disabled),
+html[data-theme="comic-book"] .ws-btn-deploy:hover:not(:disabled) { background: var(--accent-hover) !important; }
+html[data-theme="comic-book"] .btn-secondary { background: #ffffff; }
+html[data-theme="comic-book"] .btn-secondary:hover { background: var(--comic-yellow); }
+html[data-theme="comic-book"] .btn-secondary.active,
+html[data-theme="comic-book"] .btn-secondary[aria-pressed="true"] { background: var(--comic-yellow); color: var(--comic-ink); }
+html[data-theme="comic-book"] .btn-danger:not(:hover) { background: var(--danger-bg); }
+html[data-theme="comic-book"] .ws-btn-start { background: var(--success-bg) !important; }
+html[data-theme="comic-book"] .ws-btn-stop,
+html[data-theme="comic-book"] .ws-btn-delete:not(:hover) { background: var(--danger-bg) !important; }
+html[data-theme="comic-book"] .ws-btn-restart { background: var(--warning-bg) !important; }
+html[data-theme="comic-book"] .ws-btn-maint:not(.is-on):not(:hover),
+html[data-theme="comic-book"] .ws-btn-domains:not(:hover),
+html[data-theme="comic-book"] .ws-btn-settings:not(:hover) { background: #ffffff !important; color: var(--comic-ink) !important; }
+html[data-theme="comic-book"] .page-btn.active,
+html[data-theme="comic-book"] .preset-chip.active { background: var(--comic-yellow); color: var(--comic-ink); }
+html[data-theme="comic-book"] :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- Tabs and filters ---------- */
+html[data-theme="comic-book"] .filter-pills,
+html[data-theme="comic-book"] .modal-tabs { border: 2px solid var(--comic-ink); background: #ffffff; }
+html[data-theme="comic-book"] .filter-pills .pill,
+html[data-theme="comic-book"] .modal-tab-btn { font-weight: 700; }
+html[data-theme="comic-book"] .filter-pills .pill.active,
+html[data-theme="comic-book"] .modal-tab-btn.active { background: var(--comic-ink); color: var(--comic-yellow); }
+html[data-theme="comic-book"] .ws-tabs-bar,
+html[data-theme="comic-book"] .cmdk { border: var(--comic-line); background: var(--bg-card); box-shadow: var(--comic-shadow); }
+html[data-theme="comic-book"] .header-search { border: 2px solid var(--comic-ink); background: #ffffff; color: var(--comic-ink); }
+html[data-theme="comic-book"] .cmdk-item[aria-selected="true"] { background: var(--comic-yellow); box-shadow: inset 0 0 0 2px var(--comic-ink); }
+html[data-theme="comic-book"] .ws-tab-item { padding: 8px 9px; border-width: 2px; font-weight: 700; }
+html[data-theme="comic-book"] .ws-tab-item.active {
+  background: var(--comic-yellow);
+  border-color: var(--comic-ink);
+  box-shadow: var(--comic-shadow-sm);
+}
+html[data-theme="comic-book"] .ws-tab-item.active svg { stroke: var(--comic-ink); }
+html[data-theme="comic-book"] .ws-title { font-weight: 700; }
+
+/* ---------- Badges, tables, forms ---------- */
+html[data-theme="comic-book"] .badge,
+html[data-theme="comic-book"] .domain-badge,
+html[data-theme="comic-book"] .sha-pill,
+html[data-theme="comic-book"] .modules-update-btn { border: 1.5px solid var(--comic-ink); font-weight: 700; }
+html[data-theme="comic-book"] .badge { font-size: 11.5px; }
+html[data-theme="comic-book"] .badge-neutral { background: #ffffff; color: var(--comic-ink); }
+html[data-theme="comic-book"] .table th { border-bottom: 2px solid var(--comic-ink); color: var(--comic-ink); font-weight: 700; }
+html[data-theme="comic-book"] .table td { border-bottom: 1.5px dashed var(--border-subtle); }
+html[data-theme="comic-book"] .table tr:last-child td { border-bottom: none; }
+html[data-theme="comic-book"] .form-control { border-width: 2px; }
+html[data-theme="comic-book"] .form-control:focus { outline: 2px solid var(--accent); }
+html[data-theme="comic-book"] .form-label { font-size: 13px; font-weight: 700; color: var(--comic-ink); }
+html[data-theme="comic-book"] .modules-tile,
+html[data-theme="comic-book"] .theme-swatch-card,
+html[data-theme="comic-book"] .game-card { border: 2px solid var(--comic-ink); background: var(--bg-card-elevated); }
+html[data-theme="comic-book"] .theme-swatch-card.active { background: var(--comic-yellow); box-shadow: var(--comic-shadow-sm); }
+html[data-theme="comic-book"] .theme-swatch-check { color: var(--comic-ink); }
+html[data-theme="comic-book"] .theme-swatch-name { font-size: 13px; font-weight: 700; }
+
+/* Uptime: state words need the darker inks to read on paper. */
+html[data-theme="comic-book"] .uptime-state-up { color: var(--success-light); }
+html[data-theme="comic-book"] .uptime-state-down { color: var(--danger-light); }
+html[data-theme="comic-book"] .uptime-state-maintenance,
+html[data-theme="comic-book"] .uptime-state-pending { color: var(--warning-light); }
+html[data-theme="comic-book"] .uptime-slot { border-radius: 0; }
+html[data-theme="comic-book"] .uptime-slot:is(.is-up, .is-partial, .is-down) { box-shadow: inset 0 0 0 1.5px var(--comic-ink); }
+
+/* Deployment stages */
+html[data-theme="comic-book"] .water-node-vial { border: 2px solid var(--comic-ink) !important; background: #ffffff; }
+html[data-theme="comic-book"] .water-node-vial.active { background: var(--comic-yellow); }
+html[data-theme="comic-book"] .water-pipe-glass { background: var(--comic-ink); }
+
+/* ---------- Dialogs and speech bubbles ---------- */
+html[data-theme="comic-book"] .modal-overlay {
+  background: radial-gradient(circle, rgba(23, 18, 15, 0.4) 1.3px, transparent 1.7px) 0 0 / 7px 7px, var(--scrim-backdrop);
+}
+html[data-theme="comic-book"] .modal-container:not(.is-embedded) { border: 3px solid var(--comic-ink); box-shadow: var(--comic-shadow-lg); }
+html[data-theme="comic-book"] .modal-close { color: var(--comic-ink); font: 700 24px/1 Arial, sans-serif; }
+html[data-theme="comic-book"] .toast {
+  position: relative;
+  margin-bottom: 12px;
+  background: #ffffff;
+  border: var(--comic-line);
+  border-radius: 20px;
+  box-shadow: var(--comic-shadow);
+  font-size: 14px;
+  font-weight: 700;
+}
+html[data-theme="comic-book"] .toast.toast-success { background: var(--success-bg); }
+html[data-theme="comic-book"] .toast.toast-error { background: var(--danger-bg); }
+html[data-theme="comic-book"] .toast.toast-warning { background: var(--warning-bg); }
+/* The tail takes the bubble's own colour; two inked edges continue the outline. */
+html[data-theme="comic-book"] .toast::after {
+  content: '';
+  position: absolute;
+  right: 34px;
+  bottom: -11px;
+  width: 17px;
+  height: 17px;
+  background: inherit;
+  border: solid var(--comic-ink);
+  border-width: 0 2.5px 2.5px 0;
+  transform: skewX(28deg) rotate(45deg);
+}
+
+/* ---------- Sign-in: the splash page ---------- */
+html[data-theme="comic-book"] #login-view { background: var(--comic-yellow); }
+html[data-theme="comic-book"] .login-backdrop-minimal {
+  background: repeating-conic-gradient(from 0deg at 50% 50%, #ffd21f 0deg 7deg, #ffb81c 7deg 14deg);
+}
+html[data-theme="comic-book"] .login-glow-top,
+html[data-theme="comic-book"] .login-intro-halo { display: none; }
+html[data-theme="comic-book"] .login-dot-grid {
+  background: var(--comic-red);
+  opacity: 0.85;
+  -webkit-mask: url("/img/comic/halftone-fade.svg") repeat-x left bottom / auto 46%;
+  mask: url("/img/comic/halftone-fade.svg") repeat-x left bottom / auto 46%;
+}
+html[data-theme="comic-book"] .login-intro-emblem::before {
+  content: '';
+  position: absolute;
+  inset: -34%;
+  background: url("/img/comic/burst.svg") center / contain no-repeat;
+}
+html[data-theme="comic-book"] .login-intro-logo { position: relative; }
+html[data-theme="comic-book"] .login-intro-logo img { width: 62%; height: 62%; filter: none; }
+html[data-theme="comic-book"] .login-intro { gap: 64px; }
+html[data-theme="comic-book"] .login-greeting-display {
+  font: 400 clamp(64px, 10vw, 108px)/1 var(--comic-display);
+  letter-spacing: 0.03em;
+  color: #ffffff;
+  -webkit-text-stroke: 12px var(--comic-ink);
+  paint-order: stroke fill;
+  text-shadow: 6px 6px 0 var(--comic-ink);
+}
+html[data-theme="comic-book"] .login-greeting-accent { color: var(--comic-red); }
+html[data-theme="comic-book"] .login-greeting-eyebrow,
+html[data-theme="comic-book"] .login-greeting-sub {
+  padding: 3px 12px;
+  background: #ffffff;
+  border: var(--comic-line);
+  color: var(--comic-ink);
+  font: 700 14px/1.4 var(--font-sans);
+  letter-spacing: 0.04em;
+}
+html[data-theme="comic-book"] .login-intro-progress { height: 12px; background: #ffffff; border: 2px solid var(--comic-ink); border-radius: 0; }
+html[data-theme="comic-book"] .login-intro-progress-fill { border-radius: 0; background: var(--comic-red); }
+html[data-theme="comic-book"] .login-intro-skip { border: 2px solid var(--comic-ink); color: var(--comic-ink); font-family: inherit; font-weight: 700; }
+html[data-theme="comic-book"] .login-card,
+html[data-theme="comic-book"] .acct-force-card { border: 3px solid var(--comic-ink); box-shadow: var(--comic-shadow-lg); }
+html[data-theme="comic-book"] .login-card-header { border-bottom: var(--comic-line); }
+html[data-theme="comic-book"] .login-card-header-text h2 { font-size: 30px; line-height: 1; }
+html[data-theme="comic-book"] .input-with-icon .form-control { border-width: 2px; }
+html[data-theme="comic-book"] .login-divider::before,
+html[data-theme="comic-book"] .login-divider::after { height: 2px; background: var(--comic-ink); }
+
+/* ---------- Phones and tablets ---------- */
+@media (max-width: 900px) {
+  html[data-theme="comic-book"] .sidebar { position: fixed; }
+  html[data-theme="comic-book"] .mobile-bottom-nav { border-top: 3px solid var(--comic-ink); background: var(--comic-yellow); }
+  html[data-theme="comic-book"] .mobile-nav-item { color: var(--comic-ink); font-weight: 700; }
+  html[data-theme="comic-book"] .mobile-nav-item.active { background: var(--accent); color: #ffffff; }
+  html[data-theme="comic-book"] table.table tr { border-bottom: 2px solid var(--comic-ink); }
+  html[data-theme="comic-book"] table.table tr:last-child { border-bottom: none; }
+  html[data-theme="comic-book"] table.tbl-resource-breakdown .res-mini-bar { height: 9px !important; }
+}
+@media (max-width: 680px) {
+  html[data-theme="comic-book"] .stat-value { font-size: 26px; }
+  html[data-theme="comic-book"] .login-greeting-display { font-size: 60px; -webkit-text-stroke-width: 9px; }
+}

@@ -27,6 +27,7 @@ import {
   animateTableRowsStagger,
   animateSectionShow,
 } from './motion_ui.js';
+import { renderOverviewPulse } from './overview_pulse.js';
 import { renderPipelineStages, waterPipelines } from './deployments.js';
 import {
   formatBytesShort,
@@ -743,6 +744,7 @@ async function loadOverview() {
 
     // Render per-VPS separate capacity comparison cards or single-VPS inspect view
     renderInspectNodeTopbar(data.nodes);
+    renderOverviewPulse(data, Boolean(getEffectiveOverviewNodeId()));
     // The view itself fades in on navigation (animateViewEnter). Only rows that appear for the
     // first time (table still showing its placeholder) get their own entrance; re-animating rows
     // that are already on screen made the Overview look like it loaded twice.

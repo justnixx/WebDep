@@ -33,6 +33,7 @@ import './js/uptime.js';
 import './js/app_limits.js';
 import { startLimitAlerts } from './js/limit_alerts.js';
 import './js/sidebar.js';
+import './js/command_palette.js';
 import './js/table_cards.js';
 import './js/accounts.js';
 import './js/git_connections.js';

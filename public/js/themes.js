@@ -1,5 +1,5 @@
 /**
- * WebDep Predefined Platform Theme Manager (15 Curated Presets)
+ * WebDep Predefined Platform Theme Manager (17 Curated Presets)
  * Instant client-side application + localStorage caching + platform default sync.
  */
 
@@ -7,6 +7,8 @@ import { state, escapeHtml } from './state.js';
 import { api, toast } from './api.js';
 
 export const THEME_STORAGE_KEY = 'webdep.theme';
+// Set while this browser shows the panel's default instead of a theme its user picked.
+const FOLLOWS_PANEL_KEY = 'webdep.themeFollowsPanel';
 export const DEFAULT_THEME_ID = 'midnight-ink';
 
 // [id, name, category, [canvas, sidebar, card, accent, text]]; the browser bar uses the canvas colour.
@@ -26,6 +28,8 @@ const THEME_ROWS = [
   ['harbor-slate', 'Harbor Slate', 'Dark • Soft Teal', ['#192127', '#141b20', '#202a31', '#7fb4bf', '#d3dee3']],
   ['cocoa-ember', 'Cocoa Ember', 'Dark • Soft Amber', ['#1f1b18', '#191613', '#28231f', '#d1a774', '#e3dbd2']],
   ['soft-linen', 'Soft Linen', 'Light • Dimmed', ['#e7e2d8', '#ddd7cb', '#efebe3', '#4f7f7a', '#38342f']],
+  ['comic-book', 'Comic Book', 'Light • Ink & Halftone', ['#f2e6c9', '#ffd21f', '#fffaf0', '#1557c0', '#17120f']],
+  ['mission-control', 'Mission Control', 'Dark • Flight Console', ['#161c1a', '#33423d', '#2b3733', '#7cc7e8', '#f4ead0']],
 ];
 
 export const PLATFORM_THEMES = THEME_ROWS.map(([id, name, category, [canvas, sidebar, card, accent, text]]) => ({
@@ -67,112 +71,136 @@ export function applyTheme(themeId, persistLocal = true) {
   return theme;
 }
 
-export async function syncThemeFromServer() {
-  let hasLocal = false;
+/** True when nobody picked a theme in this browser, so it shows whatever the panel default is. */
+export function followsPanelTheme() {
   try {
-    hasLocal = Boolean(localStorage.getItem(THEME_STORAGE_KEY));
-  } catch (_) {}
+    return localStorage.getItem(FOLLOWS_PANEL_KEY) === '1' || !localStorage.getItem(THEME_STORAGE_KEY);
+  } catch (_) {
+    return true;
+  }
+}
 
+function setFollowsPanel(follows) {
+  try {
+    if (follows) localStorage.setItem(FOLLOWS_PANEL_KEY, '1');
+    else localStorage.removeItem(FOLLOWS_PANEL_KEY);
+  } catch (_) {}
+}
+
+/** Records the panel's default theme and shows it unless this browser has its own choice. */
+export function setPanelTheme(themeId) {
+  state.platformTheme = resolveTheme(themeId).id;
+  if (followsPanelTheme()) {
+    setFollowsPanel(true);
+    applyTheme(state.platformTheme);
+  } else {
+    updateThemePickerUI();
+  }
+}
+
+export async function syncThemeFromServer() {
   try {
     const res = await fetch('/api/theme', { credentials: 'same-origin', cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
-    if (data && data.theme) {
-      const serverTheme = resolveTheme(data.theme);
-      state.platformTheme = serverTheme.id;
-      if (!hasLocal) {
-        applyTheme(serverTheme.id, true);
-      }
-    }
+    if (data && data.theme) setPanelTheme(data.theme);
   } catch (_) {}
 }
 
-function canSaveGlobalSettings() {
-  if (!state.user) return false;
-  if (state.user.isAdmin || state.user.isMainAdmin) return true;
-  const perms = state.user.access?.panel || [];
-  return perms.includes('*') || perms.includes('settings_manage');
+/** My Account: a theme for this browser only. */
+export function selectMyTheme(themeId) {
+  setFollowsPanel(false);
+  const theme = applyTheme(themeId);
+  toast(`Your theme is now "${theme.name}"`, 'success');
 }
 
+function useDefaultTheme() {
+  setFollowsPanel(true);
+  const theme = applyTheme(state.platformTheme || DEFAULT_THEME_ID);
+  toast(`Using the panel default, "${theme.name}"`, 'success');
+}
+
+/** Platform Settings: the default for everyone without their own choice. Shown here as well. */
 export async function selectPlatformTheme(themeId) {
-  const theme = applyTheme(themeId, true);
-
-  if (canSaveGlobalSettings()) {
-    try {
-      await api('/api/settings', {
-        method: 'PUT',
-        body: { panel_theme: theme.id },
-      });
-      state.platformTheme = theme.id;
-      toast(`Applied "${theme.name}" platform theme`, 'success');
-    } catch (err) {
-      toast(`Applied "${theme.name}" locally (server save failed: ${err.message})`, 'warning');
-    }
-  } else {
-    toast(`Applied "${theme.name}" theme for your browser`, 'success');
+  const theme = resolveTheme(themeId);
+  try {
+    await api('/api/settings', { method: 'PUT', body: { panel_theme: theme.id } });
+  } catch (err) {
+    toast(`Could not save the default theme: ${err.message}`, 'error');
+    return;
   }
+  setFollowsPanel(true);
+  setPanelTheme(theme.id);
+  toast(`"${theme.name}" is now the panel default`, 'success');
 }
 
-export function updateThemePickerUI(activeId = getActiveThemeId()) {
-  const resolved = resolveTheme(activeId);
-  const badge = document.getElementById('settings-active-theme-badge');
-  if (badge) {
-    badge.textContent = resolved.name;
-  }
-
-  const grid = document.getElementById('settings-theme-grid');
-  if (!grid) return;
-
-  grid.querySelectorAll('.theme-swatch-card').forEach((card) => {
-    const isMatch = card.getAttribute('data-theme-id') === resolved.id;
+function markActiveTheme(grid, activeId) {
+  grid?.querySelectorAll('.theme-swatch-card').forEach((card) => {
+    const isMatch = card.getAttribute('data-theme-id') === activeId;
     card.classList.toggle('active', isMatch);
     card.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
   });
 }
 
-export function renderThemePicker() {
-  const grid = document.getElementById('settings-theme-grid');
-  if (!grid) return;
+export function updateThemePickerUI(activeId = getActiveThemeId()) {
+  const mine = resolveTheme(activeId);
+  const panel = resolveTheme(state.platformTheme || DEFAULT_THEME_ID);
+  const follows = followsPanelTheme();
 
-  const activeId = getActiveThemeId();
-  if (!grid.dataset.rendered) {
-    grid.innerHTML = PLATFORM_THEMES.map((t) => {
-      const p = t.preview;
-      const isMatch = t.id === activeId;
-      const isLight = t.category.startsWith('Light');
-      return `
-        <button type="button"
-          class="theme-swatch-card${isMatch ? ' active' : ''}"
-          data-theme-id="${escapeHtml(t.id)}"
-          aria-pressed="${isMatch ? 'true' : 'false'}"
-          title="Apply ${escapeHtml(t.name)} theme (${escapeHtml(t.category)})">
-          <span class="theme-swatch-dot" style="background: ${p.canvas};" aria-hidden="true">
-            <span class="theme-swatch-dot-accent" style="background: ${p.accent};"></span>
+  const badge = document.getElementById('settings-active-theme-badge');
+  if (badge) badge.textContent = panel.name;
+  const note = document.getElementById('account-theme-note');
+  if (note) {
+    note.textContent = follows
+      ? `Using the panel default (${panel.name}). Pick a theme to use your own in this browser.`
+      : `${mine.name}, only for you in this browser. The panel default is ${panel.name}.`;
+  }
+  const useDefault = document.getElementById('account-theme-default-btn');
+  if (useDefault) useDefault.hidden = follows;
+
+  markActiveTheme(document.getElementById('settings-theme-grid'), panel.id);
+  markActiveTheme(document.getElementById('account-theme-grid'), mine.id);
+}
+
+function fillThemeGrid(gridId, onPick) {
+  const grid = document.getElementById(gridId);
+  if (!grid || grid.dataset.rendered) return;
+  grid.innerHTML = PLATFORM_THEMES.map((t) => {
+    const p = t.preview;
+    return `
+      <button type="button" class="theme-swatch-card" data-theme-id="${escapeHtml(t.id)}" aria-pressed="false">
+        <span class="theme-thumb" style="background:${p.canvas};" aria-hidden="true">
+          <span class="theme-thumb-side" style="background:${p.sidebar};"></span>
+          <span class="theme-thumb-main">
+            <span class="theme-thumb-title" style="background:${p.text};"></span>
+            <span class="theme-thumb-card" style="background:${p.card};"><span style="background:${p.accent};"></span></span>
           </span>
-          <span class="theme-swatch-label">
+        </span>
+        <span class="theme-swatch-label">
+          <span class="theme-swatch-text">
             <span class="theme-swatch-name">${escapeHtml(t.name)}</span>
-            ${isLight ? '<span class="theme-swatch-tag">Light</span>' : ''}
+            <span class="theme-swatch-kind">${escapeHtml(t.category)}</span>
           </span>
           <span class="theme-swatch-check" aria-hidden="true">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="20 6 9 17 4 12"></polyline>
-            </svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
           </span>
-        </button>
-      `;
-    }).join('');
-
-    grid.addEventListener('click', (e) => {
-      const btn = e.target.closest('.theme-swatch-card');
-      if (!btn) return;
-      const tid = btn.getAttribute('data-theme-id');
-      if (tid) void selectPlatformTheme(tid);
-    });
-    grid.dataset.rendered = 'true';
-  }
-
-  updateThemePickerUI(activeId);
+        </span>
+      </button>`;
+  }).join('');
+  grid.addEventListener('click', (e) => {
+    const id = e.target.closest('.theme-swatch-card')?.getAttribute('data-theme-id');
+    if (id) void onPick(id);
+  });
+  grid.dataset.rendered = 'true';
 }
+
+export function renderThemePicker() {
+  fillThemeGrid('settings-theme-grid', selectPlatformTheme);
+  fillThemeGrid('account-theme-grid', selectMyTheme);
+  updateThemePickerUI();
+}
+
+document.getElementById('account-theme-default-btn')?.addEventListener('click', useDefaultTheme);
 
 // Expose helpers for inline handlers if needed
 window.selectPlatformTheme = selectPlatformTheme;
