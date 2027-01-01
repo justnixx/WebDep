@@ -10,6 +10,7 @@ import {
   formatDate,
   formatRelativeTime,
   setHtmlIfChanged,
+  releaseVersionLabel,
   openModal,
   showConfirmDialog,
   AUDIT_ACTION_META,
@@ -405,14 +406,6 @@ document.getElementById('clear-cache-btn')?.addEventListener('click', async () =
 // ============================================================================
 let updatePollTimer = null;
 
-// "v3.0.1-7bdfc49" / "3.0.1" -> "v3.0.1"; anything without a version number -> ''.
-function releaseVersionLabel(tag) {
-  const [major, minor, patch = ''] = String(tag || '').replace(/^\D+/, '').split('.');
-  const patchDigits = patch.slice(0, patch.search(/\D|$/));
-  const isNum = (v) => v !== '' && [...v].every((c) => c >= '0' && c <= '9');
-  return isNum(major) && isNum(minor) && isNum(patchDigits) ? `v${major}.${minor}.${patchDigits}` : '';
-}
-
 export async function loadSystemVersionInfo(quiet = false, forceRefresh = false) {
   try {
     const endpoint = forceRefresh ? '/api/system/version?refresh=1' : '/api/system/version';
@@ -423,7 +416,6 @@ export async function loadSystemVersionInfo(quiet = false, forceRefresh = false)
     const badgeEl = document.getElementById('platform-version-badge');
     const repoInput = document.getElementById('platform-update-repo-input');
 
-    // Show release versions only (e.g. v3.0.1); commit hashes mean nothing to most operators.
     const installed = releaseVersionLabel(v.current_version ? `v${v.current_version}` : v.current_release_tag);
     const latest = releaseVersionLabel(v.remote_tag || v.remote_version);
     if (branchEl) branchEl.textContent = installed || 'unknown';
@@ -431,7 +423,9 @@ export async function loadSystemVersionInfo(quiet = false, forceRefresh = false)
     if (msgEl) {
       msgEl.textContent = v.has_update && latest
         ? `${latest} is available`
-        : (latest ? 'You are on the latest release' : 'Checking for releases...');
+        : !latest ? 'Checking for releases...'
+          : v.channel === 'beta' ? 'You are on the latest beta'
+            : v.current_is_beta ? `This is a beta. The latest stable release is ${latest}` : 'You are on the latest release';
     }
     renderChannelNote(v);
     if (repoInput && document.activeElement !== repoInput && v.remote_url) {
@@ -560,7 +554,7 @@ export async function checkPlatformUpdates(manual = false) {
     } else if (v.check_error) {
       toast(v.check_error, 'warning', 6500);
     } else {
-      toast(`WebDep is already on the latest GitHub Release (${v.current_release_tag || v.current_commit}).`, 'success');
+      toast(`WebDep is already on the latest GitHub Release (${releaseVersionLabel(v.current_version) || v.current_release_tag}).`, 'success');
     }
   }
 }

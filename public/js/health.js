@@ -3,7 +3,7 @@
  * Both read the overview the panel already keeps, so they show the same numbers as the home page.
  */
 
-import { state, setHtmlIfChanged, escapeHtml, formatDuration, formatRelativeTime, getSelectedDatabase, getSelectedProject, isGameServer, isProjectOnline, isProjectMaintenance, nodeLabel } from './state.js';
+import { state, setHtmlIfChanged, escapeHtml, formatDuration, formatRelativeTime, getAppNodeLabel, getSelectedDatabase, getSelectedProject, isGameServer, isProjectOnline, isProjectMaintenance, nodeLabel } from './state.js';
 import { api } from './api.js';
 import { icon } from './icons.js';
 import { engineMeta } from './db_engines.js';
@@ -43,6 +43,16 @@ function appState(p) {
     sha: p.deployed_sha ? `<span class="sha-pill">${escapeHtml(window.shortSha(p.deployed_sha))}</span>` : 'Not deployed',
     item: (state.overview?.projects || []).find((x) => x.project?.id === p.id),
   };
+}
+
+const DB_STATES = { running: ['success', 'Online'], starting: ['warning', 'Starting'], stopping: ['warning', 'Stopping'], error: ['danger', 'Error'] };
+
+function databaseRow(d, server) {
+  const r = (state.overview?.resources || []).find((x) => Number(x.databaseId ?? x.database_id) === Number(d.id));
+  const [colour, label] = DB_STATES[d.status] || ['danger', 'Stopped'];
+  const startedAt = Number(d.startedAt || d.started_at || 0);
+  const since = d.status === 'running' && startedAt ? formatDuration(Math.max(0, (Date.now() - startedAt) / 1000)) : '–';
+  return `<tr class="is-link" onclick="openDatabaseWorkspace(${d.id}, 'monitor')"><td>${appCell('database', d.id, d.name, server)}</td><td><span class="badge badge-${colour}">${label}</span></td><td>${since}</td><td>${d.port || '–'}</td><td class="mono">${escapeHtml(d.diskFormatted || d.disk_formatted || r?.diskFormatted || '–')}</td></tr>`;
 }
 
 // What the page asked the server for, and for which app.
@@ -144,6 +154,8 @@ export function renderServerHealth() {
   const body = document.getElementById('server-health-body');
   if (!body) return;
   const list = nodes();
+  // The server is only worth a line when there is more than one.
+  const server = (id) => (list.length > 1 ? getAppNodeLabel(id) : '');
   const live = (n) => (state.nodes || []).find((x) => Number(x.id) === Number(n.id)) || {};
   setHtmlIfChanged(body, `
     ${list.map((n) => {
@@ -161,8 +173,15 @@ export function renderServerHealth() {
         <thead><tr><th>App</th><th>Status</th><th>Running for</th><th>Live commit</th><th>Disk</th></tr></thead>
         <tbody>${(state.projects || []).map((p) => {
     const s = appState(p);
-    return `<tr class="is-link" onclick="openWebsiteWorkspace(${p.id}, 'monitor')"><td>${appCell('project', p.id, p.name)}</td><td>${s.badge}</td><td>${s.since}</td><td>${s.sha}</td><td class="mono">${escapeHtml(s.disk)}</td></tr>`;
+    return `<tr class="is-link" onclick="openWebsiteWorkspace(${p.id}, 'monitor')"><td>${appCell('project', p.id, p.name, server(p.node_id))}</td><td>${s.badge}</td><td>${s.since}</td><td>${s.sha}</td><td class="mono">${escapeHtml(s.disk)}</td></tr>`;
   }).join('') || emptyRow(5, 'box', 'No apps yet', 'Everything that runs on your servers is listed here.')}</tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2 class="card-heading">Databases</h2></div>
+      <div class="table-responsive"><table class="table">
+        <thead><tr><th>Database</th><th>Status</th><th>Running for</th><th>Port</th><th>Disk</th></tr></thead>
+        <tbody>${(state.databases || []).map((d) => databaseRow(d, server(d.nodeId ?? d.node_id))).join('') || emptyRow(5, 'database', 'No databases yet', 'Databases you create are listed here.')}</tbody>
       </table></div>
     </div>`);
 }

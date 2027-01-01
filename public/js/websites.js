@@ -3,7 +3,7 @@
  * Hosted websites list, configuration detector, port allocator, and website modal workflows
  */
 
-import { cleanDomainList, fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort } from './create_form.js';
+import { cleanDomainList, fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort, noteDomainProblem } from './create_form.js';
 import { icon } from './icons.js';
 import { appStack } from './app_stack.js';
 import { accessFact, appCard, cardButton, emptyCard, fact, usageNumbers } from './app_cards.js';
@@ -554,6 +554,7 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
       const res = await api('/api/projects', { method: 'POST', body: payload });
       toast(`Website "${payload.name}" created.`, 'success');
       noteChangedPort(payload.port, (res.project || res).port);
+      noteDomainProblem(res);
       state.selectedProjectId = res.project ? res.project.id : res.id;
     }
     closeModal('modal-website');

@@ -83,6 +83,12 @@ export function noteChangedPort(asked, saved) {
   }
 }
 
+/** The app was created, but the web server did not take its domain. */
+export function noteDomainProblem(created) {
+  if (!created.caddyError) return;
+  toast(`The domain does not work yet. Caddy says: ${created.caddyError}. Fix it, then save the domain again in Settings > Address.`, 'error', 15000);
+}
+
 // ============================================================================
 // Branch
 // ============================================================================

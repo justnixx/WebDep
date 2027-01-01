@@ -991,7 +991,14 @@ function isGameServer(p) {
   return p?.project_kind === 'service' && (t === 'game' || t.startsWith('game:'));
 }
 
+/** "4.0.6-beta.5" -> "v4.0.6 beta 5", "v3.0.1-7bdfc49" -> "v3.0.1"; '' without a version number. */
+function releaseVersionLabel(tag) {
+  const m = /(\d{1,9}\.\d{1,9}\.\d{1,9})(?:-beta\.(\d{1,9}))?/.exec(String(tag || ''));
+  return m ? `v${m[1]}${m[2] ? ` beta ${m[2]}` : ''}` : '';
+}
+
 export {
+  releaseVersionLabel,
   isGameServer,
   PAGE_SIZE,
   state,

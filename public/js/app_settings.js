@@ -74,8 +74,10 @@ function openAddress(p, { manage, domains }) {
       if (newDomains && !domains) change.domains = list;
       if (Object.keys(change).length) await api(`/api/projects/${p.id}`, { method: 'PUT', body: change });
       // After the port, so the web server sends visitors to the new one. This also applies its config.
-      if (domains && (newDomains || change.port)) await api(`/api/projects/${p.id}/caddy/apply`, { method: 'POST', body: { domains: list } });
-      if (!newDomains && !Object.keys(change).length) return '';
+      // Saving the same domains again is how to retry after the web server refused them.
+      const again = !newDomains && !Object.keys(change).length && list.length > 0;
+      if (domains && (newDomains || change.port || again)) await api(`/api/projects/${p.id}/caddy/apply`, { method: 'POST', body: { domains: list } });
+      if (!newDomains && !Object.keys(change).length && !(domains && again)) return '';
       await window.loadProjects(true);
       return change.port && p.app_status === 'running' ? 'Saved. Restart it to use the new port.' : 'Saved.';
     },

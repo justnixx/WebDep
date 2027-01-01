@@ -564,7 +564,7 @@ function renderCurrentView() {
     case 'files': void loadFilesView(); break;
     case 'monitor': renderAppHealth(); void loadAppHealth(); break;
     case 'admin': renderAdminHome(); void window.loadNodes?.().then(renderAdminHome); break;
-    case 'server-health': renderServerHealth(); void loadOverview().then(renderServerHealth); break;
+    case 'server-health': renderServerHealth(); void Promise.all([loadOverview(), window.loadDatabases?.()]).then(renderServerHealth); break;
     case 'panel-backups': void loadPanelBackups(); break;
     case 'panel-update':
     case 'signin-rules':

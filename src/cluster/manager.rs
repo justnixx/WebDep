@@ -1485,24 +1485,26 @@ impl ClusterManager {
             .await;
     }
 
-    pub async fn sync_remote_caddy(&self, projects: &Projects, node_id: i64) {
+    /// Sends a server the configs of its sites and reloads its Caddy. The error says why that failed.
+    pub async fn sync_remote_caddy(&self, projects: &Projects, node_id: i64) -> Result<(), String> {
         let Ok(Some(target_node_id)) = self.should_proxy_to_node(Some(node_id)).await else {
-            return;
+            return Ok(());
         };
         if !self.is_node_connected(target_node_id).await {
-            return;
+            return Err("The server of this app is not connected".to_string());
         }
         let node_projects = projects.list_for_node(target_node_id).await.unwrap_or_default();
-        let _ = self
-            .call_node(
-                target_node_id,
-                "caddy.apply",
-                serde_json::json!({
-                    "projects": node_projects,
-                }),
-                Duration::from_secs(15),
-            )
-            .await;
+        self.call_node(
+            target_node_id,
+            "caddy.apply",
+            serde_json::json!({
+                "projects": node_projects,
+            }),
+            Duration::from_secs(15),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|(_, e)| e)
     }
 
     pub fn data_dir(&self) -> &std::path::Path {

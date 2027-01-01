@@ -20,6 +20,7 @@ import {
   closeModal,
   showConfirmDialog,
   showPromptDialog,
+  releaseVersionLabel,
 } from './state.js';
 import { api, toast } from './api.js';
 import { appCell, appMark, appTone, emptyRow } from './admin_pages.js';
@@ -61,10 +62,11 @@ function nodeWorkloadSummary(n) {
 
 export { matchesNodeFilter, getNodeDisplayName };
 
+/** [major, minor, patch, beta]. A release comes after all of its betas. */
 function versionParts(v) {
   // Bounded digit runs keep the match linear on odd input.
-  const m = /(\d{1,9})\.(\d{1,9})\.(\d{1,9})/.exec(String(v || ''));
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  const m = /(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-beta\.(\d{1,9}))?/.exec(String(v || ''));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? Number(m[4]) : Infinity] : null;
 }
 
 /** True when a worker runs an older WebDep than this panel (newer commands may not work on it). */
@@ -72,7 +74,7 @@ export function nodeIsOlder(n) {
   const a = versionParts(n?.nodeVersion);
   const b = versionParts(state.coreVersion);
   if (!a || !b || n?.isLocal) return false;
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < 4; i += 1) {
     if (a[i] !== b[i]) return a[i] < b[i];
   }
   return false;
@@ -233,7 +235,7 @@ export function renderNodesView(enrollTokens = null) {
               </div>
             </div>
             <div style="text-align: right; font-size: 11.5px; color: var(--text-dim); white-space: nowrap;">
-              <div style="color: var(--text-muted); font-family: var(--font-mono);">v${escapeHtml(n.nodeVersion || '--')}${nodeIsOlder(n) ? ' <span class="badge badge-warning" title="This worker runs an older WebDep than the panel. Use "Update all".">Update needed</span>' : ''}</div>
+              <div style="color: var(--text-muted); font-family: var(--font-mono);">${escapeHtml(releaseVersionLabel(n.nodeVersion) || '--')}${nodeIsOlder(n) ? ' <span class="badge badge-warning" title="This worker runs an older WebDep than the panel. Use "Update all".">Update needed</span>' : ''}</div>
               <div>${n.lastSeenAt ? `Seen ${formatRelativeTime(n.lastSeenAt)}` : 'Never seen'}</div>
             </div>
           </div>

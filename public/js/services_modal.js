@@ -9,7 +9,7 @@ import { api, toast } from './api.js';
 import { initCredentialSelect, credentialForCreate, saveCredentialChoice, selectCredentialForRepo } from './git_connections.js';
 import { showGamePicker, hideGamePicker, suggestedPortBase, selectedGame } from './game_picker.js';
 import { gameTypeFor } from './games.js';
-import { fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort } from './create_form.js';
+import { fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort, noteDomainProblem } from './create_form.js';
 
 export function setServiceSourceMode(mode) {
   const hiddenInput = document.getElementById('service-source-mode');
@@ -408,6 +408,7 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
       const res = await api('/api/projects', { method: 'POST', body: payload });
       targetId = res.project ? res.project.id : res.id;
       noteChangedPort(payload.port, (res.project || res).port);
+      noteDomainProblem(res);
       toast(`${projectType === 'game' ? 'Game server' : 'Service'} "${payload.name}" created.`, 'success');
       state.selectedProjectId = targetId;
     }

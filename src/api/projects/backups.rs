@@ -576,7 +576,7 @@ pub(crate) async fn restore_backup_handler(
                     std::time::Duration::from_secs(45),
                 )
                 .await;
-            state.cluster.sync_remote_caddy(&state.projects, target_nid).await;
+            let _ = state.cluster.sync_remote_caddy(&state.projects, target_nid).await;
         } else {
             let env = state.projects.get_env_map(id).await;
             let _ = state.runtime.start_project(&refreshed, env, None).await;

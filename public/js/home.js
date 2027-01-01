@@ -3,7 +3,7 @@
  * deployments, what needs attention). Drawn from the overview answer; uptime adds the percentage.
  */
 
-import { state, setHtmlIfChanged, escapeHtml, formatRelativeTime, isGameServer, isProjectOnline, nodeLabel } from './state.js';
+import { state, setHtmlIfChanged, escapeHtml, formatRelativeTime, isGameServer, isProjectOnline, nodeLabel, releaseVersionLabel } from './state.js';
 import { api } from './api.js';
 import { icon } from './icons.js';
 import { appStack } from './app_stack.js';
@@ -192,7 +192,7 @@ export function renderAdminHome() {
   const count = updates && updates.style.display !== 'none' ? Number(updates.textContent) : 0;
   sub('modules', count ? `${count} update${count === 1 ? '' : 's'} available` : 'Languages and tools', count > 0);
   const version = nodes.find((n) => n.isLocal)?.nodeVersion;
-  if (version) sub('panel-update', `Installed: v${version}`);
+  if (version) sub('panel-update', `Installed: ${releaseVersionLabel(version)}`);
   const apps = (state.projects || []).length;
   setHtmlIfChanged(byId('admin-strip'), [
     [nodes.length ? online : '–', 'Servers online', 'nodes'], [apps, 'Apps', 'limits'],
