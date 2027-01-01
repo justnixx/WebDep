@@ -3,33 +3,33 @@
   <desc id="d">Every website, service and database runs in its own sandbox: it sees only its own folder and cannot reach the others. Each also has its own CPU, memory, disk and backup limits; one that goes over its disk limit is stopped and its owners are told.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-    .wall { fill: #111a2e; stroke: #d97706; stroke-width: 1.4; stroke-dasharray: 5 5; animation: march 3s linear infinite; }
+    .wall { fill: #16181c; stroke: #d97706; stroke-width: 1.4; stroke-dasharray: 5 5; animation: march 3s linear infinite; }
     .name { fill: #fbbf24; font-size: 14px; font-weight: 600; }
-    .sub { fill: #8391a7; font-size: 12px; }
-    .track { fill: #1e293b; }
+    .sub { fill: #a1a2a7; font-size: 12px; }
+    .track { fill: #25272d; }
     .cap { fill: #f59e0b; }
     @keyframes march { to { stroke-dashoffset: -20; } }
   </style>
-  <rect width="1200" height="240" rx="16" fill="#0b1120"/>
+  <rect width="1200" height="240" rx="16" fill="#0e0f12"/>
   <g>
     <rect class="wall" x="80" y="34" width="320" height="130" rx="14"/>
     <text class="name" x="100" y="60">website</text>
     <text class="sub" x="100" y="80">sees only its own folder</text>
     <path id="b80" d="M140 120L230 100L340 136L280 146L170 140Z" fill="none"/>
-    <circle r="4" fill="#7dd3fc"><animateMotion dur="5s" repeatCount="indefinite"><mpath href="#b80"/></animateMotion></circle>
-    <circle r="4" fill="#7dd3fc"><animateMotion dur="5s" begin="2.5s" repeatCount="indefinite"><mpath href="#b80"/></animateMotion></circle>
+    <circle r="4" fill="#90cbe2"><animateMotion dur="5s" repeatCount="indefinite"><mpath href="#b80"/></animateMotion></circle>
+    <circle r="4" fill="#90cbe2"><animateMotion dur="5s" begin="2.5s" repeatCount="indefinite"><mpath href="#b80"/></animateMotion></circle>
   </g>
   <text class="sub" x="100" y="194" font-size="11">disk</text>
   <rect class="track" x="136" y="187" width="220" height="6" rx="3"/>
-  <rect x="136" y="187" width="40" height="6" rx="3" fill="#7dd3fc" opacity=".85"><animate attributeName="width" values="60;90;70;60" keyTimes="0;.4;.8;1" dur="10s" repeatCount="indefinite"/></rect>
+  <rect x="136" y="187" width="40" height="6" rx="3" fill="#90cbe2" opacity=".85"><animate attributeName="width" values="60;90;70;60" keyTimes="0;.4;.8;1" dur="10s" repeatCount="indefinite"/></rect>
   <rect class="cap" x="346" y="183" width="2" height="14"/>
   <g>
     <rect class="wall" x="440" y="34" width="320" height="130" rx="14"/>
     <text class="name" x="460" y="60">service</text>
     <text class="sub" x="460" y="80">sees only its own folder</text>
     <path id="b440" d="M500 120L590 100L700 136L640 146L530 140Z" fill="none"/>
-    <circle r="4" fill="#7dd3fc"><animateMotion dur="5s" repeatCount="indefinite"><mpath href="#b440"/></animateMotion></circle>
-    <circle r="4" fill="#7dd3fc"><animateMotion dur="5s" begin="2.5s" repeatCount="indefinite"><mpath href="#b440"/></animateMotion></circle>
+    <circle r="4" fill="#90cbe2"><animateMotion dur="5s" repeatCount="indefinite"><mpath href="#b440"/></animateMotion></circle>
+    <circle r="4" fill="#90cbe2"><animateMotion dur="5s" begin="2.5s" repeatCount="indefinite"><mpath href="#b440"/></animateMotion></circle>
     <animate attributeName="opacity" values="1;1;.3;.3;1" keyTimes="0;.62;.65;.94;1" dur="10s" repeatCount="indefinite"/>
   </g>
   <text class="sub" x="460" y="194" font-size="11">disk</text>
@@ -41,12 +41,12 @@
     <text class="name" x="820" y="60">database</text>
     <text class="sub" x="820" y="80">sees only its own folder</text>
     <path id="b800" d="M860 120L950 100L1060 136L1000 146L890 140Z" fill="none"/>
-    <circle r="4" fill="#7dd3fc"><animateMotion dur="5s" repeatCount="indefinite"><mpath href="#b800"/></animateMotion></circle>
-    <circle r="4" fill="#7dd3fc"><animateMotion dur="5s" begin="2.5s" repeatCount="indefinite"><mpath href="#b800"/></animateMotion></circle>
+    <circle r="4" fill="#90cbe2"><animateMotion dur="5s" repeatCount="indefinite"><mpath href="#b800"/></animateMotion></circle>
+    <circle r="4" fill="#90cbe2"><animateMotion dur="5s" begin="2.5s" repeatCount="indefinite"><mpath href="#b800"/></animateMotion></circle>
   </g>
   <text class="sub" x="820" y="194" font-size="11">disk</text>
   <rect class="track" x="856" y="187" width="220" height="6" rx="3"/>
-  <rect x="856" y="187" width="40" height="6" rx="3" fill="#7dd3fc" opacity=".85"><animate attributeName="width" values="60;90;70;60" keyTimes="0;.4;.8;1" dur="10s" repeatCount="indefinite"/></rect>
+  <rect x="856" y="187" width="40" height="6" rx="3" fill="#90cbe2" opacity=".85"><animate attributeName="width" values="60;90;70;60" keyTimes="0;.4;.8;1" dur="10s" repeatCount="indefinite"/></rect>
   <rect class="cap" x="1066" y="183" width="2" height="14"/>
   <circle r="4.5" fill="#f87171" opacity="0">
     <animateMotion dur="10s" repeatCount="indefinite" path="M300 112H392" keyPoints="0;0;1;0;0" keyTimes="0;.15;.25;.33;1" calcMode="linear"/>
@@ -63,5 +63,5 @@
     <text x="600" y="115" text-anchor="middle" fill="#fecdd3" font-size="12" font-weight="600">stopped: disk full</text>
     <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.62;.65;.93;.96;1" dur="10s" repeatCount="indefinite"/>
   </g>
-  <text x="80" y="226" fill="#64748b" font-size="12">Each one runs as an unprivileged user and can't see the panel or the others. CPU, memory, disk and backup limits are set per app.</text>
+  <text x="80" y="226" fill="#8d8f95" font-size="12">Each one runs as an unprivileged user and can't see the panel or the others. CPU, memory, disk and backup limits are set per app.</text>
 </svg>

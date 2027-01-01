@@ -8,7 +8,7 @@ Host websites, backend services and databases on your own servers, from one simp
 [![Build](https://img.shields.io/github/actions/workflow/status/justnixx/WebDep/release.yml?branch=main&style=flat-square&label=build)](https://github.com/justnixx/WebDep/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
 
-<img src="docs/images/overview.png" alt="WebDep server overview with live network, CPU, memory and disk usage and a table of running websites, services and databases" width="900">
+<img src="docs/images/overview.png" alt="WebDep home page: how many websites, services, games and databases run, one server with its CPU, memory, disk and live network, and the last deployments" width="900">
 
 </div>
 
@@ -25,7 +25,7 @@ Host websites, backend services and databases on your own servers, from one simp
 - **Server tools kept current.** Install Node.js, Python, Java, Git and more on each server, and update them with one click.
 - **Safe by default.** Each app runs in its own sandbox with its own limits; two-factor sign-in, passkeys and brute-force lockout protect the panel.
 - **Teams.** Add users, decide exactly what each one can do, and see everything in the audit log.
-- **Uptime page** that checks everything every minute.
+- **Uptime page** that checks everything every minute, and a health page for every app and server.
 
 One small Rust program. No Docker needed. Runs on Linux (x86_64, ARM64).
 
@@ -41,7 +41,7 @@ Then:
 
 1. Open `http://YOUR_SERVER_IP:4600`.
 2. Sign in with the admin password from `/opt/webdep/.env`.
-3. Change the password and turn on two-factor sign-in in **My Account**.
+3. Click your round logo at the top right to open **My Account**. Change the password and turn on two-factor sign-in there.
 
 > [!TIP]
 > The first sign-in is over plain HTTP. To keep it private, open an SSH tunnel from your computer, `ssh -N -L 4600:127.0.0.1:4600 root@YOUR_SERVER_IP`, and use `http://localhost:4600`. Add a domain with HTTPS afterwards.
@@ -87,13 +87,16 @@ git clone https://github.com/justnixx/WebDep.git webdep && cd webdep && sudo ./s
 
 Install as usual, then in the panel open **Admin › Panel Update** and set the channel to **Beta**. **Update all** under **Admin › Servers** then offers beta releases. Switch back to **Stable** at any time; you move to the next stable release when it is newer than your beta.
 
-To build from source instead, clone this branch:
+> [!NOTE]
+> Betas are built for **ARM64** servers only. On x86_64, build the beta from source.
+
+To build from source, clone this branch:
 
 ```bash
 git clone --branch develop https://github.com/justnixx/WebDep.git webdep && cd webdep && sudo ./start.sh --service
 ```
 
-Report problems with the beta in [issues](https://github.com/justnixx/WebDep/issues) and include the version shown in the panel footer.
+Report problems with the beta in [issues](https://github.com/justnixx/WebDep/issues) and include the version shown in **Admin › Panel Update**, such as `v4.0.6 beta 6`.
 
 ## Contributing to this branch
 
@@ -122,22 +125,26 @@ The first server runs the panel. Every server, including the first, runs a small
 
 ## Add another server
 
-1. In the panel, open **Admin › Nodes › + Add Node**.
-2. Enter a name and the new server's public IP, then click **Generate Join Command**.
-3. Paste that command on the new server. It shows up as **Online** under **Nodes**.
+1. In the panel, open **Admin › Servers** and click **Add server**.
+2. Enter a name and the new server's public IP, then click **Generate command**.
+3. Paste that command on the new server. It shows up as **Online** under **Servers**.
 
 > [!NOTE]
 > If your provider has its own firewall (AWS, Oracle, Hetzner, DigitalOcean and others), open TCP `80`, `443` and UDP `51820` on every server, TCP `4600` on the first one, and the transfer port (`WEBDEP_NODE_P2P_PORT`) between your servers.
 
 ## Screenshots
 
-| App workspace | Game servers |
+| An open app | Settings |
 | :---: | :---: |
-| <img src="docs/images/workspace.png" alt="App workspace with usage, network graph, pipeline stages and deployment records, and tabs for logs, files, backups, permissions and settings" width="440"> | <img src="docs/images/games-page.png" alt="Games page with Minecraft and Palworld servers, their logos, ports and start buttons" width="440"> |
-| **Settings** | **File editor** |
-| <img src="docs/images/settings.png" alt="An app's Settings tab with its name, commands, port, domain, node and network policy edited in place" width="440"> | <img src="docs/images/files.png" alt="Browser file editor showing a syntax-highlighted server.js" width="440"> |
-| **Databases** | **Uptime** |
-| <img src="docs/images/databases.png" alt="Running PostgreSQL, MariaDB and Redis databases with their connection commands and ports" width="440"> | <img src="docs/images/uptime.png" alt="Uptime page with each target's state, a 24-hour bar and uptime percentages" width="440"> |
+| <img src="docs/images/workspace.png" alt="A website with its CPU, memory, network and disk, its facts at a glance, and tabs for deploys, files, logs, backups, health, access and settings" width="440"> | <img src="docs/images/settings.png" alt="Settings of an app as cards: general, address, code, commands, variables and limits" width="440"> |
+| **File editor** | **Uptime** |
+| <img src="docs/images/files.png" alt="Browser file editor showing a syntax-highlighted server.js" width="440"> | <img src="docs/images/uptime.png" alt="Uptime page with a card for the panel, every server and every app: a 24-hour bar and the 7 and 30 day numbers" width="440"> |
+| **Game servers** | **Databases** |
+| <img src="docs/images/games-page.png" alt="Games page with Valheim, Palworld and Minecraft servers as cards with their logos, ports and usage" width="440"> | <img src="docs/images/databases.png" alt="Databases page with PostgreSQL and Redis databases as cards, the apps that use them, their ports and usage" width="440"> |
+
+<p align="center">
+  <img src="docs/images/admin.png" alt="Admin page with a card for servers, modules, ports, moves, users, requests, limits, audit, updates, sign-in rules, deploy defaults and theme" width="900">
+</p>
 
 ## Learn more
 
@@ -146,18 +153,31 @@ The first server runs the panel. Every server, including the first, runs a small
 
 <br>
 
-| Sidebar | What it's for |
+| Menu | What it's for |
 | :--- | :--- |
-| **Overview** | Live usage of every server and everything running on it |
+| **Home** | What runs, one server with live numbers, the last deployments, what needs you, and the panel's own log |
 | **Websites** | Web apps with domains, HTTPS and maintenance mode |
 | **Services** | Always-on processes: APIs, workers, bots, Lavalink |
 | **Games** | Game servers from a catalog, with their logos and a live console |
 | **Databases** | PostgreSQL, MySQL / MariaDB and Redis / Valkey |
 | **Uptime** | Up or down for everything, with 24-hour, 7-day and 30-day history |
-| **My Account** | Password, passkeys, two-factor sign-in and sessions |
-| **Admin** | Users, requests, servers, modules, port config, moves, limits, settings, audit |
+| **Admin** | Servers, modules, ports, moves, users, requests, limits, audit and everything about the panel itself |
+| **Your round logo** | My Account: profile, password, passkeys, two-factor sign-in, Git tokens and signed-in devices |
 
-Each website and service has tabs for its pipeline, commits, logs (with a console to send commands), files, environment variables, releases, backups, activity, permissions and settings (domains, HTTPS and the app's own configuration).
+Every app and database opens on its own page with tabs:
+
+| Tab | What's in it |
+| :--- | :--- |
+| **Overview** | Live usage, the facts at a glance and the running deploy |
+| **Deploys** | History, releases, rollback and commits (websites and services from Git) |
+| **Files** | The file editor, `.env` and the installed packages |
+| **Logs** | Live output with a console to send commands, and who did what |
+| **Backups** | Make, schedule and restore backups |
+| **Health** | Checks, process and uptime |
+| **Access** | Who can use the app, and what each person can do |
+| **Settings** | Name, domain, port, code, commands and limits, each on its own card |
+
+You see only the tabs you have permission for. Databases and games leave out what they don't need.
 
 <img src="docs/images/pipeline.svg" alt="A deploy moving through seven live stages, then going live" width="100%">
 
@@ -181,7 +201,7 @@ Each website and service has tabs for its pipeline, commits, logs (with a consol
 
 - People request an account on the sign-in page; an admin approves it. Admins can also create accounts directly.
 - The main admin can make other users admins. Everyone else starts with no access.
-- For each app, choose who can use it and what they can do: logs, files, deploy, start and stop, backups, environment, domains, settings.
+- On the **Access** tab of each app, choose who can use it and what they can do: logs, files, deploy, start and stop, backups, environment, domains, settings.
 - Creating websites, services and databases are separate permissions. Whoever creates an app owns it.
 - You can require two-factor sign-in, limit sign-ups to your email domains, and end anyone's sessions. Every change is audited.
 
@@ -192,7 +212,7 @@ Each website and service has tabs for its pipeline, commits, logs (with a consol
 
 <br>
 
-Use **Move Node** on a website or service, or **Admin › Move Apps**.
+Open **Admin › Move Apps** and choose the app and the server it should go to. Only admins can move apps.
 
 <img src="docs/images/move.svg" alt="An app is checked, packed and sent over the WireGuard mesh, started and health-checked on the target, then traffic switches over" width="100%">
 
@@ -309,14 +329,14 @@ Every setting, the command-line flags and the data folder layout are in the [ref
 
 <br>
 
-<img src="docs/images/release.svg" alt="A push runs the tests and SonarCloud, builds the Linux binaries and publishes a release, bumping the version" width="100%">
+<img src="docs/images/release.svg" alt="Merging into main runs the tests and SonarCloud, builds the Linux binaries and publishes a release, bumping the version" width="100%">
 
 ```bash
 cargo test --locked
 cargo clippy --tests
 ```
 
-Pushing to `main` runs the tests and the SonarCloud check, then builds and publishes a release. Put `[minor]` or `[major]` in the commit message for a bigger version bump, or start it with `docs:` to skip the release ([details](docs/GUIDE.md#how-releases-are-made)). To try several servers on one computer, see [this walkthrough](docs/GUIDE.md#practise-with-three-processes-on-one-computer). See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+Merging a pull request into `main` runs the tests and the SonarCloud check, then builds and publishes a release. Put `[minor]` or `[major]` in the commit message for a bigger version bump, or start it with `docs:` to skip the release ([details](docs/GUIDE.md#how-releases-are-made)). To try several servers on one computer, see [this walkthrough](docs/GUIDE.md#practise-with-three-processes-on-one-computer). See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 </details>
 

@@ -1,15 +1,23 @@
 # Panel guide
 
 - **Finding your way**: the top menu has Home, Websites, Services, Games, Databases, Uptime and,
-  for admins, **Admin**: one page with a tile for every server, people and panel setting. Your name
-  at the top right opens **My Account**. `Ctrl K` (`Cmd K` on a Mac) searches all pages and apps. On
+  for admins, **Admin**: one page with a card for every server, people and panel setting. Your round
+  logo at the top right opens **My Account**. `Ctrl K` (`Cmd K` on a Mac) searches all pages and apps. On
   a phone the menu is at the bottom; **More** shows the rest.
 - **Home** shows one server at a time; with several, click its name to pick another. "Needs you"
   appears only when something needs attention. Open **What uses the server** for every app's CPU,
   memory and disk; the panel remembers whether you left it open.
+- **Panel logs** (on Home, for people who manage the system): the last 1,000 lines the panel wrote
+  since it started, with a filter for warnings and errors. First-start passwords are never shown.
+  The full log stays in `journalctl -u webdep-core`.
+- **Inside an app**: Overview, Deploys, Files (with `.env` and packages), Logs, Backups, Health,
+  Access and Settings. Databases have the same tabs without Deploys. Every setting is on a card;
+  search finds it by words such as "port".
+- **Domains**: saving a domain in Settings › Address writes the Caddy config, checks it and reloads
+  Caddy. If Caddy refuses it, you see why; save the domain again to retry.
 - **Theme and colour strength** (Admin › Theme): the theme is for everyone. Colour strength, from
-  calm to bright, is kept per browser; everyone also finds it in **My Account**.
-- **Who can use an app** (open the app › Permissions): one card per person. **Edit** opens what the
+  calm to bright, is kept per browser.
+- **Who can use an app** (open the app › **Access**): one card per person. **Edit** opens what the
   person can do, **Add person** shares the app with somebody else.
 - **Deploy on every push**: turn it on in the app's Settings, then add the webhook address and secret
   shown there to the repository on GitHub.
@@ -17,7 +25,7 @@
   sign-in page (turn this off in **Admin › Sign-in Rules**). Requests wait in
   **Admin › Requests**.
 - **Permissions are per app.** Deleting an app is its own permission ("Delete app (owner)").
-- **Moving apps between servers** is now admin-only.
+- **Moving apps between servers** is only for admins (**Admin › Move Apps**).
 - **Account security** (Admin › Sign-in Rules): limit account requests to certain email
   domains and require two-factor authentication for admins or everyone. A rule that covers you
   can only be turned on once your own account has 2FA.
@@ -49,7 +57,9 @@
   answering on their port; apps on other servers go by the status their server reports. Stopped and
   maintenance time is left out of the percentages, so an app the supervisor gave up restarting
   shows as Stopped, not Down. Users see the apps and databases they have access to; admins also
-  see every server and the panel (minutes when the panel was not running count as down).
+  see every server and the panel (minutes when the panel was not running count as down). Click a
+  card to open the Health page of that app. **Admin › Server Health** shows all servers, apps and
+  databases together.
 - **Database engines**: **New Database** offers PostgreSQL, MySQL, MariaDB and Redis / Valkey.
   MySQL and MariaDB run on the same MariaDB-compatible server (MariaDB, or MySQL 5.7; MySQL 8 is
   not supported). Redis needs version 6 or newer; Valkey works the same way. Install the engine on
@@ -224,7 +234,7 @@ printf 'HOST=127.0.0.1\nPORT=4600\nDATA_DIR=%s/data\n' "$PWD" > .env
 "$WEBDEP" --core
 ```
 
-The generated admin password is saved in that `.env`. Sign in at `http://127.0.0.1:4600`, then create a join token under **Nodes › + Add Node** using **Use 127.0.0.1 (Local)**.
+The generated admin password is saved in that `.env`. Sign in at `http://127.0.0.1:4600`, then create a join token under **Admin › Servers › Add server** with `http://127.0.0.1:4600` as this panel's address.
 
 **Terminal 2, first worker.** Set `WEBDEP` again and paste your token:
 

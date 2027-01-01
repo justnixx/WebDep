@@ -15,26 +15,26 @@
   </defs>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-    .frame { fill: #0e1628; stroke: #1e293b; stroke-width: 1; }
-    .frame-name { fill: #64748b; font-size: 11px; font-weight: 600; letter-spacing: 1.6px; }
-    .box { fill: #131d33; stroke: #263453; stroke-width: 1; }
-    .core { fill: #15264a; stroke: #3b6fd8; stroke-width: 1; }
-    .pill { fill: #131d33; stroke: #334155; stroke-width: 1; }
-    .title { fill: #e2e8f0; font-size: 15px; font-weight: 600; }
-    .sub { fill: #8391a7; font-size: 12px; }
+    .frame { fill: #15171b; stroke: #25272d; stroke-width: 1; }
+    .frame-name { fill: #8d8f95; font-size: 11px; font-weight: 600; letter-spacing: 1.6px; }
+    .box { fill: #1a1c21; stroke: #33363d; stroke-width: 1; }
+    .core { fill: #22343e; stroke: #4a8eaa; stroke-width: 1; }
+    .pill { fill: #1a1c21; stroke: #3c3f47; stroke-width: 1; }
+    .title { fill: #eceae7; font-size: 15px; font-weight: 600; }
+    .sub { fill: #a1a2a7; font-size: 12px; }
     .line { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 0.1 7; }
-    .web { stroke: #38bdf8; opacity: .8; }
+    .web { stroke: #62b4d3; opacity: .8; }
     .ctl { stroke: #a78bfa; opacity: .85; }
-    .mesh { stroke: #34d399; opacity: .8; }
-    .local { stroke: #64748b; }
+    .mesh { stroke: #63c583; opacity: .8; }
+    .local { stroke: #8d8f95; }
     .tag { font-size: 11.5px; font-weight: 600; }
-    .cell { fill: #1a1f2e; stroke: #d97706; stroke-width: 1; stroke-dasharray: 3 3; animation: march 2.4s linear infinite; }
+    .cell { fill: #1d1f24; stroke: #d97706; stroke-width: 1; stroke-dasharray: 3 3; animation: march 2.4s linear infinite; }
     .cell-text { fill: #fbbf24; font-size: 9.5px; font-weight: 600; }
-    .legend { fill: #94a3b8; font-size: 12px; }
+    .legend { fill: #a1a2a7; font-size: 12px; }
     @keyframes march { to { stroke-dashoffset: -12; } }
   </style>
 
-  <rect width="1200" height="560" rx="16" fill="#0b1120"/>
+  <rect width="1200" height="560" rx="16" fill="#0e0f12"/>
 
   <!-- Servers -->
   <rect class="frame" x="40" y="140" width="540" height="290" rx="14"/>
@@ -56,17 +56,17 @@
 
   <!-- Moving traffic (hidden for viewers who ask for reduced motion) -->
   <g class="packet">
-    <circle r="3.5" fill="#38bdf8"><animateMotion dur="2s" repeatCount="indefinite"><mpath href="#p-browser"/></animateMotion></circle>
-    <circle r="3.5" fill="#38bdf8"><animateMotion dur="4s" begin=".7s" repeatCount="indefinite"><mpath href="#p-visit1"/></animateMotion></circle>
-    <circle r="3.5" fill="#38bdf8"><animateMotion dur="4.5s" repeatCount="indefinite"><mpath href="#p-visit2"/></animateMotion></circle>
-    <circle r="3" fill="#94a3b8"><animateMotion dur="1.8s" begin="1.2s" repeatCount="indefinite"><mpath href="#p-caddy1"/></animateMotion></circle>
-    <circle r="3" fill="#94a3b8"><animateMotion dur="1.8s" begin=".4s" repeatCount="indefinite"><mpath href="#p-caddy2"/></animateMotion></circle>
+    <circle r="3.5" fill="#62b4d3"><animateMotion dur="2s" repeatCount="indefinite"><mpath href="#p-browser"/></animateMotion></circle>
+    <circle r="3.5" fill="#62b4d3"><animateMotion dur="4s" begin=".7s" repeatCount="indefinite"><mpath href="#p-visit1"/></animateMotion></circle>
+    <circle r="3.5" fill="#62b4d3"><animateMotion dur="4.5s" repeatCount="indefinite"><mpath href="#p-visit2"/></animateMotion></circle>
+    <circle r="3" fill="#a1a2a7"><animateMotion dur="1.8s" begin="1.2s" repeatCount="indefinite"><mpath href="#p-caddy1"/></animateMotion></circle>
+    <circle r="3" fill="#a1a2a7"><animateMotion dur="1.8s" begin=".4s" repeatCount="indefinite"><mpath href="#p-caddy2"/></animateMotion></circle>
     <circle r="3.5" fill="#a78bfa"><animateMotion dur="1.8s" repeatCount="indefinite"><mpath href="#p-core"/></animateMotion></circle>
     <circle r="3.5" fill="#a78bfa"><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#p-ws"/></animateMotion></circle>
-    <circle r="3" fill="#94a3b8"><animateMotion dur="1.6s" begin=".3s" repeatCount="indefinite"><mpath href="#p-run1"/></animateMotion></circle>
-    <circle r="3" fill="#94a3b8"><animateMotion dur="1.6s" begin="1s" repeatCount="indefinite"><mpath href="#p-run2"/></animateMotion></circle>
-    <circle r="3.5" fill="#34d399"><animateMotion dur="4s" repeatCount="indefinite"><mpath href="#p-mesh"/></animateMotion></circle>
-    <circle r="3.5" fill="#34d399"><animateMotion dur="4s" begin="2s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p-mesh"/></animateMotion></circle>
+    <circle r="3" fill="#a1a2a7"><animateMotion dur="1.6s" begin=".3s" repeatCount="indefinite"><mpath href="#p-run1"/></animateMotion></circle>
+    <circle r="3" fill="#a1a2a7"><animateMotion dur="1.6s" begin="1s" repeatCount="indefinite"><mpath href="#p-run2"/></animateMotion></circle>
+    <circle r="3.5" fill="#63c583"><animateMotion dur="4s" repeatCount="indefinite"><mpath href="#p-mesh"/></animateMotion></circle>
+    <circle r="3.5" fill="#63c583"><animateMotion dur="4s" begin="2s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#p-mesh"/></animateMotion></circle>
   </g>
 
   <!-- People -->
@@ -74,9 +74,9 @@
   <text class="title" x="600" y="75" text-anchor="middle">Visitors</text>
   <rect class="pill" x="315" y="50" width="170" height="40" rx="20"/>
   <text class="title" x="400" y="75" text-anchor="middle">Admins and users</text>
-  <text class="tag" x="182" y="128" fill="#38bdf8">:80 / :443</text>
-  <text class="tag" x="1018" y="128" fill="#38bdf8" text-anchor="end">:80 / :443</text>
-  <text class="tag" x="412" y="128" fill="#38bdf8">HTTPS :4600</text>
+  <text class="tag" x="182" y="128" fill="#62b4d3">:80 / :443</text>
+  <text class="tag" x="1018" y="128" fill="#62b4d3" text-anchor="end">:80 / :443</text>
+  <text class="tag" x="412" y="128" fill="#62b4d3">HTTPS :4600</text>
 
   <!-- VPS 1 -->
   <rect class="box" x="70" y="180" width="200" height="76" rx="10"/>
@@ -84,7 +84,7 @@
   <text class="sub" x="170" y="235" text-anchor="middle">automatic HTTPS</text>
   <rect class="core" x="350" y="180" width="200" height="76" rx="10"/>
   <text class="title" x="450" y="214" text-anchor="middle">Web-Core</text>
-  <text class="sub" x="450" y="235" text-anchor="middle" style="fill:#a5b8dc">panel + control database</text>
+  <text class="sub" x="450" y="235" text-anchor="middle" style="fill:#a1a2a7">panel + control database</text>
   <rect class="box" x="70" y="320" width="200" height="76" rx="10"/>
   <text class="title" x="170" y="346" text-anchor="middle">Workloads</text>
   <rect class="cell" x="73.5" y="360" width="46" height="22" rx="6"/>
@@ -118,7 +118,7 @@
   <text class="cell-text" x="1103.5" y="375" text-anchor="middle">database</text>
 
   <text class="tag" x="600" y="208" fill="#a78bfa" text-anchor="middle">WebSocket</text>
-  <text class="tag" x="600" y="484" fill="#34d399" text-anchor="middle">WireGuard mesh</text>
+  <text class="tag" x="600" y="484" fill="#63c583" text-anchor="middle">WireGuard mesh</text>
 
   <!-- Legend -->
   <line x1="40" y1="528" x2="64" y2="528" class="line web" style="opacity:1"/>

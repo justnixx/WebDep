@@ -3,15 +3,15 @@
   <desc id="d">Pick a game such as Minecraft, Palworld, Valheim, Counter-Strike 2 or Factorio and WebDep installs, updates and runs it. A command typed in the panel's console, such as op Steve, reaches the running server, and its reply appears in the logs.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-    .tile { fill: #111a2e; stroke: #1e293b; stroke-width: 1.4; }
-    .glow { fill: none; stroke: #34d399; stroke-width: 2; opacity: 0; animation: pick 10s ease-in-out infinite; }
-    .name { fill: #e2e8f0; font-size: 13px; font-weight: 600; }
-    .sub { fill: #8391a7; font-size: 11.5px; }
+    .tile { fill: #16181c; stroke: #25272d; stroke-width: 1.4; }
+    .glow { fill: none; stroke: #63c583; stroke-width: 2; opacity: 0; animation: pick 10s ease-in-out infinite; }
+    .name { fill: #eceae7; font-size: 13px; font-weight: 600; }
+    .sub { fill: #a1a2a7; font-size: 11.5px; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
-    .prompt { fill: #34d399; }
-    .cmd { fill: #e2e8f0; }
-    .reply { fill: #93c5fd; opacity: 0; animation: reply 10s ease-out infinite; }
-    .caret { fill: #34d399; animation: blink 1s steps(1) infinite; }
+    .prompt { fill: #63c583; }
+    .cmd { fill: #eceae7; }
+    .reply { fill: #90cbe2; opacity: 0; animation: reply 10s ease-out infinite; }
+    .caret { fill: #63c583; animation: blink 1s steps(1) infinite; }
     @keyframes pick { 0%, 4% { opacity: 0; } 8%, 16% { opacity: 1; } 22%, 100% { opacity: 0; } }
     @keyframes reply { 0%, 62% { opacity: 0; transform: translateY(4px); } 68%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; } }
     @keyframes blink { 50% { opacity: 0; } }
@@ -20,7 +20,7 @@
       .reply { opacity: 1; }
     }
   </style>
-  <rect width="1200" height="240" rx="16" fill="#0b1120"/>
+  <rect width="1200" height="240" rx="16" fill="#0e0f12"/>
 
   <text class="sub" x="60" y="44">Pick a game</text>
   <!-- Five game tiles; a green outline moves across them in turn -->
@@ -62,10 +62,10 @@
   <text class="sub" x="60" y="208">Installed, updated and kept running for you</text>
 
   <!-- Console: a command is typed, then the server's reply appears -->
-  <rect x="760" y="34" width="390" height="172" rx="14" fill="#060b16" stroke="#1e293b" stroke-width="1.4"/>
+  <rect x="760" y="34" width="390" height="172" rx="14" fill="#0b0c0e" stroke="#25272d" stroke-width="1.4"/>
   <circle cx="782" cy="54" r="4.5" fill="#ef4444"/><circle cx="798" cy="54" r="4.5" fill="#f59e0b"/><circle cx="814" cy="54" r="4.5" fill="#22c55e"/>
   <text class="sub" x="836" y="58">Logs · Minecraft</text>
-  <text class="mono" x="782" y="92" fill="#64748b">[Server] Done (4.2s)! For help, type "help"</text>
+  <text class="mono" x="782" y="92" fill="#8d8f95">[Server] Done (4.2s)! For help, type "help"</text>
   <clipPath id="typed"><rect x="782" y="104" width="0" height="24">
     <animate attributeName="width" values="0;0;150;150;0" keyTimes="0;.3;.55;.95;1" dur="10s" repeatCount="indefinite"/>
   </rect></clipPath>
