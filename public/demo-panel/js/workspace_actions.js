@@ -3,7 +3,7 @@
  * Start, stop, restart, auto-deployment redirects, and maintenance mode toggling.
  */
 
-import { state, syncOverviewResourceStatus, setButtonBusy } from './state.js';
+import { state, syncOverviewResourceStatus, setButtonBusy, forgetRenderedHtml } from './state.js';
 import { api, toast } from './api.js';
 
 function applyProjectLifecycleState(proj, status, pid = undefined) {
@@ -27,6 +27,7 @@ function renderLifecycleViewsNow() {
   state.lastWsBannerSig = null;
   if (state.currentView === 'projects' && window.renderProjectsList) window.renderProjectsList();
   if (state.currentView === 'services' && window.renderServicesList) window.renderServicesList();
+  if (state.currentView === 'games' && window.renderGamesList) window.renderGamesList();
   if (state.currentView === 'databases' && window.renderDatabasesList) window.renderDatabasesList();
   const wsTabs = window.WEBSITE_WORKSPACE_TABS || new Set(['overview', 'deployments', 'releases', 'env', 'files', 'domains', 'backups', 'logs', 'audit', 'settings']);
   if (wsTabs.has(state.currentView) && window.renderWebsiteWorkspaceHeader) {
@@ -47,6 +48,7 @@ function setActionButtonsLoading(projectId, activeAction) {
     const isDeploy = /(?:^|\s|;)(?:window\.)?deployProject\(/.test(oc);
 
     if (isStart || isStop || isRestart || isDeploy) {
+      forgetRenderedHtml(b);
       b.disabled = true;
       if (activeAction === 'start' && isStart) {
         setButtonBusy(b, 'Starting');
@@ -65,7 +67,7 @@ export async function refreshCurrentViewsAfterLifecycle() {
   renderLifecycleViewsNow();
   if (state.currentView === 'overview' && window.loadOverview) {
     await window.loadOverview();
-  } else if (state.currentView === 'deployments' && window.loadDeploymentsView) {
+  } else if (['deployments', 'history'].includes(state.currentView) && window.loadDeploymentsView) {
     await window.loadDeploymentsView();
   }
 }
@@ -207,5 +209,4 @@ window.startProject = startProject;
 window.stopProject = stopProject;
 window.toggleMaintenanceMode = toggleMaintenanceMode;
 window.restartProject = restartProject;
-window.refreshCurrentViewsAfterLifecycle = refreshCurrentViewsAfterLifecycle;
 

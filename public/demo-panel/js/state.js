@@ -49,9 +49,88 @@ const state = {
 
 function setHtmlIfChanged(el, html) {
   if (!el) return;
-  if (el._lastHtml === html) return;
+  if (el._lastHtml === html && el._drawn === el.firstChild) return;
+  // Something else wrote into this element since (a "Loading" line, an error): draw it in full.
+  const before = el._drawn === el.firstChild ? el._lastHtml : undefined;
   el._lastHtml = html;
-  el.innerHTML = html;
+  // Only the parts that differ are touched. Rebuilding a whole list for one new number made it
+  // flicker: logos loaded again and the row under the mouse lost its highlight.
+  if (before === undefined || !el.firstChild) el.innerHTML = html;
+  else patchChildren(el, parseFor(el, before), parseFor(el, html));
+  el._drawn = el.firstChild;
+}
+
+function parseFor(el, html) {
+  const box = document.createElement(el.tagName);
+  box.innerHTML = html;
+  return box;
+}
+
+const sameKind = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName && (a.id || '') === (b.id || '');
+
+/**
+ * Brings `live` from what was drawn last (`was`) to what should be drawn now (`next`). What a
+ * script changed on the page since then (a chart's line, a typed value) stays, unless that very
+ * part is different now.
+ */
+function patchChildren(live, was, next) {
+  const a = [...was.childNodes];
+  const b = [...next.childNodes];
+  const own = [...live.childNodes];
+  if (a.length !== b.length || own.length !== a.length || a.some((n, i) => !sameKind(n, b[i]) || !sameKind(n, own[i]))) {
+    if (was.innerHTML !== next.innerHTML) patchList(live, a, b, own);
+    return;
+  }
+  a.forEach((n, i) => patchNode(own[i], n, b[i]));
+}
+
+/** A list got longer, shorter or reordered: rows that are still there are kept. */
+function patchList(live, a, b, own) {
+  const aligned = own.length === a.length && a.every((n, i) => sameKind(n, own[i]));
+  const free = new Map();
+  if (aligned) {
+    a.forEach((n, i) => {
+      const key = n.nodeType === 1 ? n.id || n.outerHTML : null;
+      if (key && !free.has(key)) free.set(key, [n, own[i]]);
+    });
+  }
+  let at = live.firstChild;
+  b.forEach((n) => {
+    const key = n.nodeType === 1 ? n.id || n.outerHTML : null;
+    const hit = key && free.get(key);
+    const node = hit && sameKind(hit[0], n) ? hit[1] : n;
+    if (node !== n) {
+      free.delete(key);
+      patchNode(node, hit[0], n);
+    }
+    // Rows already in their place are not taken out and put back.
+    if (node === at) at = at.nextSibling;
+    else live.insertBefore(node, at);
+  });
+  while (at) {
+    const gone = at;
+    at = at.nextSibling;
+    gone.remove();
+  }
+}
+
+function patchNode(live, was, next) {
+  if (was.isEqualNode(next)) return;
+  if (live.nodeType !== 1) {
+    live.nodeValue = next.nodeValue;
+    return;
+  }
+  for (const { name } of [...was.attributes]) if (!next.hasAttribute(name)) live.removeAttribute(name);
+  for (const { name, value } of [...next.attributes]) if (was.getAttribute(name) !== value) live.setAttribute(name, value);
+  patchChildren(live, was, next);
+}
+
+/**
+ * Call after changing something inside a list by hand (a "Starting" button, a status badge), so the
+ * next setHtmlIfChanged draws it again even when its content equals the last draw.
+ */
+function forgetRenderedHtml(el) {
+  for (let node = el; node; node = node.parentElement) delete node._lastHtml;
 }
 
 function paginateAndRender(items, pageKey, paginationElId, renderPageFn) {
@@ -271,7 +350,6 @@ function getCacheTtlMs(path) {
 function hasCachedApi(path) {
   return clientCache.has(path);
 }
-window.hasCachedApi = hasCachedApi;
 
 function invalidateClientCache(prefix = '') {
   cacheEpoch += 1;
@@ -361,6 +439,7 @@ window.copyTextToClipboard = copyTextToClipboard;
 // ============================================================================
 const WEBSITE_WORKSPACE_TABS = new Set([
   'deployments',
+  'history',
   'github',
   'logs',
   'env',
@@ -372,6 +451,7 @@ const WEBSITE_WORKSPACE_TABS = new Set([
   'monitor',
   'audit',
   'access',
+  'app-settings',
 ]);
 
 const DATABASE_WORKSPACE_TABS = new Set([
@@ -379,8 +459,10 @@ const DATABASE_WORKSPACE_TABS = new Set([
   'logs',
   'files',
   'backups',
+  'monitor',
   'audit',
   'access',
+  'app-settings',
 ]);
 
 // ============================================================================
@@ -391,6 +473,7 @@ const AUDIT_ACTION_META = {
   'deploy.success': { label: 'Deploy Succeeded', cls: 'badge-success' },
   'deploy.failed': { label: 'Deploy Failed', cls: 'badge-danger' },
   'deploy.fail': { label: 'Deploy Failed', cls: 'badge-danger' },
+  'deploy.cancel': { label: 'Deploy Cancelled', cls: 'badge-warning' },
   'rollback.fail': { label: 'Rollback Failed', cls: 'badge-danger' },
   'rollback.trigger': { label: 'Rollback Started', cls: 'badge-warning' },
   'rollback.start': { label: 'Rollback Started', cls: 'badge-warning' },
@@ -424,6 +507,8 @@ const AUDIT_ACTION_META = {
   'env.reveal': { label: 'Secret Revealed', cls: 'badge-warning' },
   'env.delete': { label: 'Env Variable Deleted', cls: 'badge-danger' },
   'env.remove': { label: 'Env Variable Deleted', cls: 'badge-danger' },
+  'backup.schedule': { label: 'Backup Schedule', cls: 'badge-info' },
+  'db.backup.schedule': { label: 'Backup Schedule', cls: 'badge-info' },
   'backup.create': { label: 'Snapshot Created', cls: 'badge-info' },
   'backup.restore': { label: 'Backup Restored', cls: 'badge-warning' },
   'backup.delete': { label: 'Backup Deleted', cls: 'badge-danger' },
@@ -543,27 +628,27 @@ const LIMIT_DIALOG_INFO = {
   disk: {
     title: 'Disk limit reached',
     why: 'This app uses more disk space than its limit allows, so it is stopped and cannot be started until space is freed.',
-    fix: 'Delete files or old releases, or ask an admin to raise the limit in Admin Panel > App Configs.',
+    fix: 'Delete files or old releases, or ask an admin to raise the limit in Admin > App Configs.',
   },
   ram_start: {
     title: 'Memory limit too low to start',
     why: 'The app stopped right after it started while a memory limit is set. A limit smaller than the app needs to start makes it crash straight away.',
-    fix: 'Raise the memory limit (admins: Admin Panel > App Configs) and start the app again. Check its Logs to confirm.',
+    fix: 'Raise the memory limit (admins: Admin > App Configs) and start the app again. Check its Logs to confirm.',
   },
   ram: {
     title: 'Memory limit reached',
     why: 'This app is using almost all of the memory its limit allows. Past the limit it is slowed down, its memory requests fail and it may crash.',
-    fix: 'Reduce what the app keeps in memory, or ask an admin to raise the limit in Admin Panel > App Configs.',
+    fix: 'Reduce what the app keeps in memory, or ask an admin to raise the limit in Admin > App Configs.',
   },
   cpu: {
     title: 'CPU limit reached',
     why: 'This app is using as much CPU as its limit allows, so it is being slowed down to stay at the limit.',
-    fix: 'Reduce its workload, or ask an admin to raise the limit in Admin Panel > App Configs.',
+    fix: 'Reduce its workload, or ask an admin to raise the limit in Admin > App Configs.',
   },
   backups: {
     title: 'Backup limit reached',
     why: 'This app already holds the maximum number of backups its limit allows, so no new backup was made.',
-    fix: 'Delete an old backup (locked backups count too), or ask an admin to raise the limit in Admin Panel > App Configs.',
+    fix: 'Delete an old backup (locked backups count too), or ask an admin to raise the limit in Admin > App Configs.',
   },
 };
 
@@ -627,6 +712,16 @@ function showCopyDialog({ title = 'Copy Value', message = '', value = '' } = {})
   });
 }
 
+
+/**
+ * A value as a JavaScript string argument inside an inline handler attribute:
+ * onclick="f(${jsArg(name)})" (no quotes around it). escapeHtml alone is not enough there:
+ * the browser decodes &#39; back to ' before running the handler, so a name with a quote
+ * (a file an app created, a node name...) would break out of the string and run code.
+ */
+function jsArg(value) {
+  return escapeHtml(JSON.stringify(String(value ?? '')));
+}
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -727,14 +822,29 @@ function restoreButtonIdle(btn, fallbackHtml = '') {
   delete btn.dataset.idleHtml;
 }
 
+/**
+ * The app whose pages are open, or null when it isn't in the list. Never another app instead: what
+ * is saved on the page would go to that one.
+ */
 function getSelectedProject() {
-  const list = state.projects || [];
-  return list.find((p) => p.id === state.selectedProjectId) || list[0] || null;
+  return (state.projects || []).find((p) => p.id === state.selectedProjectId) || null;
 }
 
+/**
+ * Empties a list that still shows another app's rows, whose buttons would act on that one. Returns
+ * a check for whether the app is still the open one once its own data has arrived.
+ */
+function claimForProject(el, project, loadingHtml) {
+  if (el && el.dataset.projectId !== String(project.id)) {
+    el.dataset.projectId = String(project.id);
+    el.innerHTML = loadingHtml;
+  }
+  return () => state.selectedEntityKind !== 'database' && state.selectedProjectId === project.id;
+}
+
+/** The database whose pages are open, or null when it isn't in the list. */
 function getSelectedDatabase() {
-  const list = state.databases || [];
-  return list.find((d) => d.id === state.selectedDatabaseId) || list[0] || null;
+  return (state.databases || []).find((d) => d.id === state.selectedDatabaseId) || null;
 }
 
 function getFilesEntityContext() {
@@ -766,9 +876,7 @@ function getFilesEntityContext() {
 }
 
 window.state = state;
-window.PAGE_SIZE = PAGE_SIZE;
 window.goToTablePage = goToTablePage;
-window.hasCachedApi = hasCachedApi;
 window.invalidateClientCache = invalidateClientCache;
 window.copyTextToClipboard = copyTextToClipboard;
 window.openModal = openModal;
@@ -799,13 +907,13 @@ function matchesNodeFilter(item) {
 // The name to show for a node: the operator's display name when set, otherwise the node's own name.
 function nodeLabel(node) {
   if (!node) return '';
-  return String(node.displayName || '').trim() || node.name || `Node #${node.id}`;
+  return String(node.displayName || '').trim() || node.name || `Server ${node.id}`;
 }
 
 function getNodeDisplayName(nodeId) {
   if (nodeId === null || nodeId === undefined) return '';
   const found = (state.nodes || []).find((n) => String(n.id) === String(nodeId));
-  return found ? nodeLabel(found) : `Node #${nodeId}`;
+  return found ? nodeLabel(found) : `Server ${nodeId}`;
 }
 
 // Node label for an app or database. A missing node id means it runs on the control (local) node.
@@ -813,13 +921,6 @@ function getAppNodeLabel(nodeId) {
   if (nodeId !== null && nodeId !== undefined && nodeId !== '') return getNodeDisplayName(nodeId);
   const local = (state.nodes || []).find((n) => n.isLocal);
   return local ? nodeLabel(local) : '';
-}
-
-// Badge naming the node an app or database runs on; empty until the node list has loaded.
-function appNodeBadgeHtml(nodeId) {
-  const label = getAppNodeLabel(nodeId);
-  if (!label) return '';
-  return `<span class="badge badge-neutral app-node-tag" title="Runs on node ${escapeHtml(label)}">${icon('server', { size: 10 })} ${escapeHtml(label)}</span>`;
 }
 
 function isPrivateOrLocalIp(ip) {
@@ -884,15 +985,29 @@ function renderPublicIpPill(ip, opts = {}) {
 
 window.copyIpChip = copyIpChip;
 
+/** A game server: a service created from the Game Server catalog. Listed under Games, not Services. */
+function isGameServer(p) {
+  const t = p?.project_type || '';
+  return p?.project_kind === 'service' && (t === 'game' || t.startsWith('game:'));
+}
+
+/** "4.0.6-beta.5" -> "v4.0.6 beta 5", "v3.0.1-7bdfc49" -> "v3.0.1"; '' without a version number. */
+function releaseVersionLabel(tag) {
+  const m = /(\d{1,9}\.\d{1,9}\.\d{1,9})(?:-beta\.(\d{1,9}))?/.exec(String(tag || ''));
+  return m ? `v${m[1]}${m[2] ? ` beta ${m[2]}` : ''}` : '';
+}
+
 export {
+  releaseVersionLabel,
+  isGameServer,
   PAGE_SIZE,
   state,
   setHtmlIfChanged,
+  forgetRenderedHtml,
   matchesNodeFilter,
   getNodeDisplayName,
   nodeLabel,
   getAppNodeLabel,
-  appNodeBadgeHtml,
   isPrivateOrLocalIp,
   isPublicIp,
   getNodeEffectivePublicIp,
@@ -928,12 +1043,14 @@ export {
   showCopyDialog,
   showLimitDialog,
   escapeHtml,
+  jsArg,
   formatDate,
   formatRelativeTime,
   formatDuration,
   setBtnLoading,
   setButtonBusy,
   restoreButtonIdle,
+  claimForProject,
   getSelectedProject,
   getSelectedDatabase,
   getFilesEntityContext,

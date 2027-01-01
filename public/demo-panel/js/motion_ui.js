@@ -27,7 +27,6 @@ const EASE_EXIT = [0.4, 0, 1, 1];
 
 const elementAnims = new WeakMap();
 const modalState = new WeakMap();
-const drawerState = new WeakMap();
 const numericState = new WeakMap();
 const barState = new WeakMap();
 
@@ -95,7 +94,6 @@ export function animateAppReveal({ crossfade = false } = {}) {
   appRevealed = true;
 
   const appEl = document.getElementById('app');
-  const sidebar = document.querySelector('#app .sidebar');
   const header = document.querySelector('#app .top-header');
 
   if (appEl && crossfade) {
@@ -110,24 +108,6 @@ export function animateAppReveal({ crossfade = false } = {}) {
       ),
     );
     clearStylesWhenDone(appCtrl, appEl, ['transform', 'opacity']);
-  }
-
-  if (sidebar) {
-    stopTrackedAnims(sidebar);
-    const ctrl = trackAnim(
-      sidebar,
-      animate(
-        sidebar,
-        { opacity: [0, 1], x: [crossfade ? -20 : -14, 0] },
-        {
-          duration: crossfade ? 0.58 : 0.28,
-          delay: crossfade ? 0.26 : 0,
-          ease: EASE_OUT,
-          reduceMotion: false,
-        },
-      ),
-    );
-    clearStylesWhenDone(ctrl, sidebar, ['transform', 'opacity']);
   }
 
   if (header) {
@@ -423,73 +403,6 @@ export function animateToastExit(toastEl) {
 }
 
 /**
- * Mobile drawer slide + backdrop fade.
- */
-export function animateMobileDrawer(sidebarEl, backdropEl, shouldOpen) {
-  if (!sidebarEl || !backdropEl) return;
-
-  const prev = drawerState.get(sidebarEl) || { token: 0, ctrls: [] };
-  prev.token += 1;
-  const myToken = prev.token;
-  for (const c of prev.ctrls) {
-    try {
-      c.stop();
-    } catch (_) {}
-  }
-  prev.ctrls = [];
-  drawerState.set(sidebarEl, prev);
-
-  if (shouldOpen) {
-    sidebarEl.classList.add('mobile-open');
-    backdropEl.classList.add('active');
-    const sCtrl = animate(
-      sidebarEl,
-      { x: [-240, 0] },
-      { ...SPRING_GENTLE },
-    );
-    const bCtrl = animate(
-      backdropEl,
-      { opacity: [0, 1] },
-      { duration: 0.2, ease: EASE_OUT, reduceMotion: false },
-    );
-    prev.ctrls.push(sCtrl, bCtrl);
-    void afterFinished(sCtrl)
-      .then(() => {
-        const latest = drawerState.get(sidebarEl);
-        if (latest && latest.token === myToken) {
-          sidebarEl.style.transform = '';
-          backdropEl.style.opacity = '';
-        }
-      })
-      .catch(() => {});
-    return;
-  }
-
-  const sCtrl = animate(
-    sidebarEl,
-    { x: [0, -240] },
-    { duration: 0.18, ease: EASE_EXIT, reduceMotion: false },
-  );
-  const bCtrl = animate(
-    backdropEl,
-    { opacity: [1, 0] },
-    { duration: 0.18, ease: EASE_EXIT, reduceMotion: false },
-  );
-  prev.ctrls.push(sCtrl, bCtrl);
-
-  void Promise.all([afterFinished(sCtrl), afterFinished(bCtrl)])
-    .then(() => {
-      const latest = drawerState.get(sidebarEl);
-      if (latest && latest.token !== myToken) return;
-      sidebarEl.classList.remove('mobile-open');
-      backdropEl.classList.remove('active');
-      sidebarEl.style.transform = '';
-      backdropEl.style.opacity = '';
-    })
-    .catch(() => {});
-}
-
-/**
  * Delegated tactile spring press feedback for buttons, nav items, tabs, pills,
  * pagination controls, and theme swatches (works on dynamically rendered DOM).
  */
@@ -630,39 +543,6 @@ export function animateProgressBar(barTarget, pct) {
       }
     }
   });
-}
-
-/**
- * Staggers Overview resource breakdown table rows smoothly on enter/filter.
- */
-export function animateTableRowsStagger(tbodyTarget) {
-  const tbody = resolveElement(tbodyTarget);
-  if (!tbody) return;
-  const rows = Array.from(tbody.querySelectorAll('tr')).filter((el) => el instanceof HTMLElement);
-  if (!rows.length) return;
-
-  const step = Math.min(0.024, 0.16 / Math.max(rows.length, 1));
-  for (const row of rows) {
-    stopTrackedAnims(row);
-  }
-
-  const ctrl = animate(
-    rows,
-    { opacity: [0, 1], y: [8, 0] },
-    {
-      duration: 0.24,
-      ease: EASE_OUT,
-      delay: stagger(step, { startDelay: 0.015 }),
-      reduceMotion: false,
-    },
-  );
-
-  for (const row of rows) {
-    trackAnim(row, ctrl);
-  }
-  void afterFinished(ctrl)
-    .then(() => clearInlineStyles(rows, ['opacity', 'transform']))
-    .catch(() => {});
 }
 
 /**

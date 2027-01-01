@@ -59,17 +59,10 @@ export const DB_ENGINES = {
   },
 };
 
-export const DB_ENGINE_ORDER = ['postgres', 'mariadb', 'redis'];
-
 /** Display facts for an engine id (or for a database record). Unknown or empty means PostgreSQL. */
 export function engineMeta(engineOrDb) {
   const raw = typeof engineOrDb === 'object' && engineOrDb ? engineOrDb.engine : engineOrDb;
   const id = String(raw || 'postgres').toLowerCase();
   const alias = { mysql: 'mariadb', valkey: 'redis', postgresql: 'postgres' };
   return DB_ENGINES[alias[id] || id] || DB_ENGINES.postgres;
-}
-
-if (typeof window !== 'undefined') {
-  window.dbEngineMeta = engineMeta;
-  window.DB_ENGINES = DB_ENGINES;
 }

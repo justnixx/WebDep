@@ -1,8 +1,8 @@
 /**
  * WebDep live demo: guided tour.
- * Walks a first-time visitor through every part of the panel: it opens the right page, spotlights
+ * Walks a first-time visitor through the panel: it opens the right page, spotlights
  * the element and explains it. Runs only in the full demo (not the `?embed=1` inline preview).
- * Restart it any time from the "Tour" button in the bottom-right corner.
+ * Restart it any time from the "Tour" button in the bottom-left corner.
  */
 (() => {
   if (new URLSearchParams(window.location.search).has('embed')) return;
@@ -11,117 +11,129 @@
 
   const STEPS = [
     {
-      title: 'Welcome to WebDep 👋',
-      body: 'This is the real WebDep panel running on a demo backend with two servers already connected. The tour takes about two minutes and shows you every part of it. Nothing you do here touches a real server.',
+      title: 'Welcome to WebDep',
+      body: 'This is the real WebDep panel with a pretend server behind it: two servers, nine apps and three databases. The tour takes about two minutes. Nothing you do here touches a real server.',
     },
     {
       view: 'overview',
-      target: '.sidebar',
+      target: '#nav-group-main',
       mobileTarget: '#mobile-bottom-nav',
-      title: 'Navigation',
-      body: 'Everything lives in this sidebar: <b>Overview</b> for the whole fleet, <b>Websites</b>, <b>Services</b> and <b>Databases</b> for your workloads, <b>Nodes</b> and <b>Modules</b> for your servers, and <b>Platform Settings</b>. The numbers show how many of each you have.',
+      title: 'Getting around',
+      body: 'Everything is in this menu: <b>Home</b>, then your <b>Websites</b>, <b>Services</b>, <b>Games</b> and <b>Databases</b>, <b>Uptime</b>, and <b>Admin</b> for servers, people and settings. Press <b>Ctrl K</b> (or <b>⌘ K</b>) to search all of it.',
+      mobileBody: 'The pages you need most are down here. <b>More</b> has the rest: <b>Services</b>, <b>Games</b>, <b>Uptime</b>, your account and a search.',
     },
     {
       view: 'overview',
-      target: '.resource-summary-bar',
-      title: 'Where your resources go',
-      body: 'A one-line summary of memory and CPU: what the WebDep engine itself uses (about 20 MB), what your apps use, what the operating system takes, and how much memory is still free.',
+      target: '#home-tiles',
+      title: 'What you run',
+      body: 'How many of each kind are running, and how many are stopped. Click one to see its list.',
     },
     {
       view: 'overview',
-      target: '.resource-breakdown-card',
-      title: 'Every app at a glance',
-      body: 'Each website, service and database with its live CPU, memory and disk use, its port and status, and the server (node) it runs on. Use the pills at the top to filter by type, and click a row to open that app.',
+      target: '#overview-single-stats-grid',
+      title: 'Your server, live',
+      body: 'Processor, memory, disk and network, updated every second. With more than one server, click its name to look at another.',
+    },
+    {
+      view: 'overview',
+      target: '#home-panels',
+      title: 'What needs you',
+      body: 'Anything that wants your attention is listed here: a deploy that failed, a request for an account, a module with a new version. Your last deployments are below it.',
     },
     {
       view: 'projects',
       target: '#projects-cards-container',
       title: 'Websites',
-      body: 'Your web apps: Next.js, Express, FastAPI, Laravel, static sites and more. Each card shows the domain, the commit that is live, the node it runs on and quick Start/Stop buttons.',
+      body: 'Every web app has a card with its address, what it uses, the commit that is live and who can reach it. The small buttons open its logs, files, access and settings, or start and stop it.',
     },
     {
       view: 'projects',
       target: '#add-website-header-btn',
       title: 'Adding a website',
-      body: 'Point WebDep at a GitHub repository, pick a branch and (optionally) the install, build and start commands. It picks a free port, chooses a server for you and deploys. Push to the branch later and it redeploys automatically.',
-    },
-    {
-      workspace: 1,
-      target: '#main-pipeline-track',
-      fallbackTarget: '#ws-tabs-bar',
-      title: 'Inside a website',
-      body: 'Opening an app shows its live deployment pipeline: Pending → Fetching → Pulling → Installing → Building → Deploying → Health check. A failed health check never replaces the running version.',
+      body: 'Point WebDep at a GitHub repository and pick a branch. It finds a free port, builds the app and puts it online. Push to the branch later and it deploys again by itself. Try it, it works in the demo.',
     },
     {
       workspace: 1,
       target: '#ws-tabs-bar',
-      title: 'App tabs',
-      body: '<b>Commits</b> shows Git history, <b>Logs</b> streams output live, <b>Files</b> is an in-browser editor, <b>Environment</b> holds encrypted .env secrets, and <b>Releases</b> keeps past builds and backups for one-click rollback.',
+      title: 'Inside a website',
+      body: '<b>Deploys</b> has the history, releases and rollback. <b>Files</b> is an editor in your browser and holds the .env. <b>Logs</b> streams live. <b>Backups</b>, <b>Health</b>, <b>Access</b> and <b>Settings</b> each have their own tab.',
     },
     {
       workspace: 1,
       target: '#ws-project-actions',
-      title: 'App controls',
-      body: 'Start, stop or restart the app, trigger a deploy, or use <b>Move Node</b> to shift it to another server with zero manual copying.',
+      title: 'Deploy, restart, stop',
+      body: 'The rocket deploys the newest commit. Next to it: restart, stop, show a maintenance page, or delete the app.',
+    },
+    {
+      workspace: 1,
+      target: '#main-pipeline-track',
+      title: 'The pipeline',
+      body: 'Each deploy goes through these steps, and you can watch it happen. If a step fails, the version that was running stays online. Press the rocket after the tour to see one.',
     },
     {
       view: 'services',
       target: '#services-cards-container',
       title: 'Services',
-      body: 'Background workers that run 24/7: Discord bots, queue workers, Lavalink, cron-style jobs. WebDep keeps them running, restarts them if they crash and shows their PID and logs.',
+      body: 'Apps without a web page: bots, queue workers and APIs that run all day. WebDep starts them again if they crash.',
+    },
+    {
+      view: 'games',
+      target: '#games-cards-container',
+      title: 'Games',
+      body: 'Pick a game such as Minecraft or Valheim from the catalog and WebDep installs the server. Open one and its <b>Console</b> tab takes commands. Try <code>list</code> on Survival World.',
     },
     {
       view: 'databases',
       target: '#databases-cards-container',
       title: 'Databases',
-      body: 'Managed PostgreSQL, each in its own isolated cluster with its own password. Choose who may connect (local apps only, the private mesh, or specific IPs) and link it to an app to get <code>DATABASE_URL</code> filled in for you.',
+      body: 'PostgreSQL, MariaDB and Redis, each on its own with its own password. Link one to an app and the app gets its <code>DATABASE_URL</code>.',
+    },
+    {
+      view: 'uptime',
+      target: '#uptime-groups',
+      title: 'Uptime',
+      body: 'Every app, database and server is checked once a minute. The bar shows the last 24 hours, half an hour at a time.',
+    },
+    {
+      view: 'admin',
+      target: '#nav-group-admin',
+      title: 'Admin',
+      body: 'Servers, people, limits and the panel itself, one tile each. Only admins see this page. The next steps open a few of them.',
     },
     {
       view: 'nodes',
       target: '#nodes-cards-container',
-      title: 'Nodes (your servers)',
-      body: 'Every VPS in your fleet with live CPU, memory, disk and network. <b>Freeze</b> stops new deployments landing on a server, <b>Evacuate</b> moves its apps elsewhere, and <b>Rename</b> gives it a friendly name. All servers are linked to each other in a private WireGuard mesh.',
-    },
-    {
-      view: 'nodes',
-      target: '#add-node-header-btn',
-      title: 'Adding a server',
-      body: 'Click <b>Add Node</b> to get a single command with a one-time token. Paste it on the new VPS and it joins the fleet in about a minute.',
+      title: 'Servers',
+      body: 'All your servers, joined by a private WireGuard network. Give one a name, stop new apps from landing on it, or move its apps elsewhere. <b>Add server</b> gives you one command to run on a new VPS.',
     },
     {
       view: 'modules',
       target: '#modules-matrix-container',
-      title: 'Modules (runtimes)',
-      body: 'Which languages and tools each server has: Git, Node.js, Python, Java, Go, Rust, PHP and more. Install or remove them per server in one click. Try it, it works in the demo.',
-    },
-    {
-      view: 'ips',
-      target: '#ips-view-body',
-      title: 'Ports & IPs',
-      body: 'Each server hands out ports from its own range. Click a port to see which app uses it, then type a new port and press <b>Change port</b>: the app, firewall and domain routes all move with it. Try it, it works in the demo.',
+      title: 'Modules',
+      body: 'The languages and tools on each server: Node.js, Python, Java, Go, PHP, database engines and more. Install, update or switch versions in one click. Try it, it works in the demo.',
     },
     {
       view: 'users',
-      target: '#users-list-body',
-      title: 'Users & access',
-      body: 'Invite teammates and give each one an access level (Viewer, Developer, Full access or Custom) and limit them to specific websites and services.',
+      target: '#users-list',
+      title: 'Users',
+      body: 'Give everyone their own account, and choose what each person can do in each app.',
     },
     {
       view: 'account',
-      target: '#settings-security-card',
-      title: 'Security',
-      body: 'Sign in with passkeys (Touch ID, Windows Hello), turn on two-factor authentication and see or end your active sessions.',
+      target: '#view-account .account-grid',
+      title: 'My Account',
+      body: 'Passkeys, two-factor sign-in, your GitHub tokens, and every device you are signed in on.',
     },
     {
-      view: 'settings',
-      target: '#settings-theme-card',
+      view: 'theme',
+      target: '#settings-theme-grid',
       title: 'Make it yours',
-      body: 'Pick one of 15 themes for the whole panel, from dark to light.',
+      body: 'Sixteen themes for the whole panel, dark and light. Click one after the tour.',
     },
     {
       view: 'overview',
-      title: 'You are all set 🎉',
-      body: 'Explore freely: start and stop apps, install modules, rename nodes, add users. When you are ready, install WebDep on your own server with one command. You can restart this tour from the <b>Tour</b> button in the bottom-right corner.',
+      title: 'Your turn',
+      body: 'Deploy an app, stop one, install a module, invite someone. Everything goes back to how it was when you reload. The <b>Tour</b> button starts this again.',
       last: true,
     },
   ];
@@ -132,37 +144,39 @@
   const css = `
   .wd-tour-blocker{position:fixed;inset:0;z-index:9997;background:transparent;cursor:default;touch-action:none}
   .wd-tour-spot{position:fixed;z-index:9998;border-radius:14px;pointer-events:none;
-    box-shadow:0 0 0 2px var(--accent,#4f8ef7),0 0 0 9999px rgba(3,6,14,.62);
+    box-shadow:0 0 0 2px var(--accent,#45b8e0),0 0 0 9999px rgba(3,6,14,.62);
     transition:top .38s cubic-bezier(.22,1,.36,1),left .38s cubic-bezier(.22,1,.36,1),width .38s cubic-bezier(.22,1,.36,1),height .38s cubic-bezier(.22,1,.36,1),opacity .25s}
   .wd-tour-spot.wd-center{width:0!important;height:0!important;top:50%!important;left:50%!important;box-shadow:0 0 0 9999px rgba(3,6,14,.62)}
-  .wd-tour-card{position:fixed;z-index:9999;width:min(360px,calc(100vw - 32px));background:var(--bg-card,#111829);
-    color:var(--text-main,#eef1f7);border:1px solid var(--border-medium,rgba(255,255,255,.12));border-radius:16px;
+  .wd-tour-card{position:fixed;z-index:9999;width:min(360px,calc(100vw - 32px));background:var(--bg-card,#16181c);
+    color:var(--text-main,#eceae7);border:1px solid var(--border-medium,rgba(255,255,255,.12));border-radius:16px;
     padding:18px 18px 14px;box-shadow:0 24px 60px rgba(0,0,0,.5);font-size:13.5px;line-height:1.55;
     transition:top .38s cubic-bezier(.22,1,.36,1),left .38s cubic-bezier(.22,1,.36,1),opacity .2s,transform .2s}
   .wd-tour-card.wd-enter{opacity:0;transform:translateY(6px)}
-  .wd-tour-card h4{margin:0 0 6px;font-size:15px;font-weight:600;color:var(--text-main,#eef1f7)}
+  .wd-tour-card h4{margin:0 0 6px;font:400 24px/1.1 var(--font-display,inherit);letter-spacing:.02em;color:var(--text-main,#eceae7)}
   .wd-tour-card p{margin:0;color:var(--text-muted,#a3a9b8)}
-  .wd-tour-card p b{color:var(--text-main,#eef1f7);font-weight:600}
+  .wd-tour-card p b{color:var(--text-main,#eceae7);font-weight:600}
   .wd-tour-card p code{font-size:12px;padding:1px 5px;border-radius:5px;background:var(--bg-input,rgba(255,255,255,.06))}
   .wd-tour-progress{height:3px;border-radius:3px;background:var(--bg-input,rgba(255,255,255,.08));margin:14px 0 12px;overflow:hidden}
-  .wd-tour-progress span{display:block;height:100%;background:var(--accent,#4f8ef7);transition:width .35s}
+  .wd-tour-progress span{display:block;height:100%;background:var(--accent,#45b8e0);transition:width .35s}
   .wd-tour-foot{display:flex;align-items:center;gap:8px}
-  .wd-tour-foot .wd-count{font-size:11.5px;color:var(--text-dim,#7a8296);margin-right:auto}
-  .wd-tour-btn{border:1px solid var(--border-medium,rgba(255,255,255,.14));background:transparent;color:var(--text-main,#eef1f7);
-    border-radius:9px;padding:6px 12px;font-size:12.5px;font-weight:500;cursor:pointer}
-  .wd-tour-btn:hover{background:var(--bg-card-hover,rgba(255,255,255,.05))}
-  .wd-tour-btn.wd-primary{background:var(--accent,#4f8ef7);border-color:transparent;color:#fff}
-  .wd-tour-btn.wd-primary:hover{filter:brightness(1.08)}
-  .wd-tour-skip{background:none;border:0;color:var(--text-dim,#7a8296);font-size:12px;cursor:pointer;padding:6px 4px}
-  .wd-tour-skip:hover{color:var(--text-main,#eef1f7)}
-  .wd-tour-launch{position:fixed;right:136px;bottom:16px;z-index:9000;display:inline-flex;align-items:center;gap:6px;
-    border-radius:999px;padding:8px 14px;font-size:12.5px;font-weight:500;cursor:pointer;
-    background:var(--bg-card,#111829);color:var(--text-main,#eef1f7);border:1px solid var(--border-medium,rgba(255,255,255,.14));
-    box-shadow:0 10px 28px rgba(0,0,0,.45)}
-  .wd-tour-launch:hover{border-color:var(--accent,#4f8ef7)}
+  .wd-tour-foot .wd-count{font-size:12px;color:var(--text-muted,#a3a9b8);margin-right:auto}
+  .wd-tour-skip{background:none;border:0;color:var(--text-muted,#a3a9b8);font-size:12.5px;cursor:pointer;padding:6px 4px}
+  .wd-tour-skip:hover{color:var(--text-main,#eceae7)}
+  /* The website's own exit button sits bottom right, whatever its width, so this one is bottom left. */
+  .wd-tour-launch{position:fixed;left:16px;bottom:16px;z-index:55;min-height:40px;border-radius:999px;box-shadow:0 10px 28px rgba(0,0,0,.45)}
+  /* Room to scroll the last card out from behind both buttons. */
+  .content-area{padding-bottom:88px;scroll-padding-top:14px}
+  .toast-container{bottom:76px}
+  @media (prefers-reduced-motion:reduce){.wd-tour-spot,.wd-tour-card,.wd-tour-progress span{transition:none}}
   @media (max-width:900px){
-    .wd-tour-card{left:16px!important;right:16px;width:auto;top:auto!important;bottom:84px}
-    .wd-tour-launch{bottom:80px}
+    /* On phones both buttons get a strip under the menu instead of covering it. */
+    #app{height:calc(100dvh - 64px)}
+    .content-area{padding-bottom:24px}
+    .toast-container{bottom:134px}
+    .more-menu{bottom:calc(138px + env(safe-area-inset-bottom,0px));max-height:calc(100dvh - 214px)}
+    .wd-tour-launch{bottom:12px}
+    .wd-tour-card{left:16px!important;right:16px;width:auto;top:auto!important;bottom:16px}
+    .wd-tour-card.wd-high{top:16px!important;bottom:auto}
   }`;
 
   // ---------------------------------------------------------------------------
@@ -273,6 +287,7 @@
     const el = currentTarget;
     if (!el || !isVisible(el)) {
       spot.classList.add('wd-center');
+      card.classList.remove('wd-high');
       if (!isNarrow()) {
         card.style.left = `${Math.max(16, (window.innerWidth - card.offsetWidth) / 2)}px`;
         card.style.top = `${Math.max(16, (window.innerHeight - card.offsetHeight) / 2)}px`;
@@ -280,6 +295,7 @@
       return;
     }
     spot.classList.remove('wd-center');
+    card.classList.toggle('wd-high', isNarrow() && el.getBoundingClientRect().top > window.innerHeight / 2);
     const r = el.getBoundingClientRect();
     const pad = 6;
     const top = Math.max(4, r.top - pad);
@@ -316,13 +332,13 @@
     const pct = Math.round(((index + 1) / n) * 100);
     card.innerHTML = `
       <h4>${step.title}</h4>
-      <p>${step.body}</p>
+      <p>${(isNarrow() && step.mobileBody) || step.body}</p>
       <div class="wd-tour-progress"><span style="width:${pct}%"></span></div>
       <div class="wd-tour-foot">
         <span class="wd-count">${index + 1} / ${n}</span>
         ${step.last ? '' : '<button type="button" class="wd-tour-skip" data-act="skip">Skip tour</button>'}
-        ${index > 0 ? '<button type="button" class="wd-tour-btn" data-act="back">Back</button>' : ''}
-        <button type="button" class="wd-tour-btn wd-primary" data-act="next">${step.last ? 'Start exploring' : index === 0 ? 'Start the tour' : 'Next'}</button>
+        ${index > 0 ? '<button type="button" class="btn btn-secondary btn-sm" data-act="back">Back</button>' : ''}
+        <button type="button" class="btn btn-primary btn-sm" data-act="next">${step.last ? 'Start exploring' : index === 0 ? 'Start the tour' : 'Next'}</button>
       </div>`;
     card.querySelector('[data-act="next"]').onclick = () => (step.last ? finish() : go(index + 1));
     card.querySelector('[data-act="back"]')?.addEventListener('click', () => go(index - 1));
@@ -349,23 +365,36 @@
     if (!el && step.fallbackTarget) el = await waitFor(step.fallbackTarget, 800);
     if (my !== token) return;
 
-    if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     currentTarget = el;
     render(step);
-    // Let smooth scrolling settle before measuring.
-    setTimeout(() => {
+    // Pages fade in and fill up with data for a moment, so bring the target into view and measure
+    // it again until it stays put.
+    for (const delay of el ? [60, 340, 500, 900] : [30]) {
+      await new Promise((resolve) => { setTimeout(resolve, delay); });
       if (my !== token) return;
+      reveal();
       place();
       card.classList.remove('wd-enter');
-    }, el ? 380 : 30);
+    }
+  }
+
+  /** Scrolls the target into view, unless it is where it should be already. */
+  function reveal() {
+    const el = currentTarget;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    // A list longer than the screen is shown from its top; on phones the card covers the bottom half.
+    const tall = isNarrow() || r.height > window.innerHeight * 0.6;
+    if (tall ? r.top >= 0 && r.top < window.innerHeight * 0.3 : r.top >= 0 && r.bottom <= window.innerHeight) return;
+    el.scrollIntoView({ block: tall ? 'start' : 'center' });
   }
 
   function addLauncher() {
     if (document.querySelector('.wd-tour-launch')) return;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'wd-tour-launch';
-    btn.innerHTML = '<span aria-hidden="true">✦</span> Tour';
+    btn.className = 'btn btn-secondary btn-sm wd-tour-launch';
+    btn.textContent = 'Tour';
     btn.title = 'Take the guided tour';
     btn.onclick = () => go(0);
     document.body.appendChild(btn);

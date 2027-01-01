@@ -4,7 +4,7 @@
  */
 
 import { DEVICONS, icon } from './icons.js';
-import { state, escapeHtml, showConfirmDialog, showPromptDialog, getFilesEntityContext } from './state.js';
+import { state, escapeHtml, jsArg, showConfirmDialog, showPromptDialog, getFilesEntityContext } from './state.js';
 import { api, toast } from './api.js';
 
 // Re-export the submodule through this module
@@ -64,13 +64,22 @@ const FILE_EXT_GROUPS = [
   { exts: ['js', 'mjs', 'cjs'], icon: 'javascript', label: 'JS', editable: true, binary: false },
   { exts: ['jsx'], icon: 'react', label: 'JSX', editable: true, binary: false },
   { exts: ['tsx'], icon: 'react', label: 'TSX', editable: true, binary: false },
-  { exts: ['ts'], icon: 'typescript', label: 'TS', editable: true, binary: false },
+  { exts: ['ts', 'mts', 'cts'], icon: 'typescript', label: 'TS', editable: true, binary: false },
   { exts: ['vue'], icon: 'vuejs', label: 'Vue', editable: true, binary: false },
   { exts: ['svelte'], icon: 'svelte', label: null, editable: true, binary: false },
   { exts: ['rs'], icon: 'rust', label: 'RS', editable: true, binary: false },
   { exts: ['go'], icon: 'go', label: 'GO', editable: true, binary: false },
   { exts: ['php'], icon: 'php', label: 'PHP', editable: true, binary: false },
   { exts: ['rb', 'erb'], icon: 'ruby', label: 'RB', editable: true, binary: false },
+  { exts: ['kt', 'kts'], icon: 'kotlin', label: 'KT', editable: true, binary: false },
+  { exts: ['cs'], icon: 'csharp', label: 'C#', editable: true, binary: false },
+  { exts: ['c', 'h'], icon: 'c', label: 'C', editable: true, binary: false },
+  { exts: ['cpp', 'cc', 'cxx', 'hpp'], icon: 'cpp', label: 'C++', editable: true, binary: false },
+  { exts: ['ex', 'exs'], icon: 'elixir', label: 'EX', editable: true, binary: false },
+  { exts: ['dart'], icon: 'dart', label: 'Dart', editable: true, binary: false },
+  { exts: ['lua'], icon: 'lua', label: 'Lua', editable: true, binary: false },
+  { exts: ['swift'], icon: 'swift', label: 'Swift', editable: true, binary: false },
+  { exts: ['astro'], icon: 'astro', label: 'Astro', editable: true, binary: false },
   { exts: ['html', 'htm'], icon: 'html5', label: null, editable: true, binary: false },
   { exts: ['css', 'less'], icon: 'css3', label: null, editable: true, binary: false },
   { exts: ['scss', 'sass'], icon: 'sass', label: null, editable: true, binary: false },
@@ -97,6 +106,19 @@ const FILE_NAME_RULES = [
   { match: (n) => n === '.gitignore' || n === '.gitattributes' || n === '.gitmodules', icon: 'git', label: 'Git', editable: true, binary: false },
   { match: (n) => n === 'package.json' || n === 'package-lock.json', icon: 'npm', label: null, editable: true, binary: false },
   { match: (n) => n.startsWith('vite.config.'), icon: 'vitejs', label: null, editable: true, binary: false },
+  { match: (n) => /^tsconfig.*\.json$/.test(n), icon: 'typescript', label: null, editable: true, binary: false },
+  { match: (n) => n.startsWith('next.config.'), icon: 'nextjs', label: null, editable: true, binary: false },
+  { match: (n) => n.startsWith('nuxt.config.'), icon: 'nuxt', label: null, editable: true, binary: false },
+  { match: (n) => n.startsWith('astro.config.'), icon: 'astro', label: null, editable: true, binary: false },
+  { match: (n) => n === 'angular.json', icon: 'angular', label: null, editable: true, binary: false },
+  { match: (n) => n === 'deno.json' || n === 'deno.jsonc' || n === 'deno.lock', icon: 'deno', label: null, editable: true, binary: false },
+  { match: (n) => n === 'bun.lock' || n === 'bunfig.toml', icon: 'bun', label: null, editable: true, binary: false },
+  { match: (n) => n === 'cargo.toml' || n === 'cargo.lock', icon: 'rust', label: null, editable: true, binary: false },
+  { match: (n) => n === 'go.mod' || n === 'go.sum', icon: 'go', label: null, editable: true, binary: false },
+  { match: (n) => n === 'requirements.txt' || n === 'pyproject.toml' || n === 'pipfile', icon: 'python', label: null, editable: true, binary: false },
+  { match: (n) => n === 'composer.json' || n === 'composer.lock', icon: 'php', label: null, editable: true, binary: false },
+  { match: (n) => n === 'gemfile' || n === 'gemfile.lock' || n === 'rakefile', icon: 'ruby', label: null, editable: true, binary: false },
+  { match: (n) => n === 'pom.xml' || n === 'build.gradle', icon: 'java', label: null, editable: true, binary: false },
   { match: (n) => n === 'netlify.toml', icon: 'netlify', label: 'TOML', editable: true, binary: false },
   { match: (n) => n === 'nginx.conf' || n.endsWith('.nginx'), icon: 'nginx', label: null, editable: true, binary: false },
 ];
@@ -170,8 +192,7 @@ export async function loadFilesView() {
   parts.forEach((seg, idx) => {
     acc = filesJoin(acc, seg);
     const isLast = idx === parts.length - 1;
-    const safeAcc = escapeHtml(acc).replace(/'/g, '&#39;');
-    crumbHtml += `<span class="file-crumb-sep" style="display:inline-flex;align-items:center;opacity:0.4;">/</span><a href="javascript:void(0)" class="file-crumb-item ${isLast ? 'active' : ''}" onclick="filesGo('${safeAcc}')">${escapeHtml(seg)}</a>`;
+    crumbHtml += `<span class="file-crumb-sep" style="display:inline-flex;align-items:center;opacity:0.4;">/</span><a href="javascript:void(0)" class="file-crumb-item ${isLast ? 'active' : ''}" onclick="filesGo(${jsArg(acc)})">${escapeHtml(seg)}</a>`;
   });
 
   if (crumbEl) crumbEl.innerHTML = crumbHtml;
@@ -249,15 +270,15 @@ export function renderFilesTable() {
   const rows = [];
   filtered.forEach((e) => {
     const full = filesJoin(state.filesPath, e.name);
-    const safeFull = escapeHtml(full).replace(/'/g, '&#39;');
+    const fullArg = jsArg(full);
     const safeName = escapeHtml(e.name).replace(/'/g, '&#39;');
     const meta = getFileMeta(e);
     const sizeStr = e.is_dir ? '—' : formatFileBytes(e.size);
     const dateObj = formatFileDate(e.modified);
 
     const clickAction = e.is_dir
-      ? `filesGo('${safeFull}')`
-      : (meta.isEditable ? `filesOpen('${safeFull}')` : `filesDownload('${safeFull}')`);
+      ? `filesGo(${fullArg})`
+      : (meta.isEditable ? `filesOpen(${fullArg})` : `filesDownload(${fullArg})`);
 
     const isEditing = state.filesOpenPath === full;
     rows.push(`
@@ -280,22 +301,22 @@ export function renderFilesTable() {
         <td style="padding: 8px 16px; text-align: right;">
           <div class="file-actions-cell">
             ${meta.isEditable ? `
-              <button class="file-btn-action" onclick="filesOpen('${safeFull}')" title="${canWriteFiles ? 'Edit in code editor' : 'View in code viewer'}">
+              <button class="file-btn-action" onclick="filesOpen(${fullArg})" title="${canWriteFiles ? 'Edit in code editor' : 'View in code viewer'}">
                 ${icon(canWriteFiles ? 'edit' : 'eye', { size: 13 })}
                 <span>${canWriteFiles ? 'Edit' : 'View'}</span>
               </button>
             ` : ''}
             ${!e.is_dir ? `
-              <button class="file-btn-action" onclick="filesDownload('${safeFull}')" title="Download file to computer">
+              <button class="file-btn-action" onclick="filesDownload(${fullArg})" title="Download file to computer">
                 ${icon('download', { size: 13 })}
                 <span>Download</span>
               </button>
             ` : ''}
             ${canWriteFiles ? `
-              <button class="file-btn-action" onclick="filesRename('${safeFull}')" title="Rename item">
+              <button class="file-btn-action" onclick="filesRename(${fullArg})" title="Rename item">
                 ${icon('pencil', { size: 13 })}
               </button>
-              <button class="file-btn-action danger" onclick="filesDelete('${safeFull}')" title="Delete file or folder">
+              <button class="file-btn-action danger" onclick="filesDelete(${fullArg})" title="Delete file or folder">
                 ${icon('trash', { size: 13 })}
               </button>
             ` : ''}
@@ -584,4 +605,3 @@ window.filesNewFile = filesNewFile;
 window.filesNewFolder = filesNewFolder;
 window.filesDelete = filesDelete;
 window.handleFilesUpload = handleFilesUpload;
-window.setupFileDropzone = setupFileDropzone;

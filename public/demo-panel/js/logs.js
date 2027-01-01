@@ -3,7 +3,8 @@
  * SSE stream receiver, level filters, live autoscroll, and log exporter
  */
 
-import { state, escapeHtml, copyTextToClipboard, getSelectedProject, getSelectedDatabase } from './state.js';
+import { state, escapeHtml, copyTextToClipboard, getSelectedProject, getSelectedDatabase, isGameServer } from './state.js';
+import { gameForType } from './games.js';
 import { api, toast } from './api.js';
 import { engineMeta } from './db_engines.js';
 
@@ -54,6 +55,58 @@ async function fetchDatabaseLogLines(db) {
 // ============================================================================
 // View 7: Real-Time Live Logs
 // ============================================================================
+// ============================================================================
+// Console: send a line to the running app's stdin (POST /api/projects/:id/console)
+// ============================================================================
+const consoleHistory = [];
+let historyPos = -1;
+
+/** Shows the command box for apps the user may control; explains when the app has no console. */
+function syncConsoleBox(p) {
+  const form = document.getElementById('log-console-form');
+  const note = document.getElementById('log-console-note');
+  if (!form || !note) return;
+  const allowed = p && p.project_kind === 'service' && (window.hasPower ? window.hasPower('process', { projectId: p.id }) : true);
+  const game = p && isGameServer(p) ? gameForType(p.project_type) : null;
+  form.hidden = !allowed || Boolean(game?.noConsole);
+  note.hidden = !(allowed && game?.noConsole);
+  note.textContent = game?.noConsole || '';
+  form.dataset.projectId = p ? String(p.id) : '';
+}
+
+document.getElementById('log-console-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const input = document.getElementById('log-console-command');
+  const btn = document.getElementById('log-console-send');
+  const command = (input?.value || '').trim();
+  if (!command || !form.dataset.projectId) return;
+  if (btn) btn.disabled = true;
+  try {
+    await api(`/api/projects/${form.dataset.projectId}/console`, { method: 'POST', body: { command } });
+    if (consoleHistory[consoleHistory.length - 1] !== command) consoleHistory.push(command);
+    if (consoleHistory.length > 50) consoleHistory.shift();
+    historyPos = -1;
+    input.value = '';
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+    input?.focus();
+  }
+});
+
+// Up/Down recall earlier commands, as in a terminal.
+document.getElementById('log-console-command')?.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  if (!consoleHistory.length) return;
+  e.preventDefault();
+  if (e.key === 'ArrowUp') historyPos = historyPos < 0 ? consoleHistory.length - 1 : Math.max(0, historyPos - 1);
+  else historyPos = historyPos < 0 ? -1 : historyPos + 1;
+  if (historyPos >= consoleHistory.length) historyPos = -1;
+  e.target.value = historyPos < 0 ? '' : consoleHistory[historyPos];
+});
+
 async function loadLogsView() {
   const terminal = document.getElementById('log-terminal-output');
   const titleEl = document.getElementById('logs-view-title');
@@ -61,6 +114,7 @@ async function loadLogsView() {
   state.logLines = [];
 
   if (state.selectedEntityKind === 'database') {
+    syncConsoleBox(null);
     if (state.logEventSource) {
       state.logEventSource.close();
       state.logEventSource = null;
@@ -121,6 +175,7 @@ async function loadLogsView() {
   if (descEl) descEl.textContent = 'Live application console output (stdout & stderr)';
 
   const p = getSelectedProject();
+  syncConsoleBox(p);
   if (!p) {
     if (state.logEventSource) {
       state.logEventSource.close();
@@ -140,7 +195,11 @@ async function loadLogsView() {
   try {
     const history = await api(`/api/logs?limit=300&project=${p.id}&channel=app`);
     if (Array.isArray(history)) {
-      state.logLines = history.filter((x) => x.project_id === p.id && x.channel === 'app');
+      const saved = history.filter((x) => x.project_id === p.id && x.channel === 'app');
+      const savedIds = new Set(saved.map((x) => x.id));
+      // Keep what the live stream brought while the history was loading.
+      const live = state.logLines.filter((x) => x.project_id === p.id && !savedIds.has(x.id));
+      state.logLines = [...saved, ...live];
     }
   } catch (_) {}
   renderTerminalLogs();
@@ -330,9 +389,12 @@ function ansiToHtml(str) {
   return openSpan ? converted + '</span>' : converted;
 }
 
+const LOG_LEVELS = new Set(['info', 'warn', 'error', 'debug', 'success']);
+
 function formatLogLine(l, showChannel = true) {
   const time = l.ts ? new Date(l.ts).toLocaleTimeString() : '--:--:--';
-  const lvlClass = `log-lvl-${l.level || 'info'}`;
+  // The level comes from the server (and remote nodes): only known ones become a class name.
+  const lvlClass = `log-lvl-${LOG_LEVELS.has(l.level) ? l.level : 'info'}`;
   const chanHtml = showChannel && l.channel ? `<span class="log-chan">[${escapeHtml(l.channel)}]</span>` : '';
   return `<div class="log-line"><span class="log-ts">${time}</span>${chanHtml}<span class="${lvlClass}">${ansiToHtml(l.message)}</span></div>`;
 }
@@ -388,22 +450,6 @@ document.getElementById('logs-download-btn')?.addEventListener('click', () => {
   window.open(`/api/logs/download?project=${p.id}`, '_blank');
 });
 
-// Tail application supervisor logs
-document.getElementById('logs-app-tail-btn')?.addEventListener('click', async () => {
-  const p = getSelectedProject();
-  if (!p) return;
-  try {
-    const res = await api(`/api/projects/${p.id}/app-logs?lines=300`);
-    const terminal = document.getElementById('log-terminal-output');
-    terminal.innerHTML = `\n===== Application Logs for ${escapeHtml(p.name)} (${res.lines.length} lines) =====\n` +
-      res.lines.map((l) => `<div class="log-line"><span class="log-lvl-info">${escapeHtml(l)}</span></div>`).join('');
-    terminal.scrollTop = terminal.scrollHeight;
-  } catch (err) {
-    toast(`Failed to load app logs: ${err.message}`, 'error');
-  }
-});
-
 window.loadLogsView = loadLogsView;
-window.formatLogLine = formatLogLine;
 
 export { loadLogsView, formatLogLine };

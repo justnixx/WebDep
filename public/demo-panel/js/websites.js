@@ -3,7 +3,12 @@
  * Hosted websites list, configuration detector, port allocator, and website modal workflows
  */
 
+import { cleanDomainList, fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort, noteDomainProblem } from './create_form.js';
 import { icon } from './icons.js';
+import { appStack } from './app_stack.js';
+import { accessFact, appCard, cardButton, emptyCard, fact, usageNumbers } from './app_cards.js';
+import { cardTones } from './tones.js';
+import { showStepOf } from './steps.js';
 import {
   state,
   getSelectedProject,
@@ -20,10 +25,10 @@ import {
   WEBSITE_WORKSPACE_TABS,
   PRESETS,
   nodeLabel,
-  appNodeBadgeHtml,
+  getAppNodeLabel,
+  isGameServer,
 } from './state.js';
-import { api, toast } from './api.js';
-import { cleanDomainList } from './settings.js';
+import { api, toast, isPanelReachable } from './api.js';
 import { toggleDatabaseAccessIpFields } from './databases_modal.js';
 import { readLimitFields, resetLimitFields, setLimitFieldsVisible } from './limits_fields.js';
 import { renderWebsiteWorkspaceHeader, navigateTo, openWebsiteWorkspace } from './workspace.js';
@@ -56,13 +61,16 @@ async function loadProjects(force = false) {
     }
 
     const websites = (state.projects || []).filter((p) => p.project_kind !== 'service');
-    const services = (state.projects || []).filter((p) => p.project_kind === 'service');
+    const services = (state.projects || []).filter((p) => p.project_kind === 'service' && !isGameServer(p));
+    const games = (state.projects || []).filter((p) => isGameServer(p));
 
     const badgeEl = document.getElementById('badge-projects-count');
     if (badgeEl) badgeEl.textContent = websites.length;
 
     const badgeServicesEl = document.getElementById('badge-services-count');
     if (badgeServicesEl) badgeServicesEl.textContent = services.length;
+    const badgeGamesEl = document.getElementById('badge-games-count');
+    if (badgeGamesEl) badgeGamesEl.textContent = games.length;
 
     if (state.projects.length > 0 && !state.selectedProjectId) {
       state.selectedProjectId = state.projects[0].id;
@@ -70,8 +78,10 @@ async function loadProjects(force = false) {
     if (typeof renderWebsiteWorkspaceHeader === 'function') {
       renderWebsiteWorkspaceHeader();
     }
+    window.leaveMissingEntity?.('project', force);
   } catch (err) {
-    toast(`Failed to load projects: ${err.message}`, 'error');
+    // The pill in the header already says when the whole panel is down.
+    if (isPanelReachable()) toast(`Failed to load projects: ${err.message}`, 'error');
   }
 }
 
@@ -124,138 +134,63 @@ function renderProjectsList() {
   });
 
   if (!filtered.length) {
-    setHtmlIfChanged(container, `
-      <div style="grid-column: 1 / -1; text-align: center; padding: 48px; background: var(--bg-card); border-radius: var(--radius-lg); border: 1px dashed var(--border-medium);">
-        <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">No hosted websites found</p>
-        <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">Add your first website to deploy it directly to your VM.</p>
-        ${window.canCreate('website') ? '<button class="btn btn-primary" onclick="openAddWebsiteModal()">Add New Website</button>' : ''}
-      </div>
-    `);
+    const searching = Boolean(websites.length);
+    setHtmlIfChanged(container, emptyCard(
+      searching ? 'Nothing found' : 'No websites yet',
+      searching ? 'No website matches your search or filter.' : 'Add your first website and deploy it to this server.',
+      !searching && window.canCreate('website') ? '<button class="btn btn-primary" onclick="openAddWebsiteModal()">New website</button>' : '',
+    ));
     return;
   }
 
   // Cards already on screen (return visit, background refresh) must not be faded in again:
   // the view itself fades in on navigation, and re-animating them looked like a second load.
   const hadCards = Boolean(container.querySelector('.project-card'));
+  const tones = cardTones(state.projects);
   setHtmlIfChanged(container, filtered.map((p) => {
     const resItem = resByProjId.get(p.id);
     const isOnline = isProjectOnline(p, resItem);
     const isMaintenance = isProjectMaintenance(p, resItem);
-
-    const shaText = p.deployed_sha ? shortSha(p.deployed_sha) : (p.deployedSha ? shortSha(p.deployedSha) : '');
-    const branchText = p.branch || 'main';
-
-    const diskStr = p.diskFormatted || p.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted;
-    const pidVal = (isOnline && (p.app_pid || p.status?.pid || resItem?.pid)) ? (p.app_pid || p.status?.pid || resItem?.pid) : null;
-
-    let accessBadge = `<span class="badge badge-neutral" style="font-size: 10px;">${icon('lock', { size: 10 })} Localhost</span>`;
-    if (p.access_mode === 'allowlist') {
-      const ipList = p.allowed_ips ? p.allowed_ips.split(/[,;\n]/).filter(Boolean).length : 0;
-      accessBadge = `<span class="badge badge-primary" style="font-size: 10px;">${icon('shield', { size: 10 })} Allowlist (${ipList})</span>`;
-    } else if (p.access_mode === 'public') {
-      accessBadge = `<span class="badge badge-warning" style="font-size: 10px;">${icon('globe', { size: 10 })} Public</span>`;
-    }
-
-    const pt = (p.project_type || '').toLowerCase();
-    const sc = (p.start_cmd || '').toLowerCase();
-    const iconColor = 'var(--text-main)';
-    // Prefer the template the site was created with; fall back to sniffing the start command.
-    const TYPE_LABELS = {
-      node: ['nodejs', 'Node.js App'],
-      express: ['nodejs', 'Express App'],
-      nextjs: ['typescript', 'Next.js App'],
-      vite: ['typescript', 'Vite / React App'],
-      python: ['python', 'Python Web'],
-      java: ['java', 'Java App'],
-      go: ['go', 'Go Web App'],
-      rust: ['rust', 'Rust Web App'],
-      php: ['php', 'PHP Site'],
-      ruby: ['ruby', 'Ruby Web App'],
-      docker: ['docker', 'Docker Container'],
-    };
-    const fromCommand = () => {
-      if (sc.includes('python') || sc.includes('.py') || sc.includes('gunicorn') || sc.includes('uvicorn')) return ['python', 'Python Web'];
-      if (sc.includes('java') || sc.includes('.jar')) return ['java', 'Java App'];
-      if (sc.includes('go run') || /(^|\s)\.\/[\w-]+$/.test(sc)) return ['go', 'Go Web App'];
-      if (sc.includes('cargo')) return ['rust', 'Rust Web App'];
-      if (sc.includes('php')) return ['php', 'PHP Site'];
-      if (sc.includes('ruby') || sc.includes('rails')) return ['ruby', 'Ruby Web App'];
-      if (sc.includes('docker')) return ['docker', 'Docker Container'];
-      if (/\b(node|npm|yarn|pnpm|bun)\b/.test(sc)) return ['nodejs', 'Node.js App'];
-      return null;
-    };
-    const detected = (pt !== 'custom' && TYPE_LABELS[pt]) || fromCommand();
-    const typeIconName = detected ? detected[0] : 'globe';
-    const typeName = pt === 'custom' ? 'Custom App' : (detected ? detected[1] : 'Website Application');
-
-    const subTitle = typeName;
-
-    return `
-      <div class="project-card website-card" id="project-card-${p.id}" style="cursor: pointer;" onclick="openWebsiteWorkspace(${p.id}, 'deployments')">
-        <!-- Header -->
-        <div class="project-card-header" style="min-height: 40px; display: flex; justify-content: space-between; align-items: center;">
-          <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-            <div class="project-card-icon" style="color: ${iconColor};">
-              ${icon(typeIconName, { size: 28 })}
-            </div>
-            <div style="min-width: 0;">
-              <div class="project-info-title" style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                <span class="status-dot ${isOnline ? 'online' : isMaintenance ? 'maintenance' : 'offline'}"></span>
-                <span>${escapeHtml(p.name)}</span>
-              </div>
-              <div style="font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;" title="${escapeHtml(subTitle)}">
-                ${escapeHtml(subTitle)}
-              </div>
-            </div>
-          </div>
-          <span class="badge ${isOnline ? 'badge-success' : isMaintenance ? 'badge-warning' : 'badge-danger'}" style="flex-shrink: 0; font-size: 11px; font-weight: 500; padding: 2px 8px;">
-            ${isOnline ? 'Online' : isMaintenance ? 'Maintenance' : 'Stopped'}
-          </span>
-        </div>
-
-        <!-- Command Line -->
-        <div style="background: var(--bg-alt); padding: 6px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); font-size: 11.5px; font-family: var(--font-mono); margin: 2px 0 0 0; display: flex; justify-content: space-between; align-items: center; overflow: hidden; height: 34px; box-sizing: border-box;">
-          <span style="color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; overflow: hidden; max-width: 78%;" title="${escapeHtml(p.start_cmd || 'npm start')}">
-            $ ${escapeHtml(p.start_cmd || 'npm start')}
-          </span>
-          ${pidVal ? `<span class="badge badge-neutral" style="font-size: 9.5px; padding: 1px 6px; flex-shrink: 0;">PID ${pidVal}</span>` : ''}
-        </div>
-
-        <!-- Badges & Telemetry Row -->
-        <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 24px;">
-          ${appNodeBadgeHtml(p.node_id)}
-          ${(!p.repo_url || p.repo_url === 'local')
-            ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px;" title="Files are uploaded in the Files tab">${icon('folder', { size: 10 })} Manual upload</span>`
-            : `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">
-            ${icon('git-branch', { size: 10 })} ${escapeHtml(branchText)}${shaText ? ' &bull; ' + escapeHtml(shaText) : ''}
-          </span>`}
-          ${p.port ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">Port ${p.port}</span>` : ''}
-          ${accessBadge}
-          ${diskStr ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);" title="On-Disk Storage">${icon('hard-drive', { size: 10 })} ${diskStr}</span>` : ''}
-          ${p.app_started_at && isOnline ? `<span class="badge badge-neutral" style="font-size: 10px; font-family: var(--font-mono);">${icon('clock', { size: 10 })} Started ${formatRelativeTime(p.app_started_at)}</span>` : ''}
-        </div>
-
-        <!-- Actions Footer -->
-        <div class="project-card-actions" onclick="event.stopPropagation()" style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 2px;">
-          <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-            ${hasPower('process', { projectId: p.id }) ? (isOnline
-        ? `<button class="btn btn-danger btn-sm" onclick="stopProject(${p.id})" style="padding: 4px 10px; font-size: 11.5px;">Stop</button>`
-        : `<button class="btn btn-success btn-sm" onclick="startProject(${p.id})" style="padding: 4px 10px; font-size: 11.5px;">Start</button>`
-      ) : ''}
-            ${hasAnyPower(['files', 'files_write'], { projectId: p.id }) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'files')" style="padding: 4px 10px; font-size: 11.5px;" title="Manage files">Files</button>` : ''}
-            ${hasPower('logs', { projectId: p.id }) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'logs')" style="padding: 4px 10px; font-size: 11.5px;" title="Live console logs">Logs</button>` : ''}
-            ${hasPower('projects_manage', { projectId: p.id }) ? `
-              <button class="btn btn-secondary btn-sm" onclick="openEditWebsiteModal(${p.id})" style="padding: 4px 8px; font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center;" title="Website Settings">
-                ${icon('settings', { size: 12 })}
-              </button>
-            ` : ''}
-          </div>
-          <button class="btn btn-primary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'deployments')" style="padding: 4px 12px; font-size: 11.5px; font-weight: 500; white-space: nowrap; flex-shrink: 0;">
-            Manage &rarr;
-          </button>
-        </div>
-      </div>
-    `;
+    const scope = { projectId: p.id };
+    const sha = p.deployed_sha || p.deployedSha;
+    const manual = !p.repo_url || p.repo_url === 'local';
+    const disk = p.diskFormatted || p.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted;
+    const domains = (p.domains || []).filter(Boolean);
+    const stack = appStack(p);
+    const open = `openWebsiteWorkspace(${p.id}, 'deployments')`;
+    return appCard({
+      domId: `project-card-${p.id}`,
+      kind: 'website',
+      tone: tones[p.id],
+      open,
+      mark: icon(stack.icon, { size: 28 }),
+      name: p.name,
+      sub: stack.name,
+      node: getAppNodeLabel(p.node_id),
+      lead: domains.length
+        ? `${icon('globe', { size: 15 })}<a href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(domains[0])}</a>${domains.length > 1 ? `<small>and ${domains.length - 1} more</small>` : ''}`
+        : `${icon('globe', { size: 15 })}<small>No domain yet</small>`,
+      dot: isOnline ? 'online' : isMaintenance ? 'maintenance' : 'offline',
+      status: isOnline ? 'Online' : isMaintenance ? 'Maintenance' : 'Stopped',
+      facts: [
+        manual
+          ? fact('folder', 'Uploaded files', 'Files are uploaded in the Files tab')
+          : fact('git-branch', `${p.branch || 'main'}${sha ? ` · ${shortSha(sha)}` : ''}`, 'Branch and live commit'),
+        p.port ? fact('', `Port ${p.port}`) : '',
+        accessFact(p.access_mode, p.allowed_ips),
+      ],
+      foot: isOnline ? (p.app_started_at ? `Started ${formatRelativeTime(p.app_started_at)}` : 'Running') : 'Not running',
+      numbers: usageNumbers(resItem, isOnline, disk),
+      actions: [
+        hasPower('logs', scope) && cardButton('terminal', 'Logs', `openWebsiteWorkspace(${p.id}, 'logs')`),
+        hasAnyPower(['files', 'files_write'], scope) && cardButton('folder', 'Files', `openWebsiteWorkspace(${p.id}, 'files')`),
+        hasAnyPower(['access_manage'], scope) && cardButton('user', 'Access', `openWebsiteWorkspace(${p.id}, 'access')`),
+        hasPower('projects_manage', scope) && cardButton('settings', 'Settings', `openWebsiteWorkspace(${p.id}, 'app-settings')`),
+        hasPower('process', scope) && (isOnline
+          ? cardButton('stop', 'Stop', `stopProject(${p.id})`, { tone: 'stop' })
+          : cardButton('start', 'Start', `startProject(${p.id})`, { tone: 'start' })),
+      ].filter(Boolean).join(''),
+    });
   }).join(''));
 
   if (consumePendingViewStagger('projects') && !hadCards) {
@@ -313,7 +248,7 @@ async function populateTargetNodeSelect(selectId, groupId, selectedNodeId = null
 
   select.innerHTML = eligible
     .map((n) => {
-      const roleTag = n.isLocal ? 'Local Core' : (n.meshIp || n.region || 'Remote Node');
+      const roleTag = n.isLocal ? 'this panel' : (n.meshIp || n.region || 'server');
       const statusTag = n.status && n.status !== 'online' ? ` · ${n.status}` : '';
       return `<option value="${escapeHtml(String(n.id))}">${escapeHtml(nodeLabel(n))} (${escapeHtml(roleTag)}${escapeHtml(statusTag)})</option>`;
     })
@@ -325,21 +260,19 @@ async function populateTargetNodeSelect(selectId, groupId, selectedNodeId = null
 window.populateTargetNodeSelect = populateTargetNodeSelect;
 
 function openAddWebsiteModal() {
+  document.getElementById('website-form')?.closest('.modal-container')?.classList.toggle('is-editing', false);
   const form = document.getElementById('website-form');
   if (form) form.reset();
-  const branchInput = document.getElementById('website-branch');
-  if (branchInput) {
-    branchInput.value = 'main';
-    branchInput.dataset.touched = '';
-  }
+  resetBranchField('website');
+  resetPortField('website-port');
   const idInput = document.getElementById('website-form-id');
   if (idInput) idInput.value = '';
   resetLimitFields('website');
   setLimitFieldsVisible('website', true);
   const titleEl = document.getElementById('modal-website-title');
-  if (titleEl) titleEl.textContent = 'Add New Website';
+  if (titleEl) titleEl.textContent = 'New website';
   const submitBtn = document.getElementById('save-website-submit-btn');
-  if (submitBtn) submitBtn.textContent = 'Create Website';
+  if (submitBtn) submitBtn.textContent = 'Create website';
   const slugInput = document.getElementById('website-slug');
   if (slugInput) {
     slugInput.value = '';
@@ -361,9 +294,6 @@ function openAddWebsiteModal() {
   // Apply default preset (node)
   applyPreset('node');
 
-  const portInput = document.getElementById('website-port');
-  if (portInput) portInput.value = getNextAvailablePort(3000);
-
   populateTargetNodeSelect('website-node-id', 'website-node-group', null, false)
     .catch((err) => console.warn('Could not load target nodes:', err))
     .finally(() => void refreshSuggestedPort('website-port', 'website-node-id', 3000));
@@ -373,6 +303,7 @@ function openAddWebsiteModal() {
 window.openAddWebsiteModal = openAddWebsiteModal;
 
 async function openEditWebsiteModal(projectId) {
+  document.getElementById('website-form')?.closest('.modal-container')?.classList.toggle('is-editing', true);
   const p = state.projects.find((x) => x.id === projectId);
   if (!p) return;
 
@@ -380,17 +311,17 @@ async function openEditWebsiteModal(projectId) {
   if (form) form.reset();
   document.getElementById('website-form-id').value = String(p.id);
   setLimitFieldsVisible('website', false);
-  document.getElementById('modal-website-title').textContent = `Edit Website: ${p.name}`;
-  document.getElementById('save-website-submit-btn').textContent = 'Update Website';
+  document.getElementById('modal-website-title').textContent = `Settings of ${p.name}`;
+  document.getElementById('save-website-submit-btn').textContent = 'Save';
 
   document.getElementById('website-name').value = p.name || '';
   document.getElementById('website-slug').value = p.slug || '';
   document.getElementById('website-slug').readOnly = true;
-  document.getElementById('website-repo').value = p.repo_url || '';
+  document.getElementById('website-repo').value = p.repo_url === 'local' ? '' : (p.repo_url || '');
   void initCredentialSelect('website-git-credential', p.id);
-  document.getElementById('website-branch').value = p.branch || 'main';
+  resetBranchField('website', p.branch || 'main');
   document.getElementById('website-domains').value = (p.domains || []).join(', ');
-  document.getElementById('website-port').value = p.port || getNextAvailablePort(3000);
+  document.getElementById('website-port').value = p.port || '';
   const accessInput = document.getElementById('website-access-mode');
   if (accessInput) accessInput.value = p.access_mode || 'local';
   const ipsInput = document.getElementById('website-allowed-ips');
@@ -411,7 +342,6 @@ async function openEditWebsiteModal(projectId) {
   document.getElementById('website-build-cmd').value = p.build_cmd || '';
   document.getElementById('website-start-cmd').value = p.start_cmd || '';
   document.getElementById('website-auto-deploy').checked = Boolean(p.auto_deploy);
-  document.getElementById('website-auto-backup').checked = Boolean(p.auto_backup);
 
   const detectBtn = document.getElementById('website-detect-btn');
   if (detectBtn) detectBtn.style.display = 'inline-flex';
@@ -447,59 +377,6 @@ async function detectProjectConfiguration() {
 }
 window.detectProjectConfiguration = detectProjectConfiguration;
 
-function getNextAvailablePort(basePort = 3000) {
-  const used = new Set();
-  // Reserve system & platform daemon ports
-  [22, 80, 443, 4600].forEach((p) => used.add(p));
-
-  // Collect ports from all websites & backend services
-  (state.projects || []).forEach((p) => {
-    if (p.port) used.add(Number(p.port));
-  });
-
-  // Collect ports from all databases
-  (state.databases || []).forEach((d) => {
-    if (d.port) used.add(Number(d.port));
-  });
-
-  let port = Math.max(1024, Number(basePort) || 3000);
-  while (used.has(port) && port < 65535) {
-    port++;
-  }
-  return port;
-}
-window.getNextAvailablePort = getNextAvailablePort;
-
-/**
- * Asks the server for the port a new app or database should use: the node's open ports one by one,
- * skipping used ones and ones something already listens on. Returns the port, or null after
- * telling the user that no port is available.
- */
-export async function fetchSuggestedPort(nodeId, base = 3000) {
-  const q = new URLSearchParams({ base: String(base) });
-  if (nodeId) q.set('nodeId', String(nodeId));
-  try {
-    const res = await api(`/api/ports/suggest?${q}`, { noCache: true });
-    return Number(res.port) || null;
-  } catch (err) {
-    if (!window.handleNoFreePort?.(err)) toast(`No port available: ${err.message}`, 'error');
-    return null;
-  }
-}
-
-/** Puts the server's port suggestion into a create form's port field (new apps only). */
-export async function refreshSuggestedPort(portInputId, nodeSelectId, base) {
-  const input = document.getElementById(portInputId);
-  if (!input) return;
-  const nodeId = nodeSelectId ? Number(document.getElementById(nodeSelectId)?.value || 0) : 0;
-  const port = await fetchSuggestedPort(nodeId, base);
-  if (port) {
-    input.value = String(port);
-    input.title = 'Chosen automatically from the open ports of the node';
-  }
-}
-window.refreshSuggestedPort = refreshSuggestedPort;
-window.fetchSuggestedPort = fetchSuggestedPort;
 document.getElementById('website-node-id')?.addEventListener('change', () => {
   if (!document.getElementById('website-form-id')?.value) void refreshSuggestedPort('website-port', 'website-node-id', 3000);
 });
@@ -510,12 +387,9 @@ function applyPreset(type) {
     c.classList.toggle('active', c.getAttribute('data-type') === type);
   });
 
-  const isEditing = Boolean(document.getElementById('website-form-id')?.value);
-  const assignedPort = isEditing ? (conf.port || 3000) : getNextAvailablePort(conf.port || 3000);
   // {{PORT}} is resolved to the site's port at deploy time, so it stays correct if the port changes.
   const healthUrl = conf.health_url || '';
 
-  document.getElementById('website-port').value = assignedPort || '';
   document.getElementById('website-deploy-method').value = conf.deploy_method || 'managed';
   document.getElementById('website-install-cmd').value = conf.install_cmd || '';
   document.getElementById('website-build-cmd').value = conf.build_cmd || '';
@@ -554,7 +428,9 @@ document.getElementById('browse-github-repos-btn')?.addEventListener('click', as
         const selected = repos.find((r) => r.clone_url === sel.value);
         if (selected) {
           selectCredentialForRepo('website-git-credential', selected.credential_id);
-          if (document.getElementById('website-branch').dataset.touched !== '1') document.getElementById('website-branch').value = selected.default_branch || 'main';
+          const branchEl = document.getElementById('website-branch');
+          if (branchEl.dataset.touched !== '1') branchEl.value = selected.default_branch || 'main';
+          void lookUpBranches('website');
           if (!document.getElementById('website-name').value) {
             const shortName = selected.full_name.split('/')[1] || selected.full_name;
             document.getElementById('website-name').value = shortName;
@@ -587,7 +463,8 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
   const id = document.getElementById('website-form-id')?.value;
   const name = document.getElementById('website-name')?.value.trim() || '';
   if (!name) {
-    toast('Please enter a Website Name', 'warning');
+    toast('Please enter a name for the website.', 'warning');
+    showStepOf(document.getElementById('website-name'));
     document.getElementById('website-name')?.focus();
     return;
   }
@@ -649,7 +526,6 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
     build_cmd: document.getElementById('website-build-cmd')?.value.trim() || '',
     start_cmd: startCmd,
     auto_deploy: Boolean(document.getElementById('website-auto-deploy')?.checked),
-    auto_backup: Boolean(document.getElementById('website-auto-backup')?.checked),
   };
   if (!id && selectedNodeVal) {
     payload.node_id = Number(selectedNodeVal);
@@ -677,15 +553,15 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
     } else {
       const res = await api('/api/projects', { method: 'POST', body: payload });
       toast(`Website "${payload.name}" created.`, 'success');
+      noteChangedPort(payload.port, (res.project || res).port);
+      noteDomainProblem(res);
       state.selectedProjectId = res.project ? res.project.id : res.id;
     }
     closeModal('modal-website');
     await loadProjects();
     renderProjectsList();
     if (typeof WEBSITE_WORKSPACE_TABS !== 'undefined' && WEBSITE_WORKSPACE_TABS.has(state.currentView)) {
-      if (typeof renderWebsiteWorkspaceHeader === 'function') {
-        renderWebsiteWorkspaceHeader();
-      }
+      renderWebsiteWorkspaceHeader();
     }
   } catch (err) {
     if (window.handleNoFreePort?.(err)) return;
@@ -724,7 +600,7 @@ async function deleteProject(id) {
     toast(`${delNounCap} "${name}" deleted.`, 'success');
     if (state.selectedProjectId === id) state.selectedProjectId = null;
     await loadProjects();
-    navigateTo(delIsService ? 'services' : 'projects');
+    navigateTo(isGameServer(delProj) ? 'games' : delIsService ? 'services' : 'projects');
   } catch (err) {
     toast(`Delete failed: ${err.message}`, 'error');
   }
@@ -746,6 +622,5 @@ export {
   openAddWebsiteModal,
   openEditWebsiteModal,
   detectProjectConfiguration,
-  getNextAvailablePort,
   deleteProject,
 };

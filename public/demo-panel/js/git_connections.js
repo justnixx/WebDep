@@ -6,6 +6,7 @@
 
 import { escapeHtml, showConfirmDialog, formatRelativeTime } from './state.js';
 import { api, toast } from './api.js';
+import { openSettingWindow } from './setting_window.js';
 
 const byId = (id) => document.getElementById(id);
 const NO_TOKEN = '';
@@ -52,7 +53,7 @@ export async function initCredentialSelect(selectId, projectId = null) {
   if (hint) {
     hint.textContent = mine.length
       ? 'Private repositories need one of your tokens. Others who can deploy this app pull with it, for this repository only.'
-      : 'Private repository? Add your GitHub token under My account > Git connections.';
+      : 'Private repository? Add your GitHub token under My Account > Git connections.';
   }
 }
 
@@ -79,23 +80,17 @@ export function selectCredentialForRepo(selectId, credentialId) {
 }
 
 // ============================================================================
-// My account > Git connections
+// My Account > Git connections
 // ============================================================================
 
 function credentialRows(list) {
-  if (!list.length) {
-    return '<p class="acct-muted">No GitHub tokens yet. Add one to deploy your private repositories.</p>';
-  }
-  return `<div class="table-responsive"><table class="table acct-table"><thead><tr>
-    <th>Token</th><th>GitHub account</th><th>Used by</th><th>Last used</th><th></th>
-  </tr></thead><tbody>${list.map((c) => `<tr>
-    <td>${escapeHtml(c.label)} <span class="acct-muted">${escapeHtml(c.tokenHint)}</span></td>
-    <td>${escapeHtml(c.githubLogin || '-')}</td>
-    <td>${c.projects.length ? escapeHtml(c.projects.join(', ')) : '<span class="acct-muted">No apps</span>'}</td>
-    <td>${c.lastUsedAt ? escapeHtml(formatRelativeTime(c.lastUsedAt)) : 'Never'}</td>
-    <td style="text-align:right"><button type="button" class="btn btn-danger btn-sm" data-git-delete="${c.id}"
-      data-git-label="${escapeHtml(c.label)}" data-git-apps="${escapeHtml(c.projects.join(', '))}">Delete</button></td>
-  </tr>`).join('')}</tbody></table></div>`;
+  if (!list.length) return '<p class="page-note">No tokens yet. Add one to deploy your private repositories.</p>';
+  return list.map((c) => `<div class="line-item">
+    <div><strong>${escapeHtml(c.label)}</strong> <span class="acct-muted">${escapeHtml(c.tokenHint)}</span>
+      <p>${[c.githubLogin && `GitHub user ${c.githubLogin}`, c.projects.length ? `Used by ${c.projects.join(', ')}` : 'Not used by an app', c.lastUsedAt ? `Last used ${formatRelativeTime(c.lastUsedAt)}` : 'Never used'].filter(Boolean).map(escapeHtml).join(' · ')}</p></div>
+    <button type="button" class="btn btn-danger btn-sm" data-git-delete="${c.id}"
+      data-git-label="${escapeHtml(c.label)}" data-git-apps="${escapeHtml(c.projects.join(', '))}">Delete</button>
+  </div>`).join('');
 }
 
 export async function loadMyGitConnections() {
@@ -104,8 +99,10 @@ export async function loadMyGitConnections() {
   try {
     const list = await api('/api/git-credentials', { noCache: true });
     body.innerHTML = credentialRows(list);
+    const count = byId('account-stat-tokens');
+    if (count) count.textContent = list.length;
   } catch (err) {
-    body.innerHTML = `<p class="acct-muted">${escapeHtml(err.message)}</p>`;
+    body.innerHTML = `<p class="page-note">${escapeHtml(err.message)}</p>`;
   }
 }
 
@@ -135,30 +132,24 @@ byId('account-git-body')?.addEventListener('click', (e) => {
   if (btn) void deleteCredential(btn);
 });
 
-byId('account-git-form')?.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const tokenEl = byId('account-git-token');
-  const labelEl = byId('account-git-label');
-  const btn = byId('account-git-add');
-  if (!tokenEl?.value.trim()) {
-    toast('Paste a GitHub token first.', 'warning');
-    return;
-  }
-  if (btn) btn.disabled = true;
-  try {
-    const c = await api('/api/git-credentials', {
-      method: 'POST',
-      body: { label: labelEl?.value || '', token: tokenEl.value },
-    });
-    tokenEl.value = '';
-    if (labelEl) labelEl.value = '';
-    toast(`Token added${c.githubLogin ? ` for GitHub user ${c.githubLogin}` : ''}.`, 'success');
+byId('account-git-add')?.addEventListener('click', () => openSettingWindow({
+  title: 'Add GitHub token',
+  text: 'Only you can see its repositories or link them to apps.',
+  saveText: 'Add token',
+  body: `
+    <div class="form-group"><label class="form-label" for="git-token">Token</label>
+      <input type="password" id="git-token" name="token" class="form-control mono" placeholder="GitHub personal access token" autocomplete="new-password"></div>
+    <div class="form-group"><label class="form-label" for="git-label">Label</label>
+      <input type="text" id="git-label" name="label" class="form-control" maxlength="80" placeholder="Like: work account"></div>`,
+  save: async (form) => {
+    if (!form.elements.token.value.trim()) {
+      toast('Paste a GitHub token first.', 'warning');
+      return false;
+    }
+    const added = await api('/api/git-credentials', { method: 'POST', body: { label: form.elements.label.value, token: form.elements.token.value } });
     await loadMyGitConnections();
-  } catch (err) {
-    toast(err.message, 'error');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-});
+    return `Token added${added.githubLogin ? ` for GitHub user ${added.githubLogin}` : ''}.`;
+  },
+}));
 
 window.loadMyGitConnections = loadMyGitConnections;

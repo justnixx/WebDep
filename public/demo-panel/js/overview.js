@@ -4,24 +4,28 @@
  */
 
 import { icon } from './icons.js';
+import { appStack } from './app_stack.js';
+import { cardTones } from './tones.js';
 import { engineMeta } from './db_engines.js';
+import { gameForType, gameIconName, gameMarkHtml } from './games.js';
 import {
   state,
   setHtmlIfChanged,
   escapeHtml,
   matchesNodeFilter,
-  getNodeDisplayName,
-  appNodeBadgeHtml,
+  getAppNodeLabel,
   nodeLabel,
   getNodeEffectivePublicIp,
   renderPublicIpPill,
+  isGameServer,
 } from './state.js';
 import { api } from './api.js';
+import { homeNodeId, renderHome } from './home.js';
 import {
   consumePendingViewStagger,
   animateNumberValue,
   animateProgressBar,
-  animateTableRowsStagger,
+  staggerElements,
   animateSectionShow,
 } from './motion_ui.js';
 import { renderPipelineStages, waterPipelines } from './deployments.js';
@@ -223,15 +227,9 @@ function updateOverviewNetwork(net, opts = {}) {
     }
 
     const ifaces = Number(net.interfaceCount ?? net.interface_count ?? 0);
-    const activeNodeId = getEffectiveOverviewNodeId();
-    const scopeLabel = state.overview?.nodeLabel || (activeNodeId
-      ? getNodeDisplayName(activeNodeId) || `VPS ${activeNodeId}`
-      : (state.selectedNodeFilter && state.selectedNodeFilter !== 'all'
-        ? getNodeDisplayName(state.selectedNodeFilter) || 'Selected VPS'
-        : 'Whole VPS'));
     setElText(
       ifaceEl,
-      ifaces > 0 ? `${scopeLabel} • ${ifaces} NIC${ifaces === 1 ? '' : 's'}` : `${scopeLabel} NIC`
+      ifaces > 0 ? `${ifaces} network card${ifaces === 1 ? '' : 's'}` : 'Whole server'
     );
 
     const rxTotal = Number(net.totalRxBytes ?? net.total_rx_bytes ?? 0);
@@ -249,13 +247,11 @@ function updateOverviewNetwork(net, opts = {}) {
 
 async function fetchOverviewNetwork() {
   if (_ovNetState.pollInFlight || !state.user || !state.csrf || state.currentView !== 'overview') return;
-  // The network chart is only on screen for a single inspected VPS.
-  if (!getEffectiveOverviewNodeId()) return;
   if (typeof document !== 'undefined' && document.hidden) return;
   _ovNetState.pollInFlight = true;
   _ovNetState.lastFetchAt = Date.now();
   try {
-    const scopeParam = getEffectiveOverviewNodeParam();
+    const scopeParam = String(netNodeId() ?? 'all');
     if (_ovNetState.lastScopeParam !== scopeParam) {
       _ovNetState.lastScopeParam = scopeParam;
       resetOverviewNetGraph();
@@ -308,13 +304,20 @@ if (typeof document !== 'undefined') {
   });
 }
 
+// The engine of a database row. The server sends it with the row (row ids look like "database-5").
+function rowEngine(r) {
+  const dbId = Number(r.databaseId ?? r.database_id);
+  const db = (state.databases || []).find((d) => Number(d.id) === dbId);
+  return engineMeta(db || r.projectType || r.project_type);
+}
+
 function getWorkloadIconInfo(r) {
   if (r.kind === 'database') {
-    const meta = engineMeta((state.databases || []).find((d) => d.id === Number(r.id)));
-    return { name: meta.icon, color: 'var(--text-main)', typeName: meta.instance };
+    const meta = rowEngine(r);
+    return { name: meta.icon, color: 'var(--text-main)', typeName: meta.label };
   }
   if (r.kind === 'panel') {
-    return { name: 'zap', color: 'var(--text-main)', typeName: 'Core Platform Daemon' };
+    return { name: 'zap', color: 'var(--text-main)', typeName: 'The panel itself' };
   }
 
   const pId = r.projectId ?? r.project_id;
@@ -322,75 +325,20 @@ function getWorkloadIconInfo(r) {
     || (state.overview?.projects || []).map((x) => x.project).find((x) => x && String(x.id) === String(pId))
     || {};
 
-  const pt = ((r.projectType || r.project_type || p.project_type || '')).toLowerCase();
-  const sc = ((r.startCmd || r.start_cmd || p.start_cmd || '')).toLowerCase();
-  const name = ((r.name || p.name || '')).toLowerCase();
-  const isService = r.kind === 'service' || p.project_kind === 'service';
-
-  if (isService) {
-    if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java') || name.includes('lavalink')) {
-      return { name: 'java', color: 'var(--text-main)', typeName: 'Java Daemon' };
-    }
-    if (pt.includes('python') || sc.includes('python') || sc.includes('.py') || sc.startsWith('py ') || name.includes('python')) {
-      return { name: 'python', color: 'var(--text-main)', typeName: 'Python Daemon' };
-    }
-    if (pt.includes('rust') || sc.includes('cargo') || sc.includes('.rs')) {
-      return { name: 'rust', color: 'var(--text-main)', typeName: 'Rust Daemon' };
-    }
-    if (pt.includes('go') || sc.includes('go run') || sc.includes('.go')) {
-      return { name: 'go', color: 'var(--text-main)', typeName: 'Go Daemon' };
-    }
-    if (pt.includes('node') || sc.includes('node') || sc.includes('npm') || sc.includes('yarn') || sc.includes('pnpm') || sc.includes('bun')) {
-      return { name: 'nodejs', color: 'var(--text-main)', typeName: 'Node.js Daemon' };
-    }
-    if (pt.includes('php') || sc.includes('php')) {
-      return { name: 'php', color: 'var(--text-main)', typeName: 'PHP Daemon' };
-    }
-    if (pt.includes('ruby') || sc.includes('ruby') || sc.includes('rails') || sc.includes('puma')) {
-      return { name: 'ruby', color: 'var(--text-main)', typeName: 'Ruby Daemon' };
-    }
-    if (pt.includes('docker') || sc.includes('docker')) {
-      return { name: 'docker', color: 'var(--text-main)', typeName: 'Docker Daemon' };
-    }
-    if (pt.includes('discord') || sc.includes('discord') || name.includes('discord')) {
-      return { name: 'nodejs', color: 'var(--text-main)', typeName: 'Backend Service' };
-    }
-    if (pt.includes('telegram') || sc.includes('telegram') || name.includes('telegram')) {
-      return { name: 'python', color: 'var(--text-main)', typeName: 'Backend Service' };
-    }
-    return { name: 'terminal', color: 'var(--text-main)', typeName: 'Backend Service' };
+  const app = {
+    project_kind: r.kind === 'service' ? 'service' : p.project_kind,
+    project_type: r.projectType || r.project_type || p.project_type || '',
+    start_cmd: r.startCmd || r.start_cmd || p.start_cmd || '',
+    build_cmd: p.build_cmd,
+    install_cmd: p.install_cmd,
+  };
+  const type = app.project_type.toLowerCase();
+  if (app.project_kind === 'service' && (type === 'game' || type.startsWith('game:'))) {
+    const game = gameForType(type);
+    return { name: gameIconName(game), color: 'var(--text-main)', typeName: game ? game.name : 'Game Server', isGame: true, game };
   }
-
-  // Website kind
-  if (pt.includes('node') || pt.includes('express') || sc.includes('node') || sc.includes('npm') || sc.includes('yarn') || sc.includes('pnpm') || sc.includes('bun')) {
-    return { name: 'nodejs', color: 'var(--text-main)', typeName: 'Node.js App' };
-  }
-  if (pt.includes('next')) {
-    return { name: 'typescript', color: 'var(--text-main)', typeName: 'Next.js App' };
-  }
-  if (pt.includes('react') || pt.includes('typescript')) {
-    return { name: 'typescript', color: 'var(--text-main)', typeName: 'React / TS App' };
-  }
-  if (pt.includes('python') || sc.includes('python') || sc.includes('.py')) {
-    return { name: 'python', color: 'var(--text-main)', typeName: 'Python Web' };
-  }
-  if (pt.includes('go') || sc.includes('go run') || sc.includes('.go')) {
-    return { name: 'go', color: 'var(--text-main)', typeName: 'Go Web App' };
-  }
-  if (pt.includes('rust') || sc.includes('cargo') || sc.includes('.rs')) {
-    return { name: 'rust', color: 'var(--text-main)', typeName: 'Rust Web App' };
-  }
-  if (pt.includes('php') || sc.includes('php')) {
-    return { name: 'php', color: 'var(--text-main)', typeName: 'PHP Site' };
-  }
-  if (pt.includes('ruby') || sc.includes('ruby') || sc.includes('rails')) {
-    return { name: 'ruby', color: 'var(--text-main)', typeName: 'Ruby Web App' };
-  }
-  if (pt.includes('docker') || sc.includes('docker')) {
-    return { name: 'docker', color: 'var(--text-main)', typeName: 'Docker Container' };
-  }
-
-  return { name: 'globe', color: 'var(--text-main)', typeName: p.project_type || 'Website' };
+  const stack = appStack(app);
+  return { name: stack.icon, color: 'var(--text-main)', typeName: stack.name };
 }
 
 // ============================================================================
@@ -408,6 +356,7 @@ function getOverviewDomEls() {
   const els = {
     badgeWeb: document.getElementById('badge-projects-count'),
     badgeSvc: document.getElementById('badge-services-count'),
+    badgeGames: document.getElementById('badge-games-count'),
     badgeDb: document.getElementById('badge-databases-count'),
     cpuBar: document.getElementById('stat-cpu-bar'),
     cpuMeta: document.getElementById('stat-cpu-meta'),
@@ -419,7 +368,6 @@ function getOverviewDomEls() {
     resSystemUsage: document.getElementById('res-system-usage'),
     resFreeMem: document.getElementById('res-free-memory'),
     resCountBadge: document.getElementById('res-workloads-count-badge'),
-    resTable: document.getElementById('resource-breakdown-table'),
     actBox: document.getElementById('overview-active-deployment-box'),
     actName: document.getElementById('active-dep-project-name'),
     actKind: document.getElementById('active-dep-kind'),
@@ -431,6 +379,11 @@ function getOverviewDomEls() {
 function getEffectiveOverviewNodeId() {
   const inspectId = Number(state.overviewInspectNodeId);
   return Number.isInteger(inspectId) && inspectId > 0 ? inspectId : null;
+}
+
+/** The server whose network the chart draws: the home page always shows exactly one. */
+function netNodeId() {
+  return getEffectiveOverviewNodeId() || homeNodeId();
 }
 
 function getEffectiveOverviewNodeParam() {
@@ -456,15 +409,9 @@ function renderHostedPillsInnerHtml(node) {
 
 function renderInspectNodeTopbar(nodes) {
   const topbar = document.getElementById('overview-inspect-topbar');
-  const resCard = document.querySelector('#view-overview .resource-breakdown-card');
-  const singleGrid = document.getElementById('overview-single-stats-grid');
   const inspectId = getEffectiveOverviewNodeId();
 
-  // The all-VPS overview is just every app together; per-node charts and stats live on the Nodes view.
-  // A single VPS opened from a link (overview/vpsN) still gets its stats grid above the app list.
-  if (resCard) resCard.style.display = '';
   if (!inspectId) {
-    if (singleGrid) singleGrid.style.display = 'none';
     if (topbar) {
       topbar.style.display = 'none';
       setHtmlIfChanged(topbar, '');
@@ -472,7 +419,6 @@ function renderInspectNodeTopbar(nodes) {
     return;
   }
 
-  if (singleGrid) singleGrid.style.display = '';
   if (!topbar) return;
 
   const list = Array.isArray(nodes) ? nodes : [];
@@ -490,7 +436,7 @@ function renderInspectNodeTopbar(nodes) {
 
   const html = `
     <div class="overview-inspect-topbar-left">
-      <button type="button" class="overview-back-btn" onclick="window.navigateTo('overview')">&larr; Back to All VPS</button>
+      <button type="button" class="overview-back-btn" onclick="window.navigateTo('overview')">&larr; All servers</button>
       <span class="status-dot ${statusDot}"></span>
       <span class="overview-node-name">${escapeHtml(nameLabel)}</span>
       ${roleBadge}
@@ -505,15 +451,17 @@ function renderInspectNodeTopbar(nodes) {
 }
 
 function renderResourceBreakdown(resources) {
-  const tbody = getOverviewDomEls().resTable || document.getElementById('resource-breakdown-table');
-  if (!tbody) return;
+  const box = document.getElementById('home-usage-list');
+  if (!box) return;
   const list = resources || state.overview?.resources || [];
   const filter = state.resourceFilter || 'all';
   const inspectId = getEffectiveOverviewNodeId();
   const nodeScoped = inspectId
     ? list.filter((r) => Number(r?.nodeId ?? r?.node_id ?? 0) === inspectId)
     : list.filter((r) => matchesNodeFilter(r));
-  const filtered = filter === 'all' ? nodeScoped.filter((r) => r.kind !== 'panel') : nodeScoped.filter((r) => r.kind === filter);
+  const filtered = filter === 'all' ? nodeScoped.filter((r) => r.kind !== 'panel') : nodeScoped.filter((r) => (filter === 'game' || filter === 'service'
+    ? r.kind === 'service' && Boolean(getWorkloadIconInfo(r).isGame) === (filter === 'game')
+    : r.kind === filter));
 
   if (!filtered.length) {
     let emptyMsg = 'No active workloads found.';
@@ -524,6 +472,9 @@ function renderResourceBreakdown(resources) {
     } else if (filter === 'service') {
       emptyMsg = 'No backend services created yet.';
       emptyAction = window.canCreate('service') ? '<button class="btn btn-primary btn-sm" style="margin-top: 10px;" onclick="openAddServiceModal()">+ Add Service</button>' : '';
+    } else if (filter === 'game') {
+      emptyMsg = 'No game servers created yet.';
+      emptyAction = window.canCreate('service') ? '<button class="btn btn-primary btn-sm" style="margin-top: 10px;" onclick="openAddGameModal()">+ Add Game Server</button>' : '';
     } else if (filter === 'database') {
       emptyMsg = 'No managed databases created yet.';
       emptyAction = hasAnyPower(['databases', 'databases_manage']) ? '<button class="btn btn-primary btn-sm" style="margin-top: 10px;" onclick="navigateTo(\'databases\')">Go to Databases &rarr;</button>' : '';
@@ -536,7 +487,7 @@ function renderResourceBreakdown(resources) {
       ].filter(Boolean).join('');
       emptyAction = btns ? `<div style="margin-top: 12px; display: flex; gap: 8px; justify-content: center;">${btns}</div>` : '';
     }
-    setHtmlIfChanged(tbody, `<tr><td colspan="8" style="text-align: center; padding: 32px 16px; color: var(--text-dim);"><div style="font-size: 13.5px;">${emptyMsg}</div>${emptyAction}</td></tr>`);
+    setHtmlIfChanged(box, `<div class="empty-state"><p>${emptyMsg}</p>${emptyAction}</div>`);
     return;
   }
 
@@ -548,121 +499,41 @@ function renderResourceBreakdown(resources) {
     if (x) projById.set(x.id, x);
   }
 
-  setHtmlIfChanged(tbody, filtered.map((r) => {
-    const isRunning = r.status === 'running';
-    const isMaintenance = r.status === 'maintenance';
-    const kindLabel = r.kind ? r.kind.charAt(0).toUpperCase() + r.kind.slice(1).toLowerCase() : 'Workload';
-    const kindBadgeClass = `badge-res-${r.kind}`;
-    const iconInfo = getWorkloadIconInfo(r);
-    const kindIconSvg = icon(iconInfo.name, { size: 24, cls: `res-icon-${r.kind}` });
-
-    const nodeTag = appNodeBadgeHtml(r.nodeId ?? r.node_id);
-
-    let subtitle = '';
-    if (r.kind === 'panel') {
-      subtitle = `<span style="color:var(--text-dim)">Core Platform Daemon</span>${nodeTag}`;
-    } else if (r.kind === 'database') {
-      subtitle = `<span style="color:var(--text-dim)">${engineMeta((state.databases || []).find((d) => d.id === Number(r.id))).instance}</span>${nodeTag}`;
-    } else if (r.kind === 'service') {
-      const sha = r.commitSha ? `<span class="sha-pill" style="font-size:10px; margin-left:4px;">${shortSha(r.commitSha)}</span>` : '';
-      subtitle = `<span style="color:var(--text-dim)">Backend Service</span>${sha}${nodeTag}`;
-    } else {
-      const dom = r.domain ? `<a href="http://${escapeHtml(r.domain)}" target="_blank" class="domain-badge" style="font-size:11px;" onclick="event.stopPropagation()">${escapeHtml(r.domain)}</a>` : `<span style="color:var(--text-dim)">${r.port ? 'Website' : 'Local only'}</span>`;
-      const sha = r.commitSha ? `<span class="sha-pill" style="font-size:10px; margin-left:4px;">${shortSha(r.commitSha)}</span>` : '';
-      subtitle = `${dom}${sha}${nodeTag}`;
-    }
-
+  const tones = cardTones(state.projects);
+  const dbTones = cardTones(state.databases, 'database');
+  const meter = (label, value, pct, warm, hot) => `<div class="usage-meter"><small>${label}</small><b>${escapeHtml(value)}</b><i class="${pct > hot ? 'is-hot' : pct > warm ? 'is-warm' : ''}" style="--p:${Math.min(100, Math.max(0, pct)).toFixed(1)}%"></i></div>`;
+  setHtmlIfChanged(box, filtered.map((r) => {
+    const live = r.status === 'running';
+    const pausing = r.status === 'maintenance';
+    const info = getWorkloadIconInfo(r);
     const pId = r.projectId ?? r.project_id;
     const p = (pId != null && projById.get(pId)) || {};
-    const effectivePid = r.pid || p.app_pid || p.status?.pid;
-
-    const portPid = [
-      r.port ? `${r.port}` : null,
-      effectivePid ? `<span class="res-pid-chip">PID ${effectivePid}</span>` : null,
-    ].filter(Boolean).join(' ') || '<span style="color:var(--text-dim)">--</span>';
-
-    const cpuVal = (r.cpuPct || 0).toFixed(1);
-    const cpuWarm = r.cpuPct > 40 ? 'hot' : r.cpuPct > 15 ? 'warm' : '';
-    const memVal = r.memoryFormatted || '0 MB';
-    const memPctVal = (r.memoryPct || 0).toFixed(1);
-    const memWarm = r.memoryPct > 30 ? 'hot' : r.memoryPct > 15 ? 'warm' : '';
-    const diskVal = r.diskFormatted || '0 MB';
-    const diskPctVal = (r.diskPct || 0).toFixed(1);
-    const diskWarm = (r.diskPct || 0) > 20 ? 'hot' : (r.diskPct || 0) > 5 ? 'warm' : '';
-
     const dbId = r.databaseId ?? r.database_id;
-    let actionBtn = '';
-    if (r.kind === 'panel') {
-      actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'settings\')">Settings &rarr;</button>';
-    } else if (r.kind === 'database') {
-      actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'databases\')">Databases &rarr;</button>';
-    } else if (r.kind === 'service') {
-      actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'services\')">Services &rarr;</button>';
-    } else {
-      actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'projects\')">Websites &rarr;</button>';
-    }
-
-    const navClick = pId
-      ? `style="cursor: pointer;" onclick="openWebsiteWorkspace(${pId})"`
-      : (r.kind === 'database'
-        ? (dbId ? `style="cursor: pointer;" onclick="openDatabaseWorkspace(${dbId}, 'deployments')"` : 'style="cursor: pointer;" onclick="navigateTo(\'databases\')"')
-        : 'style="cursor: pointer;" onclick="navigateTo(\'settings\')"');
-
+    const pid = r.pid || p.app_pid || p.status?.pid;
+    const status = live ? 'Running' : pausing ? 'Maintenance' : 'Stopped';
+    const about = [
+      r.kind === 'panel' ? 'The panel itself' : '',
+      r.domain ? `<a href="http://${escapeHtml(r.domain)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(r.domain)}</a>` : '',
+      /^[0-9a-f]{7,}$/.test(r.commitSha || '') ? shortSha(r.commitSha) : '',
+      escapeHtml(getAppNodeLabel(r.nodeId ?? r.node_id)),
+    ].filter(Boolean).join(' · ');
+    const open = pId
+      ? `openWebsiteWorkspace(${pId})`
+      : r.kind === 'database'
+        ? (dbId ? `openDatabaseWorkspace(${dbId}, 'deployments')` : "navigateTo('databases')")
+        : "navigateTo('admin')";
     return `
-      <tr class="res-row" ${navClick}>
-        <td class="res-col-name">
-          <div class="res-workload-title">
-            <div class="res-workload-icon" style="color: ${iconInfo.color};">${kindIconSvg}</div>
-            <div>
-              <div class="res-workload-name">${escapeHtml(r.name)}</div>
-              <div class="res-workload-sub">${subtitle}</div>
-            </div>
-          </div>
-        </td>
-        <td class="res-col-kind"><span class="${kindBadgeClass}">${kindLabel}</span></td>
-        <td class="res-col-port${r.port ? '' : ' no-port'}">${portPid}</td>
-        <td class="res-col-status">
-          <span class="status-dot ${isRunning ? 'online' : isMaintenance ? 'maintenance' : 'offline'}"></span>
-          <span style="font-size: 12px; font-weight: 500; margin-left: 6px; color: ${isRunning ? 'var(--success)' : isMaintenance ? 'var(--warning)' : 'var(--text-muted)'};">${isRunning ? 'Running' : isMaintenance ? 'Maintenance' : 'Stopped'}</span>
-        </td>
-        <td class="res-col-metric res-col-cpu">
-          <div class="res-metric-cell">
-            <div class="res-metric-head">
-              <span style="color: ${isRunning ? 'var(--text-main)' : 'var(--text-dim)'}; font-weight: 600;">${isRunning ? `${cpuVal}%` : '0%'}</span>
-              <span style="color: var(--text-dim); font-size: 11px;">CPU</span>
-            </div>
-            <div class="res-mini-bar">
-              <div class="res-mini-fill res-cpu-fill ${cpuWarm}" style="width: ${isRunning ? Math.min(100, Math.max(2, r.cpuPct * 2)) : 0}%;"></div>
-            </div>
-          </div>
-        </td>
-        <td class="res-col-metric res-col-mem">
-          <div class="res-metric-cell">
-            <div class="res-metric-head">
-              <span style="color: ${isRunning ? 'var(--text-main)' : 'var(--text-dim)'}; font-weight: 600;">${isRunning ? memVal : '0 MB'}</span>
-              <span style="color: var(--text-dim); font-size: 11px;">${isRunning ? `${memPctVal}% VPS` : '--'}</span>
-            </div>
-            <div class="res-mini-bar">
-              <div class="res-mini-fill res-mem-fill ${memWarm}" style="width: ${isRunning ? Math.min(100, Math.max(2, r.memoryPct)) : 0}%;"></div>
-            </div>
-          </div>
-        </td>
-        <td class="res-col-metric res-col-disk">
-          <div class="res-metric-cell">
-            <div class="res-metric-head">
-              <span style="color: var(--text-main); font-weight: 600;">${diskVal}</span>
-              <span style="color: var(--text-dim); font-size: 11px;">${diskPctVal}% Disk</span>
-            </div>
-            <div class="res-mini-bar">
-              <div class="res-mini-fill res-disk-fill ${diskWarm}" style="width: ${(r.diskPct || 0) > 0 ? Math.min(100, Math.max(2, (r.diskPct || 0) * 2)) : 0}%;"></div>
-            </div>
-          </div>
-        </td>
-        <td class="res-col-action" style="text-align: right;">
-          ${actionBtn}
-        </td>
-      </tr>
-    `;
+      <div class="usage-row" id="res-row-${escapeHtml(String(r.id))}" style="--tone:${(r.kind === 'database' ? dbTones[dbId] : tones[pId]) || 'var(--accent)'}" onclick="${open}">
+        <span class="usage-mark" role="img" aria-label="${escapeHtml(info.typeName)}" title="${escapeHtml(info.typeName)}">${info.isGame ? gameMarkHtml(info.game, 30) : icon(info.name, { size: 30 })}</span>
+        <div class="usage-name">
+          <button type="button" onclick="event.stopPropagation();${open}"><span class="status-dot ${live ? 'online' : pausing ? 'maintenance' : 'offline'}" role="img" aria-label="${status}" title="${status}"></span>${escapeHtml(r.name)}</button>
+          <p>${about}</p>
+        </div>
+        <p class="usage-port">${r.port ? `<span>Port ${r.port}</span>` : ''}${pid ? `<span>PID ${pid}</span>` : ''}</p>
+        ${meter('CPU', live ? `${(r.cpuPct || 0).toFixed(1)}%` : '–', live ? r.cpuPct || 0 : 0, 15, 40)}
+        ${meter('Memory', live ? r.memoryFormatted || '0 MB' : '–', live ? r.memoryPct || 0 : 0, 15, 30)}
+        ${meter('Disk', r.diskFormatted || '0 MB', r.diskPct || 0, 5, 20)}
+      </div>`;
   }).join(''));
 }
 
@@ -672,18 +543,39 @@ function filterResourceBreakdown(filter) {
     btn.classList.toggle('active', btn.getAttribute('data-res-filter') === filter);
   });
   renderResourceBreakdown();
-  animateTableRowsStagger(document.getElementById('resource-breakdown-table'));
-};
+  staggerElements(document.querySelectorAll('#home-usage-list .usage-row'), { y: 8 });
+}
+
+/**
+ * The server sorts by memory. Apps that use about the same would swap places every few seconds, so
+ * the order on screen only changes when one clearly uses more than the one above it.
+ */
+let shownOrder = [];
+function steadyOrder(list) {
+  const rank = new Map(shownOrder.map((id, i) => [id, i]));
+  const group = (r) => (r.status === 'running' ? 0 : 1);
+  const mem = (r) => Number(r.memoryBytes || 0);
+  const out = [...list].sort((a, b) => group(a) - group(b) || (rank.get(a.id) ?? 1e6) - (rank.get(b.id) ?? 1e6) || mem(b) - mem(a));
+  for (let pass = 0; pass < out.length; pass += 1) {
+    let moved = false;
+    for (let i = 1; i < out.length; i += 1) {
+      if (group(out[i]) === group(out[i - 1]) && mem(out[i]) > mem(out[i - 1]) * 1.25 + 5e6) {
+        [out[i - 1], out[i]] = [out[i], out[i - 1]];
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  shownOrder = out.map((r) => r.id);
+  return out;
+}
 
 async function loadOverview() {
   try {
     const scopeParam = getEffectiveOverviewNodeParam();
-    if (_ovNetState.lastScopeParam && _ovNetState.lastScopeParam !== scopeParam) {
-      resetOverviewNetGraph();
-    }
-    _ovNetState.lastScopeParam = scopeParam;
     const nodeParam = encodeURIComponent(scopeParam);
     const data = await api(`/api/overview?nodeId=${nodeParam}`);
+    if (Array.isArray(data.resources)) data.resources = steadyOrder(data.resources);
     state.overview = data;
     if (Array.isArray(data.projects)) {
       state.projects = data.projects.map((x) => x.project);
@@ -698,17 +590,21 @@ async function loadOverview() {
     const m = data.monitor || {};
     let webCount = 0;
     let svcCount = 0;
+    let gameCount = 0;
     const dataProjects = Array.isArray(data.projects) ? data.projects : [];
     for (let i = 0; i < dataProjects.length; i++) {
       const p = dataProjects[i]?.project;
       if (!p) continue;
-      if (p.project_kind === 'service') svcCount++;
+      // Game servers are stored as `game:<id>` (see isGameServer), counted apart from services.
+      if (isGameServer(p)) gameCount++;
+      else if (p.project_kind === 'service') svcCount++;
       else webCount++;
     }
 
-    // Keep navigation sidebar counts updated immediately without extra network calls
+    // Keep the menu's counts updated immediately without extra network calls
     setElText(els.badgeWeb, String(webCount));
     setElText(els.badgeSvc, String(svcCount));
+    setElText(els.badgeGames, String(gameCount));
     if (els.badgeDb) {
       let dbCountFromResources = 0;
       if (Array.isArray(data.resources)) {
@@ -720,11 +616,25 @@ async function loadOverview() {
       setElText(els.badgeDb, String(Math.max(dbCountFromResources, dbCountFromState)));
     }
 
-    if (data.network) {
+    // The answer carries one server's network: this one's only when it is the one on screen.
+    const shownNode = netNodeId();
+    const answered = getEffectiveOverviewNodeId() || (data.nodes || []).find((n) => n.isLocal)?.id;
+    if (_ovNetState.lastScopeParam !== String(shownNode ?? 'all')) {
+      resetOverviewNetGraph();
+      _ovNetState.lastScopeParam = String(shownNode ?? 'all');
+    }
+    if (data.network && (shownNode === null || Number(answered) === shownNode)) {
       updateOverviewNetwork(data.network, { fromSnapshot: true });
     }
     ensureOverviewNetPoller();
 
+    // Another server than the panel's own was picked: its numbers come from the server list.
+    const other = shownNode !== null && Number(answered) !== shownNode && (data.nodes || []).find((n) => Number(n.id) === shownNode);
+    if (other) {
+      m.cpu = { pct: other.cpuPct || 0, cores: other.cpuCores || 1 };
+      m.memory = { pct: other.memPct || 0, used: other.memUsed || 0, total: other.memTotal || 0 };
+      m.disk = { pct: other.diskPct || 0, free: other.diskFree || 0, total: other.diskTotal || 0 };
+    }
     const cpuPct = m.cpu?.pct || 0;
     const cpuCores = m.cpu?.cores || 1;
     animateNumberValue('stat-cpu-pct', cpuPct, (v) => `${Math.round(v)}%`);
@@ -734,10 +644,7 @@ async function loadOverview() {
       if (cpuBar.className !== nextCls) cpuBar.className = nextCls;
       animateProgressBar(cpuBar, cpuPct);
     }
-    const cpuMetaLabel = data.nodeLabel
-      ? `${data.nodeLabel} • ${cpuCores} Core${cpuCores === 1 ? '' : 's'} (${cpuPct}% total)`
-      : `${cpuCores} Core${cpuCores === 1 ? '' : 's'} (${cpuPct}% total)`;
-    setElText(els.cpuMeta, cpuMetaLabel);
+    setElText(els.cpuMeta, `${cpuCores} core${cpuCores === 1 ? '' : 's'}`);
 
     const memPct = m.memory?.pct || 0;
     const usedMb = ((m.memory?.used || 0) / 1048576).toFixed(0);
@@ -749,7 +656,7 @@ async function loadOverview() {
       if (memBar.className !== nextCls) memBar.className = nextCls;
       animateProgressBar(memBar, memPct);
     }
-    setElText(els.memMeta, `${usedMb} MB / ${totalMb} MB`);
+    setElText(els.memMeta, `${usedMb} of ${totalMb} MB`);
 
     if (m.disk) {
       const diskPct = Math.min(100, Math.max(0, Number(m.disk.pct) || 0));
@@ -762,39 +669,36 @@ async function loadOverview() {
         if (diskBar.className !== nextCls) diskBar.className = nextCls;
         animateProgressBar(diskBar, diskPct);
       }
-      setText('stat-disk-meta', `${totalGb} GB total (${diskPct}% used)`);
+      setText('stat-disk-meta', `of ${totalGb} GB, ${diskPct}% used`);
     }
 
     // Active resource summary bar
     const sum = data.summary || {};
-    setElText(els.resPanelUsage, `${sum.panelMemoryFormatted || '--'} • ${(sum.panelCpu || 0).toFixed(1)}% CPU`);
-    setElText(els.resWorkloadsUsage, `${sum.totalManagedMemoryFormatted || '--'} • ${(sum.totalManagedCpu || 0).toFixed(1)}% CPU`);
-    setElText(els.resSystemUsage, `${sum.systemOverheadMemoryFormatted || '--'} • ${(sum.systemOverheadCpu || 0).toFixed(1)}% CPU`);
+    setElText(els.resPanelUsage, `${sum.panelMemoryFormatted || '--'} · ${(sum.panelCpu || 0).toFixed(1)}% CPU`);
+    setElText(els.resWorkloadsUsage, `${sum.totalManagedMemoryFormatted || '--'} · ${(sum.totalManagedCpu || 0).toFixed(1)}% CPU`);
+    setElText(els.resSystemUsage, `${sum.systemOverheadMemoryFormatted || '--'} · ${(sum.systemOverheadCpu || 0).toFixed(1)}% CPU`);
     if (els.resFreeMem) {
       const totalMbInt = Math.round((m.memory?.total || 0) / 1048576);
       const usedMbInt = Math.round((m.memory?.used || 0) / 1048576);
       const availMb = Math.max(0, totalMbInt - usedMbInt);
       setElText(els.resFreeMem, `${availMb} MB available`);
     }
-    setElText(els.resCountBadge, `${sum.runningWorkloadsCount || 0} / ${sum.totalWorkloadsCount || 0} Running`);
+    setElText(els.resCountBadge, `${sum.runningWorkloadsCount || 0} of ${sum.totalWorkloadsCount || 0} running`);
 
     // Render per-VPS separate capacity comparison cards or single-VPS inspect view
     renderInspectNodeTopbar(data.nodes);
+    renderHome();
     // The view itself fades in on navigation (animateViewEnter). Only rows that appear for the
     // first time (table still showing its placeholder) get their own entrance; re-animating rows
     // that are already on screen made the Overview look like it loaded twice.
-    const resTbody = document.getElementById('resource-breakdown-table');
-    const hadRows = Boolean(resTbody?.querySelector('tr:not(:has(td[colspan]))'));
+    const hadRows = Boolean(document.querySelector('#home-usage-list .usage-row'));
     renderResourceBreakdown(data.resources);
     if (consumePendingViewStagger('overview') && !hadRows) {
-      animateTableRowsStagger(resTbody);
-    }
-    if (typeof window.updateBreadcrumbs === 'function') {
-      window.updateBreadcrumbs();
+      staggerElements(document.querySelectorAll('#home-usage-list .usage-row'), { y: 8 });
     }
 
     // Keep service pipelines synchronized with live telemetry & deployments
-    if (state.currentView === 'services') {
+    if (state.currentView === 'services' || state.currentView === 'games') {
       (state.projects || []).filter((p) => p.project_kind === 'service').forEach((p) => {
         if (typeof syncServiceCardPipeline === 'function') syncServiceCardPipeline(p);
       });
@@ -813,14 +717,14 @@ async function loadOverview() {
       setElText(els.actName, active.project.name);
       const kindRaw = active.active.kind || 'deploy';
       setElText(els.actKind, kindRaw.charAt(0).toUpperCase() + kindRaw.slice(1).toLowerCase());
-      renderPipelineStages('overview-pipeline-track', active.active.stage, active.active.status, active.active.id);
+      renderPipelineStages('overview-pipeline-track', active.active.stage, active.active.status, active.active.id, undefined, `project:${active.project.id}`);
     } else if (pOverview && pOverview.isLooping && pOverview.currentProgress < 6.95) {
       if (actBox) {
         if (actBox.style.display !== 'block') actBox.style.display = 'block';
         if (wasActBoxHidden) animateSectionShow(actBox);
       }
       setElText(els.actKind, 'Deployed');
-      renderPipelineStages('overview-pipeline-track', 'health_checking', 'success', pOverview.lastDeploymentId);
+      renderPipelineStages('overview-pipeline-track', 'health_checking', 'success', pOverview.lastDeploymentId, undefined, pOverview.owner);
     } else if (actBox && actBox.style.display !== 'none') {
       actBox.style.display = 'none';
     }
@@ -833,7 +737,6 @@ async function loadOverview() {
 
 
 window.loadOverview = loadOverview;
-window.renderResourceBreakdown = renderResourceBreakdown;
 window.filterResourceBreakdown = filterResourceBreakdown;
 window.stopOverviewNetPoller = stopOverviewNetPoller;
 window.resetOverviewNetGraph = resetOverviewNetGraph;

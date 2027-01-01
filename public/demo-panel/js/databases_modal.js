@@ -7,6 +7,7 @@ import { state, showPromptDialog, copyTextToClipboard, setBtnLoading } from './s
 import { readLimitFields, resetLimitFields } from './limits_fields.js';
 import { api, toast } from './api.js';
 import { engineMeta } from './db_engines.js';
+import { refreshSuggestedPort, resetPortField } from './create_form.js';
 
 export function openCreateDatabaseModal() {
   const modal = document.getElementById('modal-create-database');
@@ -36,6 +37,7 @@ export function openCreateDatabaseModal() {
   const ipsEl = document.getElementById('db-create-allowed-ips');
   if (ipsEl) ipsEl.value = '';
   toggleDatabaseAccessIpFields('db-create-access-mode', 'db-create-allowed-ips-wrap');
+  resetPortField('db-create-port');
   applyCreateDatabaseEngine();
 
   modal.classList.add('active');
@@ -51,9 +53,9 @@ document.querySelectorAll('#db-engine-buttons .preset-chip').forEach((chip) => {
 
 const ENGINE_HINTS = {
   postgres: '',
-  mysql: 'Runs the MySQL-compatible server installed on this node: MariaDB or MySQL 5.7 (MySQL 8 is not supported).',
-  mariadb: 'Runs the MariaDB server installed on this node. Also works for apps that expect MySQL.',
-  redis: 'Runs the Redis (or Valkey) server installed on this node. Needs version 6 or newer.',
+  mysql: 'Runs the MySQL-compatible server installed on this server: MariaDB or MySQL 5.7 (MySQL 8 is not supported).',
+  mariadb: 'Runs the MariaDB server installed on this server. Also works for apps that expect MySQL.',
+  redis: 'Runs the Redis (or Valkey) server installed on this server. Needs version 6 or newer.',
 };
 
 // Shows only the fields that make sense for the chosen engine and fills in its defaults.
@@ -94,12 +96,7 @@ export function applyCreateDatabaseEngine() {
   const superLabel = document.getElementById('db-create-superuser-label');
   if (superLabel && engine.superLabel) superLabel.textContent = engine.superLabel;
 
-  const portInput = document.getElementById('db-create-port');
-  if (portInput) {
-    const getPort = window.getNextAvailablePort || ((p) => p);
-    portInput.value = getPort(engine.port);
-    void window.refreshSuggestedPort?.('db-create-port', null, engine.port);
-  }
+  void refreshSuggestedPort('db-create-port', null, engine.port);
 }
 
 // Suggest a database name from the display name until the user types their own.
@@ -371,7 +368,6 @@ window.openCreateDatabaseModal = openCreateDatabaseModal;
 window.generateRandomDbPassword = generateRandomDbPassword;
 window.togglePasswordVisibility = togglePasswordVisibility;
 window.toggleDatabaseAccessIpFields = toggleDatabaseAccessIpFields;
-window.applyCreateDatabaseEngine = applyCreateDatabaseEngine;
 window.handleCreateDatabaseSubmit = handleCreateDatabaseSubmit;
 window.showDatabaseDetails = showDatabaseDetails;
 window.deleteDatabase = deleteDatabase;

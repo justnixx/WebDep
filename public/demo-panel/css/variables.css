@@ -9,80 +9,116 @@
 
 :root {
   color-scheme: dark;
-  --bg-canvas: #0b101d;
-  --bg-sidebar: #070b14;
-  --bg-header: #0b101d;
-  --bg-card: #111829;
-  --bg-card-hover: #182136;
-  --bg-card-elevated: #182136;
-  --bg-alt: #0b101d;
-  --bg-input: #070b14;
-  --bg-terminal: #070b14;
+  --bg-canvas: #0e0f12;
+  --bg-header: #0e0f12;
+  --bg-card: #16181c;
+  --bg-card-hover: #1e2025;
+  --bg-card-elevated: #1b1d21;
+  --bg-alt: #121317;
+  --bg-input: #1b1d21;
+  --bg-terminal: #0b0c0e;
 
-  --border-subtle: rgba(238, 241, 247, 0.08);
-  --border-color: rgba(238, 241, 247, 0.08);
-  --border-medium: rgba(238, 241, 247, 0.14);
-  --border-focus: #4f8ef7;
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-color: rgba(255, 255, 255, 0.075);
+  --border-medium: rgba(255, 255, 255, 0.15);
 
-  --accent: #4f8ef7;
-  --accent-light: #82b8ff;
-  --accent-hover: #3b7be8;
-  --accent-glow: rgba(79, 142, 247, 0.16);
-  --accent-border: rgba(79, 142, 247, 0.30);
-  --accent-selection: rgba(79, 142, 247, 0.32);
+  --accent: #45b8e0;
+  --accent-light: #7fd0ec;
+  --accent-glow: rgba(69, 184, 224, 0.14);
+  --accent-border: rgba(69, 184, 224, 0.34);
+  --accent-selection: rgba(69, 184, 224, 0.32);
 
-  --ink-1: rgba(238, 241, 247, 0.02);
-  --ink-2: rgba(238, 241, 247, 0.04);
-  --ink-3: rgba(238, 241, 247, 0.06);
-  --ink-4: rgba(238, 241, 247, 0.08);
-  --ink-hover: rgba(238, 241, 247, 0.22);
-  --ink-scroll: rgba(238, 241, 247, 0.14);
+  --ink-1: rgba(255, 255, 255, 0.02);
+  --ink-2: rgba(255, 255, 255, 0.04);
+  --ink-3: rgba(255, 255, 255, 0.06);
+  --ink-4: rgba(255, 255, 255, 0.08);
+  --ink-hover: rgba(255, 255, 255, 0.24);
+  --ink-scroll: rgba(255, 255, 255, 0.14);
   --btn-primary-hover: #ffffff;
   --btn-secondary-hover-text: #ffffff;
-  --scrim-backdrop: rgba(4, 7, 14, 0.74);
-  --scrim-surface: rgba(7, 11, 20, 0.92);
-  --autofill-bg: #0c1426;
+  --scrim-backdrop: rgba(6, 7, 10, 0.62);
+  --scrim-surface: rgba(11, 12, 14, 0.92);
+  --autofill-bg: #1b1d21;
 
-  --success: #4cc38a;
-  --success-light: #4cc38a;
-  --success-bg: rgba(76, 195, 138, 0.10);
-  --success-border: rgba(76, 195, 138, 0.25);
+  --success: #3fce72;
+  --success-light: #4fd480;
+  --success-bg: rgba(63, 206, 114, 0.12);
+  --success-border: rgba(63, 206, 114, 0.32);
 
-  --warning: #d99b26;
-  --warning-light: #e5a93b;
-  --warning-bg: rgba(217, 155, 38, 0.10);
-  --warning-border: rgba(217, 155, 38, 0.25);
+  --warning: #f2b04a;
+  --warning-light: #f2b04a;
+  --warning-bg: rgba(242, 176, 74, 0.13);
+  --warning-border: rgba(242, 176, 74, 0.34);
 
-  --danger: #f05d62;
+  --danger: #ff6b6b;
   --danger-fill: #c8353b;
-  --danger-light: #f05d62;
-  --danger-bg: rgba(240, 93, 98, 0.10);
-  --danger-border: rgba(240, 93, 98, 0.28);
+  --danger-light: #ff7b7b;
+  --danger-bg: rgba(255, 107, 107, 0.12);
+  --danger-border: rgba(255, 107, 107, 0.34);
 
-  --info: #4f8ef7;
-  --info-bg: rgba(79, 142, 247, 0.10);
+  --info: #5b9bff;
+  --info-bg: rgba(91, 155, 255, 0.12);
 
-  --text-main: #eef1f7;
-  --text-normal: #a3adc2;
-  --text-muted: #a3adc2;
-  --text-dim: #828ca3;
-  --text-inverse: #070b14;
+  --text-main: #eceae7;
+  --text-normal: #c9ccd3;
+  --text-muted: #a1a2a7;
+  --text-dim: #8d8f95;
+  --text-inverse: #16181c;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+  --font-display: "Bebas Neue", Impact, "Arial Narrow", sans-serif;
+  --font-menu: "Saira", "Inter", sans-serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
 
-  --radius-xs: 4px;
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-xs: 6px;
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 20px;
   --radius-full: 9999px;
 
-  --sidebar-w: 240px;
-  --header-h: 56px;
+  --header-h: 72px;
+  --page-w: 1280px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --transition-fast: 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   --transition-base: 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Colour strength, 0 to 1: set per browser on the Theme page and in My Account (js/tones.js). */
+  --colour: 0.6;
+  --tone: var(--accent);
+}
+
+/* The theme's own colours, remembered here so that <body> can show them softer. */
+html {
+  --full-accent: var(--accent);
+  --full-accent-light: var(--accent-light);
+  --full-success: var(--success);
+  --full-warning: var(--warning);
+  --full-danger: var(--danger);
+  --full-info: var(--info);
+  --full-grey: var(--text-muted);
+  --keep: calc(45% + 55% * var(--colour));
+}
+body {
+  --accent: color-mix(in oklab, var(--full-accent) var(--keep), var(--full-grey));
+  --accent-light: color-mix(in oklab, var(--full-accent-light) var(--keep), var(--full-grey));
+  --accent-glow: color-mix(in srgb, var(--full-accent) calc(5% + 9% * var(--colour)), transparent);
+  --accent-border: color-mix(in srgb, var(--full-accent) calc(16% + 18% * var(--colour)), transparent);
+  --success: color-mix(in oklab, var(--full-success) var(--keep), var(--full-grey));
+  --success-light: var(--success);
+  --success-bg: color-mix(in srgb, var(--full-success) calc(5% + 7% * var(--colour)), transparent);
+  --success-border: color-mix(in srgb, var(--full-success) calc(14% + 20% * var(--colour)), transparent);
+  --warning: color-mix(in oklab, var(--full-warning) var(--keep), var(--full-grey));
+  --warning-light: var(--warning);
+  --warning-bg: color-mix(in srgb, var(--full-warning) calc(5% + 8% * var(--colour)), transparent);
+  --warning-border: color-mix(in srgb, var(--full-warning) calc(14% + 20% * var(--colour)), transparent);
+  /* Errors stay a little stronger than the rest: they have to be noticed. */
+  --danger: color-mix(in oklab, var(--full-danger) calc(62% + 38% * var(--colour)), var(--full-grey));
+  --danger-light: var(--danger);
+  --danger-bg: color-mix(in srgb, var(--full-danger) calc(6% + 6% * var(--colour)), transparent);
+  --danger-border: color-mix(in srgb, var(--full-danger) calc(18% + 16% * var(--colour)), transparent);
+  --info: color-mix(in oklab, var(--full-info) var(--keep), var(--full-grey));
+  --info-bg: color-mix(in srgb, var(--full-info) calc(5% + 7% * var(--colour)), transparent);
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -92,7 +128,8 @@ html, body {
   font-family: var(--font-sans);
   background: var(--bg-canvas);
   color: var(--text-main);
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 450;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -116,15 +153,4 @@ select {
 code { font-family: var(--font-mono); font-size: 12px; color: var(--text-normal); }
 
 a { color: var(--accent-light); }
-
-/* ---------- Layout ---------- */
-#app { display: flex; height: 100vh; height: 100dvh; width: 100%; max-width: 100vw; overflow: hidden; }
-
-.main-wrapper { flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative; min-width: 0; max-width: 100%; }
-
-.content-area { flex: 1; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; padding: 24px 32px 40px; position: relative; }
-
-.view-section { display: none; }
-.view-section.active { display: block; }
-
 

@@ -7,6 +7,30 @@ import { state, clientCache, inflightGets, persistCacheToSession, getCacheTtlMs,
 import { animateToastEnter, animateToastExit } from './motion_ui.js';
 
 
+let panelReachable = true;
+
+/** The header warns only while the panel does not answer. */
+function setPanelReachable(reachable) {
+  if (reachable === panelReachable) return;
+  panelReachable = reachable;
+  const text = document.getElementById('server-status-text');
+  if (text) text.textContent = reachable ? '' : 'Panel offline';
+}
+
+export const isPanelReachable = () => panelReachable;
+
+// The text to show for a failed request. Proxies such as Cloudflare answer in place of the panel,
+// with an object of their own, when a request runs longer than they allow.
+export function failureText(status, data, statusText = '') {
+  if (typeof data?.error === 'string' && data.error) return data.error;
+  if ([504, 522, 524].includes(status)) {
+    return 'The connection was cut because this took long. It may still be running on the server; check again in a few minutes.';
+  }
+  const text = [data, data?.error?.message, data?.message, data?.detail, data?.title, statusText]
+    .find((t) => typeof t === 'string' && t.trim());
+  return text || `The request failed (${status}).`;
+}
+
 async function networkFetch(path, options = {}) {
   const headers = {
     'Accept': 'application/json',
@@ -28,6 +52,7 @@ async function networkFetch(path, options = {}) {
   const timeoutId = setTimeout(() => controller.abort(), fetchOpts.timeoutMs || 15000);
 
   let res;
+  let data;
   try {
     res = await fetch(path, {
       credentials: 'same-origin',
@@ -35,9 +60,21 @@ async function networkFetch(path, options = {}) {
       ...fetchOpts,
       headers,
     });
+    // Read inside the time limit: an answer cut off halfway must not hold up later refreshes.
+    const isJson = (res.headers.get('content-type') || '').includes('application/json');
+    data = isJson ? await res.json() : await res.text();
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      setPanelReachable(false);
+      throw new Error('The panel cannot be reached. Check your connection or the server.');
+    }
+    throw new Error('The server took too long to answer. The change may still be running; reload in a moment.');
   } finally {
     clearTimeout(timeoutId);
   }
+
+  // A reverse proxy in front of a stopped panel answers in its place, without a message.
+  setPanelReachable(!([502, 503, 504].includes(res.status) && !data));
 
   if (
     res.status === 401
@@ -54,23 +91,24 @@ async function networkFetch(path, options = {}) {
     throw new Error('Session expired. Please log in again.');
   }
 
-  const contentType = res.headers.get('content-type') || '';
-  let data;
-  if (contentType.includes('application/json')) {
-    data = await res.json();
-  } else {
-    data = await res.text();
+  // The rule was turned on while this user was signed in: show the step instead of failing everywhere.
+  if (
+    res.status === 403
+    && ['password_change_required', 'two_factor_required'].includes(data?.code)
+    && document.body.classList.contains('auth-verified')
+  ) {
+    void window.initAuth?.();
   }
 
   if (!res.ok) {
-    let errorMsg = (typeof data === 'object' && data.error) ? data.error : (data || res.statusText);
+    let errorMsg = failureText(res.status, data, res.statusText);
     // Refusals caused by an app limit carry a tag; explain them in a dialog and show the clean text.
     const limit = /^\[app-limit:(\w+)\]\s*/.exec(errorMsg);
     if (limit) {
       errorMsg = errorMsg.slice(limit[0].length);
       void showLimitDialog(limit[1], errorMsg);
     }
-    throw new Error(errorMsg);
+    throw Object.assign(new Error(errorMsg), { status: res.status });
   }
 
   return data;
@@ -178,7 +216,6 @@ function prefetchDatabaseWorkspace(dbId) {
     }
   }, 10);
 }
-window.prefetchDatabaseWorkspace = prefetchDatabaseWorkspace;
 
 // ============================================================================
 // Toasts
@@ -198,9 +235,28 @@ export function toast(message, type = 'info', duration = 4000) {
 
 
 
-window.networkFetch = networkFetch;
 window.api = api;
-window.prefetchWebsiteWorkspace = prefetchWebsiteWorkspace;
 window.toast = toast;
+
+// For work that can take minutes. The panel answers with a task id when it is not done soon, so no
+// proxy cuts the request off, and the result is asked for until it is there.
+export async function apiLong(path, options = {}) {
+  let res = await api(path, options);
+  let lost = 0;
+  while (res?.taskId) {
+    try {
+      res = await api(`/api/tasks/${encodeURIComponent(res.taskId)}`, { noCache: true, timeoutMs: 40000 });
+      lost = 0;
+    } catch (err) {
+      // A failed task and a lost connection both end up here; only the second is worth another try.
+      if (err.status && ![502, 503, 504, 522, 524].includes(err.status)) throw err;
+      lost += 1;
+      if (lost > 10) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+  invalidateClientCache();
+  return res;
+}
 
 export { networkFetch, api, prefetchWebsiteWorkspace, prefetchDatabaseWorkspace };

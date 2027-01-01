@@ -4,7 +4,11 @@
  */
 
 import { icon } from './icons.js';
-import { state, escapeHtml, formatRelativeTime, setHtmlIfChanged, matchesNodeFilter, appNodeBadgeHtml } from './state.js';
+import { appStack } from './app_stack.js';
+import { accessFact, appCard, cardButton, emptyCard, fact, usageNumbers } from './app_cards.js';
+import { cardTones } from './tones.js';
+import { state, escapeHtml, formatRelativeTime, setHtmlIfChanged, matchesNodeFilter, getAppNodeLabel, isGameServer } from './state.js';
+import { gameForType, gameMarkHtml } from './games.js';
 import { loadProjects } from './websites.js';
 import { openWebsiteWorkspace } from './workspace.js';
 import { consumePendingViewStagger, staggerElements } from './motion_ui.js';
@@ -17,6 +21,13 @@ export async function loadServicesView() {
     await loadProjects();
   }
   renderServicesList();
+}
+
+export async function loadGamesView() {
+  if (typeof loadProjects === 'function') {
+    await loadProjects();
+  }
+  renderGamesList();
 }
 
 export function renderSingleServicePipeline(serviceId, currentStage, currentStatus, detailText = '') {
@@ -90,32 +101,63 @@ export function syncServiceCardPipeline(p) {
   }
 }
 
+/** The two card lists built from services: Services (daemons, bots, workers) and Games. */
+const SERVICE_LISTS = {
+  services: {
+    match: (p) => p.project_kind === 'service' && !isGameServer(p),
+    filterKey: 'serviceStatusFilter',
+    emptyTitle: 'No services yet',
+    emptySearch: 'No services match your search or filter.',
+    emptyHint: 'Add a bot, a worker or an API that runs all day.',
+    addCall: 'openAddServiceModal()',
+    addLabel: 'New service',
+  },
+  games: {
+    match: isGameServer,
+    filterKey: 'gameStatusFilter',
+    emptyTitle: 'No game servers yet',
+    emptySearch: 'No game servers match your search or filter.',
+    emptyHint: 'Pick a game from the catalog: Minecraft, Palworld, Valheim, Counter-Strike 2 and more.',
+    addCall: 'openAddGameModal()',
+    addLabel: 'New game server',
+  },
+};
+
 export function renderServicesList() {
-  const container = document.getElementById('services-cards-container') || document.getElementById('services-list');
+  renderServiceCards('services');
+}
+
+export function renderGamesList() {
+  renderServiceCards('games');
+}
+
+function renderServiceCards(list) {
+  const cfg = SERVICE_LISTS[list];
+  const container = document.getElementById(`${list}-cards-container`);
   if (!container) return;
 
   const allProjects = state.projects || [];
-  const services = allProjects.filter((p) => p.project_kind === 'service');
+  const services = allProjects.filter((p) => cfg.match(p));
 
-  if (!state.serviceStatusFilter) state.serviceStatusFilter = 'all';
+  if (!state[cfg.filterKey]) state[cfg.filterKey] = 'all';
 
   const countAll = services.length;
   const countRunning = services.filter((p) => p.app_status === 'running' || p.status?.running).length;
   const countStopped = countAll - countRunning;
 
-  const elAll = document.getElementById('services-filter-count-all');
-  const elRunning = document.getElementById('services-filter-count-running');
-  const elStopped = document.getElementById('services-filter-count-stopped');
+  const elAll = document.getElementById(`${list}-filter-count-all`);
+  const elRunning = document.getElementById(`${list}-filter-count-running`);
+  const elStopped = document.getElementById(`${list}-filter-count-stopped`);
   if (elAll) elAll.textContent = countAll;
   if (elRunning) elRunning.textContent = countRunning;
   if (elStopped) elStopped.textContent = countStopped;
 
-  document.querySelectorAll('#services-status-filters .pill').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-filter') === state.serviceStatusFilter);
+  document.querySelectorAll(`#${list}-status-filters .pill`).forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-filter') === state[cfg.filterKey]);
   });
 
-  const q = (document.getElementById('services-search-input')?.value || '').toLowerCase().trim();
-  const filter = state.serviceStatusFilter || 'all';
+  const q = (document.getElementById(`${list}-search-input`)?.value || '').toLowerCase().trim();
+  const filter = state[cfg.filterKey] || 'all';
 
   const filtered = services.filter((s) => {
     if (!matchesNodeFilter(s)) return false;
@@ -130,15 +172,12 @@ export function renderServicesList() {
   });
 
   if (!filtered.length) {
-    setHtmlIfChanged(container, `
-      <div style="grid-column: 1 / -1; text-align: center; padding: 48px; background: var(--bg-card); border-radius: var(--radius-lg); border: 1px dashed var(--border-medium);">
-        <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">No backend services found</p>
-        <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">
-          ${q ? 'No services match your search filter.' : 'Add your first service to deploy it directly to your VM.'}
-        </p>
-        ${window.canCreate('service') ? '<button class="btn btn-primary" onclick="openAddServiceModal()">Add New Service</button>' : ''}
-      </div>
-    `);
+    const searching = Boolean(services.length);
+    setHtmlIfChanged(container, emptyCard(
+      searching ? 'Nothing found' : cfg.emptyTitle,
+      searching ? cfg.emptySearch : cfg.emptyHint,
+      !searching && window.canCreate('service') ? `<button class="btn btn-primary" onclick="${cfg.addCall}">${cfg.addLabel}</button>` : '',
+    ));
     return;
   }
 
@@ -151,138 +190,74 @@ export function renderServicesList() {
   // Cards already on screen (return visit, background refresh) must not be faded in again:
   // the view itself fades in on navigation, and re-animating them looked like a second load.
   const hadCards = Boolean(container.querySelector('.project-card'));
+  const tones = cardTones(state.projects);
   setHtmlIfChanged(container, filtered.map((p) => {
+    const resItem = resByProjId.get(p.id);
     const isOnline = p.app_status === 'running' || p.status?.running;
     const isBuilding = p.deployStatus?.status === 'in_progress' || p.deployStatus?.status === 'building';
-    const statusText = isBuilding ? 'Building' : (isOnline ? 'Online' : 'Stopped');
-    const statusBadgeClass = isBuilding ? 'badge-warning' : (isOnline ? 'badge-success' : 'badge-danger');
-
-    const pt = (p.project_type || '').toLowerCase();
-    const sc = (p.start_cmd || '').toLowerCase();
-    let typeIconName = 'terminal';
-    let typeName = 'Backend Service';
-    let iconColor = 'var(--text-main)';
-
-    if (pt.includes('lavalink') || sc.includes('lavalink') || sc.includes('.jar') || sc.includes('java')) {
-      typeIconName = 'java';
-      typeName = 'Java Daemon';
-    } else if (pt.includes('python') || sc.includes('python') || sc.includes('.py')) {
-      typeIconName = 'python';
-      typeName = 'Python Daemon';
-    } else if (pt.includes('rust') || sc.includes('cargo') || sc.includes('.rs')) {
-      typeIconName = 'rust';
-      typeName = 'Rust Daemon';
-    } else if (pt.includes('go') || sc.includes('go run') || sc.includes('.go')) {
-      typeIconName = 'go';
-      typeName = 'Go Daemon';
-    } else if (pt.includes('node') || sc.includes('node') || sc.includes('npm') || sc.includes('yarn') || sc.includes('pnpm') || sc.includes('bun')) {
-      typeIconName = 'nodejs';
-      typeName = 'Node.js Daemon';
-    } else if (pt.includes('php') || sc.includes('php')) {
-      typeIconName = 'php';
-      typeName = 'PHP Daemon';
-    } else if (pt.includes('ruby') || sc.includes('ruby') || sc.includes('rails') || sc.includes('puma')) {
-      typeIconName = 'ruby';
-      typeName = 'Ruby Daemon';
-    } else if (pt.includes('docker') || sc.includes('docker')) {
-      typeIconName = 'docker';
-      typeName = 'Docker Container';
-    } else if (pt.includes('worker')) {
-      typeIconName = 'cpu';
-      typeName = 'Queue Worker';
-    }
-
-    const isLocal = !p.repo_url || p.repo_url === 'local' || pt.includes('lavalink');
-    const shaText = p.deployed_sha ? shortSha(p.deployed_sha) : (p.deployedSha ? shortSha(p.deployedSha) : (isLocal ? 'Manual' : 'Auto'));
-    const portText = p.port ? `Port ${p.port}` : '';
-    const accessText = p.access_mode === 'public' ? 'Public reverse proxy' : (p.access_mode === 'allowlist' || p.access_mode === 'allowed_ips' ? 'IP whitelist' : 'Localhost only');
-    const resItem = resByProjId.get(p.id);
-    const diskStr = p.diskFormatted || p.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted;
-    const uptimeText = isOnline && p.app_started_at ? formatRelativeTime(p.app_started_at) : '';
-    const pidVal = (isOnline && (p.app_pid || p.status?.pid || resItem?.pid)) ? (p.app_pid || p.status?.pid || resItem?.pid) : null;
-
-    const subTitle = typeName;
-
-    return `
-      <div class="project-card service-card" id="service-card-${p.id}" style="cursor: pointer;" onclick="openWebsiteWorkspace(${p.id}, 'deployments')">
-        <!-- Header -->
-        <div class="project-card-header" style="min-height: 40px; display: flex; justify-content: space-between; align-items: center;">
-          <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-            <div class="project-card-icon" style="color: ${iconColor};">
-              ${icon(typeIconName, { size: 28 })}
-            </div>
-            <div style="min-width: 0;">
-              <div class="project-info-title" style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                <span class="status-dot ${isOnline ? 'online' : 'offline'}"></span>
-                <span>${escapeHtml(p.name)}</span>
-              </div>
-              <div style="font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px;" title="${escapeHtml(subTitle)}">
-                ${escapeHtml(subTitle)}
-              </div>
-            </div>
-          </div>
-          <span class="badge ${statusBadgeClass}" style="flex-shrink: 0; font-size: 11px; font-weight: 500; padding: 2px 8px;">${statusText}</span>
-        </div>
-
-        <!-- Command Line -->
-        <div style="background: var(--bg-alt); padding: 6px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); font-size: 11.5px; font-family: var(--font-mono); margin: 2px 0 0 0; display: flex; justify-content: space-between; align-items: center; overflow: hidden; height: 34px; box-sizing: border-box;">
-          <span style="color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; overflow: hidden; max-width: 78%;" title="${escapeHtml(p.start_cmd || '')}">
-            $ ${escapeHtml(p.start_cmd || './start.sh')}
-          </span>
-          ${pidVal ? `<span class="badge badge-neutral" style="font-size: 9.5px; padding: 1px 6px; flex-shrink: 0;">PID ${pidVal}</span>` : ''}
-        </div>
-
-        <!-- Badges & Telemetry Row -->
-        <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 24px;">
-          ${appNodeBadgeHtml(p.node_id)}
-          <span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">
-            ${isLocal ? icon('folder', { size: 10 }) + ' ' + shaText : icon('git-branch', { size: 10 }) + ' ' + escapeHtml(shaText)}
-          </span>
-          ${portText ? `<span class="badge badge-neutral" style="font-size: 10px; font-family: var(--font-mono);">${portText}</span>` : ''}
-          <span class="badge badge-neutral" style="font-size: 10px;">${icon('lock', { size: 10 })} ${accessText}</span>
-          ${diskStr ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);" title="On-Disk Storage">${icon('hard-drive', { size: 10 })} ${diskStr}</span>` : ''}
-          ${uptimeText ? `<span class="badge badge-neutral" style="font-size: 10px; font-family: var(--font-mono);">${icon('clock', { size: 10 })} Started ${uptimeText}</span>` : ''}
-        </div>
-
-        <!-- Actions Footer -->
-        <div class="project-card-actions" onclick="event.stopPropagation()" style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 2px;">
-          <div style="display: flex; gap: 6px; align-items: center;">
-            ${hasPower('process', { projectId: p.id }) ? (isOnline
-        ? `<button class="btn btn-danger btn-sm" onclick="stopProject(${p.id})" style="padding: 4px 10px; font-size: 11.5px;">Stop</button>`
-        : `<button class="btn btn-success btn-sm" onclick="startProject(${p.id})" style="padding: 4px 10px; font-size: 11.5px;">Start</button>`
-      ) : ''}
-            ${hasAnyPower(['files', 'files_write'], { projectId: p.id }) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'files')" style="padding: 4px 10px; font-size: 11.5px;" title="Manage files">Files</button>` : ''}
-            ${hasPower('logs', { projectId: p.id }) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'logs')" style="padding: 4px 10px; font-size: 11.5px;" title="Live console logs">Logs</button>` : ''}
-            ${hasPower('services_manage', { projectId: p.id }) ? `
-              <button class="btn btn-secondary btn-sm" onclick="openEditServiceModal(${p.id})" style="padding: 4px 8px; font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center;" title="Settings">
-                ${icon('settings', { size: 12 })}
-              </button>
-            ` : ''}
-          </div>
-          <button class="btn btn-primary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'deployments')" style="padding: 4px 12px; font-size: 11.5px; font-weight: 500; white-space: nowrap; flex-shrink: 0;">
-            Manage &rarr;
-          </button>
-        </div>
-      </div>
-    `;
+    const isGame = isGameServer(p);
+    const game = isGame ? gameForType(p.project_type) : null;
+    const stack = isGame ? { name: game ? game.name : 'Game server' } : appStack(p);
+    const manual = !p.repo_url || p.repo_url === 'local' || (p.project_type || '').toLowerCase().includes('lavalink');
+    const sha = p.deployed_sha || p.deployedSha;
+    const disk = p.diskFormatted || p.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted;
+    const domains = (p.domains || []).filter(Boolean);
+    const scope = { projectId: p.id };
+    return appCard({
+      domId: `service-card-${p.id}`,
+      kind: isGame ? 'game' : 'service',
+      tone: tones[p.id],
+      open: `openWebsiteWorkspace(${p.id}, 'deployments')`,
+      mark: isGame ? gameMarkHtml(game, 34) : icon(stack.icon, { size: 28 }),
+      name: p.name,
+      sub: stack.name,
+      node: getAppNodeLabel(p.node_id),
+      lead: domains.length
+        ? `${icon('globe', { size: 15 })}<a href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(domains[0])}</a>${domains.length > 1 ? `<small>and ${domains.length - 1} more</small>` : ''}`
+        : `${icon('server', { size: 15 })}<span>Port ${p.port || '–'}</span>`,
+      dot: isBuilding ? 'building' : isOnline ? 'online' : 'offline',
+      status: isBuilding ? 'Building' : isOnline ? 'Online' : 'Stopped',
+      facts: [
+        manual
+          ? fact('folder', sha ? `Uploaded files · ${shortSha(sha)}` : 'Uploaded files', 'Files are uploaded in the Files tab')
+          : fact('git-branch', `${p.branch || 'main'}${sha ? ` · ${shortSha(sha)}` : ''}`, 'Branch and live commit'),
+        domains.length && p.port ? fact('', `Port ${p.port}`) : '',
+        accessFact(p.access_mode, p.allowed_ips),
+      ],
+      foot: isOnline ? (p.app_started_at ? `Started ${formatRelativeTime(p.app_started_at)}` : 'Running') : 'Not running',
+      numbers: usageNumbers(resItem, isOnline, disk),
+      actions: [
+        hasPower('logs', scope) && cardButton('terminal', isGame ? 'Console' : 'Logs', `openWebsiteWorkspace(${p.id}, 'logs')`),
+        hasAnyPower(['files', 'files_write'], scope) && cardButton('folder', 'Files', `openWebsiteWorkspace(${p.id}, 'files')`),
+        hasAnyPower(['access_manage'], scope) && cardButton('user', 'Access', `openWebsiteWorkspace(${p.id}, 'access')`),
+        hasPower('services_manage', scope) && cardButton('settings', 'Settings', `openWebsiteWorkspace(${p.id}, 'app-settings')`),
+        hasPower('process', scope) && (isOnline
+          ? cardButton('stop', 'Stop', `stopProject(${p.id})`, { tone: 'stop' })
+          : cardButton('start', 'Start', `startProject(${p.id})`, { tone: 'start' })),
+      ].filter(Boolean).join(''),
+    });
   }).join(''));
 
   filtered.forEach(syncServiceCardPipeline);
-  if (consumePendingViewStagger('services') && !hadCards) {
+  if (consumePendingViewStagger(list) && !hadCards) {
     staggerElements(container.querySelectorAll('.project-card'), { y: 12 });
   }
 }
 
-// Bind search and status filters
-document.getElementById('services-search-input')?.addEventListener('input', renderServicesList);
-document.querySelectorAll('#services-status-filters .pill').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    state.serviceStatusFilter = btn.getAttribute('data-filter') || 'all';
-    renderServicesList();
+// Bind search and status filters of both lists
+for (const list of Object.keys(SERVICE_LISTS)) {
+  document.getElementById(`${list}-search-input`)?.addEventListener('input', () => renderServiceCards(list));
+  document.querySelectorAll(`#${list}-status-filters .pill`).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state[SERVICE_LISTS[list].filterKey] = btn.getAttribute('data-filter') || 'all';
+      renderServiceCards(list);
+    });
   });
-});
+}
 
 window.loadServicesView = loadServicesView;
+window.loadGamesView = loadGamesView;
 window.renderServicesList = renderServicesList;
+window.renderGamesList = renderGamesList;
 window.renderSingleServicePipeline = renderSingleServicePipeline;
 window.syncServiceCardPipeline = syncServiceCardPipeline;

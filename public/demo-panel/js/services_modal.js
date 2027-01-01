@@ -3,10 +3,13 @@
  * Create/edit service dialogs, presets (Lavalink, Discord bots, Python/Node daemons), and GitHub repo binding.
  */
 
-import { state, escapeHtml, openModal, closeModal } from './state.js';
+import { state, escapeHtml, openModal, closeModal, isGameServer } from './state.js';
 import { readLimitFields, setLimitFieldsVisible, resetLimitFields } from './limits_fields.js';
 import { api, toast } from './api.js';
 import { initCredentialSelect, credentialForCreate, saveCredentialChoice, selectCredentialForRepo } from './git_connections.js';
+import { showGamePicker, hideGamePicker, suggestedPortBase, selectedGame } from './game_picker.js';
+import { gameTypeFor } from './games.js';
+import { fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort, noteDomainProblem } from './create_form.js';
 
 export function setServiceSourceMode(mode) {
   const hiddenInput = document.getElementById('service-source-mode');
@@ -26,24 +29,44 @@ export function setServiceSourceMode(mode) {
   const repoGroup = document.getElementById('service-repo-group');
   const branchGroup = document.getElementById('service-branch-group');
   const infoBox = document.getElementById('service-manual-info-box');
-  const gridRow = document.getElementById('service-name-branch-row');
 
   if (mode === 'manual') {
     if (repoGroup) repoGroup.style.display = 'none';
     if (branchGroup) branchGroup.style.display = 'none';
     if (infoBox) infoBox.style.display = 'block';
-    if (gridRow) gridRow.style.gridTemplateColumns = '1fr';
-    const repoInput = document.getElementById('service-repo');
-    if (repoInput) repoInput.value = '';
   } else {
-    if (repoGroup) repoGroup.style.display = 'block';
-    if (branchGroup) branchGroup.style.display = 'block';
+    if (repoGroup) repoGroup.style.display = 'flex';
+    if (branchGroup) branchGroup.style.display = 'flex';
     if (infoBox) infoBox.style.display = 'none';
-    if (gridRow) gridRow.style.gridTemplateColumns = '2fr 1fr';
+  }
+}
+
+const SUBTITLES = {
+  service: 'Runs all day and restarts by itself',
+  game: 'Pick a game. WebDep installs it for you.',
+};
+
+/**
+ * The dialog serves both services and game servers. Game mode hides everything that is about
+ * services (presets, Git source, domain) and keeps the generated commands behind a toggle.
+ */
+function setDialogMode(mode, { showCommands = false } = {}) {
+  const modal = document.getElementById('modal-service');
+  if (!modal) return;
+  modal.classList.toggle('is-game-mode', mode === 'game');
+  modal.classList.toggle('show-game-cmds', mode === 'game' && showCommands);
+  const sub = document.getElementById('modal-service-subtitle');
+  if (sub) sub.textContent = SUBTITLES[mode] || SUBTITLES.service;
+  const toggle = document.getElementById('service-game-cmds-toggle');
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', String(showCommands));
+    toggle.textContent = showCommands ? 'Hide install & start commands' : 'Show install & start commands';
   }
 }
 
 export function openAddServiceModal() {
+  document.getElementById('service-form')?.closest('.modal-container')?.classList.toggle('is-editing', false);
+  setDialogMode('service');
   const form = document.getElementById('service-form');
   if (form) form.reset();
   resetLimitFields('service');
@@ -51,9 +74,9 @@ export function openAddServiceModal() {
   const idEl = document.getElementById('service-form-id');
   if (idEl) idEl.value = '';
   const titleEl = document.getElementById('modal-service-title');
-  if (titleEl) titleEl.textContent = 'Add Backend Service';
+  if (titleEl) titleEl.textContent = 'New service';
   const saveBtn = document.getElementById('save-service-submit-btn');
-  if (saveBtn) saveBtn.textContent = 'Create Service';
+  if (saveBtn) saveBtn.textContent = 'Create service';
 
   const nameEl = document.getElementById('service-name');
   if (nameEl) nameEl.value = '';
@@ -63,19 +86,14 @@ export function openAddServiceModal() {
   if (dirEl) dirEl.value = '';
   const repoEl = document.getElementById('service-repo');
   if (repoEl) repoEl.value = '';
-  const branchEl = document.getElementById('service-branch');
-  if (branchEl) {
-    branchEl.value = 'main';
-    branchEl.dataset.touched = '';
-  }
+  resetBranchField('service');
   const instEl = document.getElementById('service-install-cmd');
   if (instEl) instEl.value = '';
+  document.getElementById('service-build-cmd').value = '';
   const startEl = document.getElementById('service-start-cmd');
   if (startEl) startEl.value = '';
 
-  const getPort = window.getNextAvailablePort || ((p) => p);
-  const portInput = document.getElementById('service-port');
-  if (portInput) portInput.value = getPort(8000);
+  resetPortField('service-port');
   const domainInput = document.getElementById('service-domain');
   if (domainInput) domainInput.value = '';
   const accessInput = document.getElementById('service-access-mode');
@@ -88,12 +106,33 @@ export function openAddServiceModal() {
   }
 
   applyServicePreset('lavalink');
-  if (window.populateTargetNodeSelect) {
-    window.populateTargetNodeSelect('service-node-id', 'service-node-group', null, false);
-  }
-  void window.refreshSuggestedPort?.('service-port', 'service-node-id', 8000);
+  Promise.resolve(window.populateTargetNodeSelect?.('service-node-id', 'service-node-group', null, false))
+    .catch((err) => console.warn('Could not load target nodes:', err))
+    .finally(() => void refreshSuggestedPort('service-port', 'service-node-id', suggestedPortBase()));
   void initCredentialSelect('service-git-credential');
   openModal('modal-service');
+}
+
+/** New Service dialog opened straight on the game catalog (Games page). */
+export function openAddGameModal() {
+  document.getElementById('service-form')?.closest('.modal-container')?.classList.toggle('is-editing', false);
+  openAddServiceModal();
+  setDialogMode('game');
+  setServiceSourceMode('manual');
+  applyServicePreset('game');
+  const titleEl = document.getElementById('modal-service-title');
+  if (titleEl) titleEl.textContent = 'New game server';
+  const saveBtn = document.getElementById('save-service-submit-btn');
+  if (saveBtn) saveBtn.textContent = 'Create game server';
+}
+
+/** Names the presets fill in; any other name was typed and stays. */
+const PRESET_NAMES = ['', 'Lavalink', 'Node.js Service', 'Python Service', 'Queue Worker'];
+
+function fillPresetName(nameInput, name) {
+  if (!nameInput || !PRESET_NAMES.includes(nameInput.value)) return;
+  nameInput.value = name;
+  nameInput.dispatchEvent(new Event('input'));
 }
 
 export function applyServicePreset(preset) {
@@ -107,54 +146,42 @@ export function applyServicePreset(preset) {
   const nameInput = document.getElementById('service-name');
   const installInput = document.getElementById('service-install-cmd');
   const startInput = document.getElementById('service-start-cmd');
-  const portInput = document.getElementById('service-port');
-  const isEditing = Boolean(document.getElementById('service-form-id')?.value);
-  const currentPort = portInput ? portInput.value : '';
-  const getPort = window.getNextAvailablePort || ((p) => p);
+
+  if (preset === 'game') {
+    showGamePicker();
+    return;
+  }
+  // A name the game catalog filled in goes with the game.
+  if (nameInput && selectedGame() && nameInput.value === selectedGame().name) nameInput.value = '';
+  hideGamePicker();
 
   switch (preset) {
     case 'lavalink':
       setServiceSourceMode('manual');
-      if (nameInput) {
-        nameInput.value = 'Lavalink';
-        nameInput.dispatchEvent(new Event('input'));
-      }
+      fillPresetName(nameInput, 'Lavalink');
       if (installInput) installInput.value = '';
       if (startInput) startInput.value = 'java -jar Lavalink.jar';
-      if (portInput) portInput.value = (isEditing && currentPort) ? currentPort : getPort(1112);
       break;
     case 'node-service':
     case 'discord-node':
       setServiceSourceMode('git');
-      if (nameInput) {
-        nameInput.value = 'Node.js Service';
-        nameInput.dispatchEvent(new Event('input'));
-      }
+      fillPresetName(nameInput, 'Node.js Service');
       if (installInput) installInput.value = 'npm ci';
       if (startInput) startInput.value = 'node index.js';
-      if (portInput) portInput.value = (isEditing && currentPort) ? currentPort : getPort(8000);
       break;
     case 'python-service':
     case 'discord-py':
     case 'telegram-py':
       setServiceSourceMode('git');
-      if (nameInput) {
-        nameInput.value = 'Python Service';
-        nameInput.dispatchEvent(new Event('input'));
-      }
+      fillPresetName(nameInput, 'Python Service');
       if (installInput) installInput.value = 'pip install -r requirements.txt --break-system-packages --ignore-installed';
       if (startInput) startInput.value = 'python3 -u main.py';
-      if (portInput) portInput.value = (isEditing && currentPort) ? currentPort : getPort(8000);
       break;
     case 'worker-py':
       setServiceSourceMode('manual');
-      if (nameInput) {
-        nameInput.value = 'Queue Worker';
-        nameInput.dispatchEvent(new Event('input'));
-      }
+      fillPresetName(nameInput, 'Queue Worker');
       if (installInput) installInput.value = 'pip install -r requirements.txt --break-system-packages --ignore-installed';
       if (startInput) startInput.value = 'python3 -u worker.py';
-      if (portInput) portInput.value = (isEditing && currentPort) ? currentPort : getPort(8000);
       break;
     case 'custom':
       if (nameInput && ['Lavalink', 'Node.js Service', 'Python Service', 'Queue Worker'].includes(nameInput.value)) {
@@ -163,44 +190,51 @@ export function applyServicePreset(preset) {
       }
       if (installInput) installInput.value = '';
       if (startInput) startInput.value = '';
-      if (portInput) portInput.value = (isEditing && currentPort) ? currentPort : getPort(8000);
       break;
   }
 }
 
 export function openEditServiceModal(id) {
+  document.getElementById('service-form')?.closest('.modal-container')?.classList.toggle('is-editing', true);
   const p = state.projects.find((x) => x.id === id);
   if (!p) return;
   setLimitFieldsVisible('service', false);
+  hideGamePicker();
+  // Game servers are stored as `game:<id>` (see isGameServer).
+  const isGame = isGameServer(p);
+  // Editing a game server: its commands are what there is to edit, so show them.
+  setDialogMode(isGame ? 'game' : 'service', { showCommands: isGame });
 
   const idEl = document.getElementById('service-form-id');
   if (idEl) idEl.value = p.id;
   const titleEl = document.getElementById('modal-service-title');
-  if (titleEl) titleEl.textContent = 'Edit Backend Service';
+  if (titleEl) titleEl.textContent = isGame ? 'Game server settings' : 'Service settings';
   const saveBtn = document.getElementById('save-service-submit-btn');
-  if (saveBtn) saveBtn.textContent = 'Update Service';
+  if (saveBtn) saveBtn.textContent = 'Save';
 
   const nameEl = document.getElementById('service-name');
   if (nameEl) nameEl.value = p.name || '';
   const slugEl = document.getElementById('service-slug');
   if (slugEl) slugEl.value = p.slug || '';
-  const branchEl = document.getElementById('service-branch');
-  if (branchEl) branchEl.value = p.branch || 'main';
+  resetBranchField('service', p.branch || 'main');
   const repoEl = document.getElementById('service-repo');
   if (repoEl) repoEl.value = p.repo_url === 'local' ? '' : (p.repo_url || '');
   const dirEl = document.getElementById('service-deploy-dir');
   if (dirEl) dirEl.value = p.deploy_dir || '';
   const instEl = document.getElementById('service-install-cmd');
   if (instEl) instEl.value = p.install_cmd || '';
+  document.getElementById('service-build-cmd').value = p.build_cmd || '';
   const startEl = document.getElementById('service-start-cmd');
   if (startEl) startEl.value = p.start_cmd || '';
+
+  const autoDeploy = document.getElementById('service-auto-deploy');
+  if (autoDeploy) autoDeploy.checked = Boolean(p.auto_deploy);
 
   const isLocal = !p.repo_url || p.repo_url === 'local';
   setServiceSourceMode(isLocal ? 'manual' : 'git');
 
-  const getPort = window.getNextAvailablePort || ((prt) => prt);
   const portInput = document.getElementById('service-port');
-  if (portInput) portInput.value = p.port || getPort(8000);
+  if (portInput) portInput.value = p.port || '';
   const domainInput = document.getElementById('service-domain');
   if (domainInput) domainInput.value = (p.domains && p.domains[0]) || '';
   const accessInput = document.getElementById('service-access-mode');
@@ -228,7 +262,9 @@ export function openEditServiceModal(id) {
 document.querySelectorAll('#service-preset-buttons .preset-chip').forEach((chip) => {
   chip.addEventListener('click', () => {
     const preset = chip.getAttribute('data-service-preset');
-    if (preset) applyServicePreset(preset);
+    if (!preset) return;
+    applyServicePreset(preset);
+    if (!document.getElementById('service-form-id')?.value) void refreshSuggestedPort('service-port', 'service-node-id', suggestedPortBase());
   });
 });
 
@@ -267,6 +303,7 @@ document.getElementById('service-browse-github-repos-btn')?.addEventListener('cl
           selectCredentialForRepo('service-git-credential', selected.credential_id);
           const brEl = document.getElementById('service-branch');
           if (brEl && brEl.dataset.touched !== '1') brEl.value = selected.default_branch || 'main';
+          void lookUpBranches('service');
           const nameEl = document.getElementById('service-name');
           if (nameEl && !nameEl.value) {
             const shortName = selected.full_name.split('/')[1] || selected.full_name;
@@ -279,10 +316,6 @@ document.getElementById('service-browse-github-repos-btn')?.addEventListener('cl
   } catch (err) {
     toast(`Could not load repos: ${err.message}`, 'warning');
   }
-});
-
-document.getElementById('service-branch')?.addEventListener('input', (ev) => {
-  ev.target.dataset.touched = '1';
 });
 
 document.getElementById('save-service-submit-btn')?.addEventListener('click', async (e) => {
@@ -307,7 +340,12 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
 
   let projectType = 'custom';
   const scLower = startCmd.toLowerCase();
-  if (scLower.includes('lavalink') || scLower.includes('.jar')) {
+  // Game mode covers creating from the catalog and editing an existing game server: both stay games.
+  if (document.getElementById('modal-service')?.classList.contains('is-game-mode')) {
+    // `game:<catalog id>` remembers which game it is (icon, name); editing keeps the stored type.
+    const existing = id ? state.projects.find((x) => String(x.id) === String(id))?.project_type : '';
+    projectType = existing?.startsWith('game') ? existing : (selectedGame() ? gameTypeFor(selectedGame()) : 'game');
+  } else if (scLower.includes('lavalink') || scLower.includes('.jar')) {
     projectType = 'lavalink';
   } else if (scLower.includes('python') || scLower.includes('.py')) {
     projectType = 'python';
@@ -319,16 +357,16 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
   const repoVal = document.getElementById('service-repo')?.value.trim() || '';
   const isManual = sourceMode === 'manual' || !repoVal;
 
-  const getPort = window.getNextAvailablePort || ((p) => p);
   const portVal = document.getElementById('service-port')?.value.trim();
   const domainVal = document.getElementById('service-domain')?.value.trim();
   const accessMode = document.getElementById('service-access-mode')?.value || 'local';
   const allowedIps = document.getElementById('service-allowed-ips')?.value.trim() || '';
   const selectedNodeVal = document.getElementById('service-node-id')?.value;
 
-  const svcPort = portVal ? Number(portVal) : await window.fetchSuggestedPort?.(Number(selectedNodeVal || 0), 8000);
+  const svcPort = portVal ? Number(portVal) : await fetchSuggestedPort(Number(selectedNodeVal || 0), 8000);
   if (!svcPort) return;
 
+  const saved = id ? state.projects.find((x) => x.id === Number(id)) : null;
   const payload = {
     name,
     slug,
@@ -339,19 +377,20 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
     deploy_method: 'managed',
     deploy_dir: document.getElementById('service-deploy-dir')?.value.trim() || `./data/services/${slug}`,
     install_cmd: document.getElementById('service-install-cmd')?.value.trim() || '',
-    build_cmd: '',
+    build_cmd: document.getElementById('service-build-cmd').value.trim(),
     start_cmd: startCmd,
-    health_url: '',
     port: svcPort,
-    domains: domainVal ? [domainVal] : [],
+    // The form has room for one domain: the others of a service with several are kept.
+    domains: [...new Set([domainVal, ...(saved?.domains || []).slice(1)].filter(Boolean))],
     access_mode: accessMode,
     allowed_ips: allowedIps,
-    auto_deploy: false,
+    auto_deploy: !isManual && Boolean(document.getElementById('service-auto-deploy')?.checked),
   };
   if (!id && selectedNodeVal) {
     payload.node_id = Number(selectedNodeVal);
   }
   if (!id) {
+    payload.health_url = '';
     payload.git_credential_id = isManual ? null : credentialForCreate('service-git-credential');
     const l = readLimitFields('service');
     Object.assign(payload, { cpu_limit: l.cpu, memory_limit_mb: l.memoryMb, disk_limit_mb: l.diskMb, backup_limit: l.backups });
@@ -360,20 +399,25 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
   try {
     let targetId = id;
     if (id) {
-      const saved = await api(`/api/projects/${id}`, { method: 'PUT', body: payload });
+      const res = await api(`/api/projects/${id}`, { method: 'PUT', body: payload });
       if (!isManual) await saveCredentialChoice(id, 'service-git-credential');
-      toast(saved?.git_credential_id == null && document.getElementById('service-git-credential')?.dataset.initial === 'other'
+      toast(res?.git_credential_id == null && document.getElementById('service-git-credential')?.dataset.initial === 'other'
         ? "Service updated. The repository changed, so the other user's token was unlinked."
         : 'Service updated.', 'success');
     } else {
       const res = await api('/api/projects', { method: 'POST', body: payload });
       targetId = res.project ? res.project.id : res.id;
-      toast(`Service "${payload.name}" created.`, 'success');
+      noteChangedPort(payload.port, (res.project || res).port);
+      noteDomainProblem(res);
+      toast(`${projectType === 'game' ? 'Game server' : 'Service'} "${payload.name}" created.`, 'success');
       state.selectedProjectId = targetId;
     }
     closeModal('modal-service');
     if (window.loadProjects) await window.loadProjects();
-    if (isManual) {
+    if (id) {
+      // An edit (from the app's Settings tab): stay on the page and show the saved values.
+      if (window.renderCurrentView) window.renderCurrentView();
+    } else if (isManual) {
       toast(`Service "${payload.name}" ready. Upload files in the Files tab.`, 'info');
       if (window.openWebsiteWorkspace) window.openWebsiteWorkspace(targetId, 'files');
     } else {
@@ -392,11 +436,17 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
 
 // Bind globals for inline HTML event handlers
 window.setServiceSourceMode = setServiceSourceMode;
+window.openAddGameModal = openAddGameModal;
+
+document.getElementById('service-game-cmds-toggle')?.addEventListener('click', () => {
+  const modal = document.getElementById('modal-service');
+  setDialogMode('game', { showCommands: !modal?.classList.contains('show-game-cmds') });
+});
 window.openAddServiceModal = openAddServiceModal;
 window.applyServicePreset = applyServicePreset;
 window.openEditServiceModal = openEditServiceModal;
 
 
 document.getElementById('service-node-id')?.addEventListener('change', () => {
-  if (!document.getElementById('service-form-id')?.value) void window.refreshSuggestedPort?.('service-port', 'service-node-id', 8000);
+  if (!document.getElementById('service-form-id')?.value) void refreshSuggestedPort('service-port', 'service-node-id', suggestedPortBase());
 });

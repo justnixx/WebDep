@@ -7,10 +7,10 @@ import {
   state,
   openModal,
   closeModal,
-  showConfirmDialog,
   escapeHtml,
   invalidateClientCache,
   setHtmlIfChanged,
+  copyTextToClipboard,
 } from './state.js';
 import { api, toast } from './api.js';
 import {
@@ -36,6 +36,8 @@ import {
   refreshRegistrationLink,
   noteLoginError,
   maybeShowResetForm,
+  hasResetToken,
+  endForcedSteps,
 } from './accounts.js';
 
 export { hasPower, hasAnyPower };
@@ -55,13 +57,6 @@ import { renderTotpQrSvg } from './qrcode.js';
 // ============================================================================
 export function resetCleanUrl() {
   try {
-    // Demo build: the panel runs from /demo-panel/ inside the website, so keep that path.
-    if (window.location.pathname.includes('demo-panel')) {
-      if (window.location.hash || window.location.search) {
-        window.history.replaceState(null, '', window.location.pathname);
-      }
-      return;
-    }
     if (window.location.pathname !== '/' || window.location.hash || window.location.search) {
       window.history.replaceState(null, '', '/');
     }
@@ -190,6 +185,11 @@ export async function initAuth() {
       appEl.style.display = 'none';
       appEl.setAttribute('aria-hidden', 'true');
     }
+    // A reset link is for its own account, whoever is signed in on this browser.
+    if (hasResetToken()) {
+      showLogin(true);
+      return;
+    }
     try {
       const me = await api('/api/auth/me', { noCache: true });
       if (!me || !me.user || !me.csrf) {
@@ -217,7 +217,7 @@ export async function initAuth() {
 }
 
 const LOGOUT_CLEAR_CONTAINERS = [
-  'resource-breakdown-table',
+  'home-usage-list',
   'overview-deployments-list',
   'projects-cards-container',
   'services-cards-container',
@@ -286,10 +286,7 @@ export function showLogin(skipIntro = false) {
   if (rf) rf.style.display = 'none';
   const rs = document.getElementById('login-request-status');
   if (rs) rs.style.display = 'none';
-  const forced = document.getElementById('force-password-overlay');
-  if (forced) forced.hidden = true;
-  const forced2fa = document.getElementById('force-2fa-overlay');
-  if (forced2fa) forced2fa.hidden = true;
+  endForcedSteps();
   const rs2 = document.getElementById('login-reset-form');
   if (rs2) rs2.style.display = 'none';
   void refreshRegistrationLink();
@@ -302,6 +299,12 @@ export function showLogin(skipIntro = false) {
   }
   const toggleBtn = document.getElementById('toggle-pw-visibility');
   if (toggleBtn) toggleBtn.textContent = 'Show';
+  // An earlier sign-in can still be waiting for its animation, which pauses in a background tab.
+  const loginBtn = document.getElementById('login-btn');
+  if (loginBtn) {
+    loginBtn.disabled = false;
+    loginBtn.textContent = 'Sign In';
+  }
   const codeInput = document.getElementById('login-2fa-code');
   if (codeInput) codeInput.value = '';
 }
@@ -363,6 +366,9 @@ export async function onAuthenticated(isFreshLogin = false) {
   if (addSiteBtn) addSiteBtn.style.display = canCreate('website') ? '' : 'none';
   const addSvcBtn = document.getElementById('add-service-header-btn');
   if (addSvcBtn) addSvcBtn.style.display = canCreate('service') ? '' : 'none';
+  // Game servers are services: the same create permission applies.
+  const addGameBtn = document.getElementById('add-game-header-btn');
+  if (addGameBtn) addGameBtn.style.display = canCreate('service') ? '' : 'none';
   const addDbBtn = document.getElementById('add-database-header-btn');
   if (addDbBtn) addDbBtn.style.display = canCreate('database') ? '' : 'none';
   const addNodeBtn = document.getElementById('add-node-header-btn');
@@ -378,6 +384,8 @@ export async function onAuthenticated(isFreshLogin = false) {
   ]).catch((err) => {
     console.warn('Initial project/db load warning:', err);
   });
+  // Fills the "updates available" count in the menu; nothing waits for it.
+  if (isAdmin()) void window.loadModulesView?.();
 
   const loginView = document.getElementById('login-view');
   const appEl = document.getElementById('app');
@@ -489,7 +497,7 @@ document.getElementById('login-2fa-form')?.addEventListener('submit', async (e) 
     await applyAuthSuccess(res);
     toast('Two-Factor Authentication verified.', 'success');
   } catch (err) {
-    toast(err.message, 'error');
+    if (!noteLoginError(err.message)) toast(err.message, 'error');
     if (err.message && (err.message.includes('expired') || err.message.includes('Locked'))) {
       showLogin();
     }
@@ -688,11 +696,7 @@ export async function start2faSetup() {
 
 export function copy2faSecret() {
   const raw = state.pending2faSecret || document.getElementById('tfa-secret-display')?.value || '';
-  navigator.clipboard.writeText(raw.replace(/\s+/g, '')).then(() => {
-    toast('2FA Base32 secret copied to clipboard.', 'success');
-  }).catch((err) => {
-    toast(`Failed to copy to clipboard: ${err.message}`, 'error');
-  });
+  void copyTextToClipboard(raw.replace(/\s+/g, ''), 'Setup key copied.');
 }
 
 export async function confirmEnable2fa() {
@@ -747,11 +751,7 @@ document.getElementById('tfa-disable-code')?.addEventListener('keydown', (e) => 
 export function copyRecoveryCodes() {
   const codes = (state.lastRecoveryCodes || []).join('\n');
   if (!codes) return;
-  navigator.clipboard.writeText(codes).then(() => {
-    toast('Recovery codes copied to clipboard.', 'success');
-  }).catch((err) => {
-    toast(`Failed to copy to clipboard: ${err.message}`, 'error');
-  });
+  void copyTextToClipboard(codes, 'Recovery codes copied.');
 }
 
 export async function disable2fa() {
