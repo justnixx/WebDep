@@ -366,6 +366,7 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
   const svcPort = portVal ? Number(portVal) : await fetchSuggestedPort(Number(selectedNodeVal || 0), 8000);
   if (!svcPort) return;
 
+  const saved = id ? state.projects.find((x) => x.id === Number(id)) : null;
   const payload = {
     name,
     slug,
@@ -379,7 +380,8 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
     build_cmd: document.getElementById('service-build-cmd').value.trim(),
     start_cmd: startCmd,
     port: svcPort,
-    domains: domainVal ? [domainVal] : [],
+    // The form has room for one domain: the others of a service with several are kept.
+    domains: [...new Set([domainVal, ...(saved?.domains || []).slice(1)].filter(Boolean))],
     access_mode: accessMode,
     allowed_ips: allowedIps,
     auto_deploy: !isManual && Boolean(document.getElementById('service-auto-deploy')?.checked),
@@ -397,9 +399,9 @@ document.getElementById('save-service-submit-btn')?.addEventListener('click', as
   try {
     let targetId = id;
     if (id) {
-      const saved = await api(`/api/projects/${id}`, { method: 'PUT', body: payload });
+      const res = await api(`/api/projects/${id}`, { method: 'PUT', body: payload });
       if (!isManual) await saveCredentialChoice(id, 'service-git-credential');
-      toast(saved?.git_credential_id == null && document.getElementById('service-git-credential')?.dataset.initial === 'other'
+      toast(res?.git_credential_id == null && document.getElementById('service-git-credential')?.dataset.initial === 'other'
         ? "Service updated. The repository changed, so the other user's token was unlinked."
         : 'Service updated.', 'success');
     } else {

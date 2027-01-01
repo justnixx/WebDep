@@ -67,7 +67,7 @@ export async function refreshCurrentViewsAfterLifecycle() {
   renderLifecycleViewsNow();
   if (state.currentView === 'overview' && window.loadOverview) {
     await window.loadOverview();
-  } else if (state.currentView === 'deployments' && window.loadDeploymentsView) {
+  } else if (['deployments', 'history'].includes(state.currentView) && window.loadDeploymentsView) {
     await window.loadDeploymentsView();
   }
 }

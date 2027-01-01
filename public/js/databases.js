@@ -3,7 +3,7 @@
  * PostgreSQL, MariaDB and Redis provisioning, connection management, status sync, and lifecycle controls.
  */
 
-import { accessFact, appCard, emptyCard, fact, usageNumbers } from './app_cards.js';
+import { accessFact, appCard, cardButton, emptyCard, fact, usageNumbers } from './app_cards.js';
 import { cardTones } from './tones.js';
 import { icon } from './icons.js';
 import { engineMeta } from './db_engines.js';
@@ -15,8 +15,9 @@ import {
   formatRelativeTime,
   setHtmlIfChanged,
   forgetRenderedHtml,
+  setButtonBusy,
   matchesNodeFilter,
-  appNodeBadgeHtml,
+  getAppNodeLabel,
 } from './state.js';
 import { api, toast } from './api.js';
 import { renderPipelineStages } from './deployments.js';
@@ -197,12 +198,8 @@ export function renderDatabasesList() {
     const busy = d.status === 'starting' || d.status === 'stopping';
     const [dot, status] = STATUS[d.status] || ['offline', 'Stopped'];
     const engine = engineMeta(d);
-    const dbName = d.dbName || d.db_name || 'app';
-    const dbUser = d.dbUser || d.db_user || 'app_user';
-    const host = d.domain || d.host || '127.0.0.1';
     const resItem = resByDbId.get(d.id);
     const disk = d.diskFormatted || d.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted;
-    const containerId = d.containerId || d.container_id || '';
     const linked = d.linkedProjectName || d.linked_project_name;
     const startedAt = d.startedAt || d.started_at;
     const scope = { databaseId: d.id, linkedProjectId: d.linkedProjectId ?? d.linked_project_id ?? null };
@@ -214,26 +211,28 @@ export function renderDatabasesList() {
       mark: icon(engine.icon, { size: 28 }),
       name: d.name,
       sub: engine.label,
-      lead: d.domain || linked ? `${d.domain ? `<span>${escapeHtml(d.domain)}</span>` : ''}${linked ? `<small>Used by ${escapeHtml(linked)}</small>` : ''}` : '',
+      node: getAppNodeLabel(d.nodeId),
+      lead: d.domain
+        ? `${icon('globe', { size: 15 })}<span>${escapeHtml(d.domain)}</span>${linked ? `<small>Used by ${escapeHtml(linked)}</small>` : ''}`
+        : `${icon('box', { size: 15 })}<span>${linked ? `Used by ${escapeHtml(linked)}` : 'Not used by an app yet'}</span>`,
       dot,
       dotId: `db-card-status-dot-${d.id}`,
       status,
       statusId: `db-card-status-badge-${d.id}`,
-      command: d.psqlCommand || d.psql_command || `${engine.cli} -h ${host} -p ${d.port || engine.port} -U ${dbUser} -d ${dbName}`,
-      pid: isRunning ? (d.pid || resItem?.pid || (containerId.startsWith('pid-') ? Number(containerId.slice(4)) : null)) : null,
       facts: [
-        appNodeBadgeHtml(d.nodeId),
         fact('', `Port ${d.port || engine.port}`),
         accessFact(d.accessMode || d.access_mode, d.allowedIps || d.allowed_ips),
-        isRunning && startedAt ? fact('clock', `Started ${formatRelativeTime(startedAt)}`) : '',
       ],
+      foot: isRunning ? (startedAt ? `Started ${formatRelativeTime(startedAt)}` : 'Running') : 'Not running',
       numbers: usageNumbers(resItem, isRunning, disk),
-      actions: `
-        ${hasAnyPower(['databases', 'databases_manage'], scope) ? `
-          <button class="btn ${isRunning ? 'btn-danger' : 'btn-success'} btn-sm" id="btn-db-toggle-${d.id}" onclick="toggleDatabaseState(${d.id})" ${busy ? 'disabled' : ''} title="${isRunning ? 'Stop database' : 'Start database'}"><span>${isRunning ? 'Stop' : busy ? status : 'Start'}</span></button>
-          <button class="btn btn-secondary btn-sm" onclick="openDatabaseWorkspace(${d.id}, 'files')" title="Files of the database (read only)">Files</button>
-          <button class="btn btn-secondary btn-sm" onclick="openDatabaseWorkspace(${d.id}, 'logs')">Logs</button>` : ''}
-        ${hasAnyPower(['databases_manage', 'env'], scope) ? `<button class="btn btn-secondary btn-sm btn-icon" onclick="showDatabaseDetails(${d.id})" title="Connection details" aria-label="Connection details">${icon('key', { size: 14 })}</button>` : ''}`,
+      actions: [
+        hasAnyPower(['databases', 'databases_manage'], scope) && cardButton('terminal', 'Logs', `openDatabaseWorkspace(${d.id}, 'logs')`),
+        hasAnyPower(['databases', 'databases_manage'], scope) && cardButton('folder', 'Files (read only)', `openDatabaseWorkspace(${d.id}, 'files')`),
+        hasAnyPower(['databases_manage', 'env'], scope) && cardButton('key', 'Show login', `showDatabaseDetails(${d.id})`),
+        hasAnyPower(['access_manage'], scope) && cardButton('user', 'Access', `openDatabaseWorkspace(${d.id}, 'access')`),
+        hasAnyPower(['databases_manage'], scope) && cardButton('settings', 'Settings', `openDatabaseWorkspace(${d.id}, 'app-settings')`),
+        hasAnyPower(['databases', 'databases_manage'], scope) && cardButton(isRunning ? 'stop' : 'start', isRunning ? 'Stop' : busy ? status : 'Start', `toggleDatabaseState(${d.id})`, { id: `btn-db-toggle-${d.id}`, off: busy, tone: isRunning ? 'stop' : 'start' }),
+      ].filter(Boolean).join(''),
     });
   }).join(''));
 
@@ -277,24 +276,8 @@ export function syncDatabaseCardState(id, status) {
   forgetRenderedHtml(cardBadge || toggleBtn);
   if (toggleBtn) {
     toggleBtn.disabled = isStarting || isStopping;
-    const span = toggleBtn.querySelector('span') || toggleBtn;
-    if (isRunning) {
-      span.textContent = 'Stop';
-      toggleBtn.title = 'Stop Database';
-      toggleBtn.className = 'btn btn-danger btn-sm';
-    } else if (isStarting) {
-      span.innerHTML = '<span class="btn-spinner"></span> Starting';
-      toggleBtn.title = 'Starting Database';
-      toggleBtn.className = 'btn btn-secondary btn-sm';
-    } else if (isStopping) {
-      span.innerHTML = '<span class="btn-spinner"></span> Stopping';
-      toggleBtn.title = 'Stopping Database';
-      toggleBtn.className = 'btn btn-secondary btn-sm';
-    } else {
-      span.textContent = 'Start';
-      toggleBtn.title = 'Start Database';
-      toggleBtn.className = 'btn btn-success btn-sm';
-    }
+    if (isStarting || isStopping) setButtonBusy(toggleBtn, '');
+    toggleBtn.title = isRunning ? 'Stop' : isStarting ? 'Starting' : isStopping ? 'Stopping' : 'Start';
   }
 
   if (state.selectedEntityKind === 'database' && Number(state.selectedDatabaseId) === Number(id)) {

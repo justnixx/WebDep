@@ -5,9 +5,9 @@
 
 import { icon } from './icons.js';
 import { appStack } from './app_stack.js';
-import { accessFact, appCard, emptyCard, fact, usageNumbers } from './app_cards.js';
+import { accessFact, appCard, cardButton, emptyCard, fact, usageNumbers } from './app_cards.js';
 import { cardTones } from './tones.js';
-import { state, escapeHtml, formatRelativeTime, setHtmlIfChanged, matchesNodeFilter, appNodeBadgeHtml, isGameServer } from './state.js';
+import { state, escapeHtml, formatRelativeTime, setHtmlIfChanged, matchesNodeFilter, getAppNodeLabel, isGameServer } from './state.js';
 import { gameForType, gameMarkHtml } from './games.js';
 import { loadProjects } from './websites.js';
 import { openWebsiteWorkspace } from './workspace.js';
@@ -211,28 +211,30 @@ function renderServiceCards(list) {
       mark: isGame ? gameMarkHtml(game, 34) : icon(stack.icon, { size: 28 }),
       name: p.name,
       sub: stack.name,
-      lead: domains.length ? `<a href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(domains[0])}</a>` : '',
+      node: getAppNodeLabel(p.node_id),
+      lead: domains.length
+        ? `${icon('globe', { size: 15 })}<a href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(domains[0])}</a>${domains.length > 1 ? `<small>and ${domains.length - 1} more</small>` : ''}`
+        : `${icon('server', { size: 15 })}<span>Port ${p.port || '–'}</span>`,
       dot: isBuilding ? 'maintenance' : isOnline ? 'online' : 'offline',
       status: isBuilding ? 'Building' : isOnline ? 'Online' : 'Stopped',
-      command: p.start_cmd || './start.sh',
-      pid: isOnline ? (p.app_pid || p.status?.pid || resItem?.pid) : null,
       facts: [
-        appNodeBadgeHtml(p.node_id),
         manual
           ? fact('folder', sha ? `Uploaded files · ${shortSha(sha)}` : 'Uploaded files', 'Files are uploaded in the Files tab')
           : fact('git-branch', `${p.branch || 'main'}${sha ? ` · ${shortSha(sha)}` : ''}`, 'Branch and live commit'),
-        p.port ? fact('', `Port ${p.port}`) : '',
+        domains.length && p.port ? fact('', `Port ${p.port}`) : '',
         accessFact(p.access_mode, p.allowed_ips),
-        isOnline && p.app_started_at ? fact('clock', `Started ${formatRelativeTime(p.app_started_at)}`) : '',
       ],
+      foot: isOnline ? (p.app_started_at ? `Started ${formatRelativeTime(p.app_started_at)}` : 'Running') : 'Not running',
       numbers: usageNumbers(resItem, isOnline, disk),
-      actions: `
-        ${hasPower('process', scope) ? (isOnline
-          ? `<button class="btn btn-danger btn-sm" onclick="stopProject(${p.id})">Stop</button>`
-          : `<button class="btn btn-success btn-sm" onclick="startProject(${p.id})">Start</button>`) : ''}
-        ${hasAnyPower(['files', 'files_write'], scope) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'files')">Files</button>` : ''}
-        ${hasPower('logs', scope) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'logs')">${isGame ? 'Console' : 'Logs'}</button>` : ''}
-        ${hasPower('services_manage', scope) ? `<button class="btn btn-secondary btn-sm btn-icon" onclick="openEditServiceModal(${p.id})" title="Settings" aria-label="Settings">${icon('settings', { size: 14 })}</button>` : ''}`,
+      actions: [
+        hasPower('logs', scope) && cardButton('terminal', isGame ? 'Console' : 'Logs', `openWebsiteWorkspace(${p.id}, 'logs')`),
+        hasAnyPower(['files', 'files_write'], scope) && cardButton('folder', 'Files', `openWebsiteWorkspace(${p.id}, 'files')`),
+        hasAnyPower(['access_manage'], scope) && cardButton('user', 'Access', `openWebsiteWorkspace(${p.id}, 'access')`),
+        hasPower('services_manage', scope) && cardButton('settings', 'Settings', `openWebsiteWorkspace(${p.id}, 'app-settings')`),
+        hasPower('process', scope) && (isOnline
+          ? cardButton('stop', 'Stop', `stopProject(${p.id})`, { tone: 'stop' })
+          : cardButton('start', 'Start', `startProject(${p.id})`, { tone: 'start' })),
+      ].filter(Boolean).join(''),
     });
   }).join(''));
 

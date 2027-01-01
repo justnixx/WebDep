@@ -21,7 +21,7 @@ import { renderServicesList, renderGamesList } from './js/services.js';
 import { navigateTo, renderWebsiteWorkspaceHeader } from './js/workspace.js';
 import { loadDatabases, renderDatabasesList } from './js/databases.js';
 import { loadDeploymentsView, loadReleasesView, loadBackupsView, loadRollbacksView } from './js/deployments.js';
-import { renderAppHealth, renderServerHealth } from './js/health.js';
+import { loadAppHealth, renderServerHealth } from './js/health.js';
 
 // Explorer & Logs Subsystems (Initialize listeners & exports)
 import './js/files.js';
@@ -38,6 +38,7 @@ import './js/select_menu.js';
 import './js/panel_backups.js';
 import './js/table_cards.js';
 import './js/accounts.js';
+import './js/app_settings.js';
 import './js/admin_pages.js';
 import './js/git_connections.js';
 import { addPresetIcons } from './js/app_stack.js';
@@ -48,6 +49,7 @@ addPresetIcons();
 // Global Polling & Live Updates (Low Resource & Page Visibility Aware)
 // ============================================================================
 let pollInFlight = false;
+const CARD_LISTS = new Set(['projects', 'services', 'games', 'databases']);
 
 async function pollTick() {
   if (pollInFlight || document.hidden || state.filesOpenPath) return;
@@ -67,6 +69,9 @@ async function pollTick() {
       window.loadNodes ? window.loadNodes().catch(() => {}) : Promise.resolve()
     ]);
 
+    // The cards show CPU, memory and disk from the overview.
+    if (CARD_LISTS.has(state.currentView)) await loadOverview();
+
     if (state.currentView === 'nodes') {
       if (window.loadNodesView) await window.loadNodesView();
     } else if (state.currentView === 'modules') {
@@ -79,13 +84,12 @@ async function pollTick() {
       renderGamesList();
     } else if (state.currentView === 'projects') {
       renderProjectsList();
-    } else if (state.currentView === 'deployments') {
+    } else if (state.currentView === 'deployments' || state.currentView === 'history') {
       renderWebsiteWorkspaceHeader();
       await loadDeploymentsView();
     } else if (state.currentView === 'monitor') {
       renderWebsiteWorkspaceHeader();
-      await loadOverview();
-      renderAppHealth();
+      await loadAppHealth();
     } else if (state.currentView === 'server-health') {
       await loadOverview();
       renderServerHealth();

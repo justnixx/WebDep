@@ -339,6 +339,7 @@ fn is_spa_route_path(raw: &str) -> bool {
             | "backups"
             | "rollbacks"
             | "monitor"
+            | "history"
             | "admin"
             | "panel-update"
             | "signin-rules"

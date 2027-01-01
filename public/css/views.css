@@ -25,24 +25,6 @@
 }
 
 /* Website, Service & Database Cards */
-.project-card.service-card,
-.project-card.database-card,
-.project-card.website-card {
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  box-sizing: border-box;
-  transition: border-color var(--transition-fast);
-}
-
-.project-card.service-card:hover,
-.project-card.database-card:hover,
-.project-card.website-card:hover {
-  border-color: var(--border-medium);
-  background: var(--bg-card-hover);
-}
-
 .project-card-header {
   display: flex;
   align-items: flex-start;
@@ -1030,21 +1012,6 @@
 /* Nodes view summary: all six cluster totals on one row when there is room. */
 
 /* Node an app or database runs on (app cards and the Overview app list). */
-.app-node-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  padding: 2px 8px;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.res-workload-sub .app-node-tag {
-  margin-left: 6px;
-}
 
 /* Per-node live network chart on the Nodes view (same chart as the Overview's). */
 .node-net-box {

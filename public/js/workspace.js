@@ -5,24 +5,24 @@
 
 import { icon } from './icons.js';
 import { appStack } from './app_stack.js';
+import { cardButton } from './app_cards.js';
 import { cardTones } from './tones.js';
-import { renderAppHealth, renderServerHealth } from './health.js';
+import { loadAppHealth, renderAppHealth, renderServerHealth } from './health.js';
 import { renderAdminHome } from './home.js';
 import { loadPanelBackups } from './panel_backups.js';
 import { syncPhoneBar } from './nav.js';
-import { renderPushDeploys } from './push_deploys.js';
-import { hideEmptySteps } from './steps.js';
+import { renderAppTabs } from './app_tabs.js';
+import { renderGlance } from './app_glance.js';
+import { renderAppSettings } from './app_settings.js';
 import { engineMeta } from './db_engines.js';
 import { loadAccountsView, syncAdminMenu, guardView, isAdminView } from './accounts.js';
 import { databaseScope } from './permissions.js';
-import { renderDatabaseAccess } from './db_access.js';
 import {
   state,
   WEBSITE_WORKSPACE_TABS,
   DATABASE_WORKSPACE_TABS,
   escapeHtml,
-  embedModal,
-  restoreEmbeddedModals,
+  getAppNodeLabel,
   jsArg,
   getSelectedProject,
   getSelectedDatabase,
@@ -40,23 +40,6 @@ import {
 } from './motion_ui.js';
 import { loadAppDependencies } from './dependencies.js';
 import { gameForType, gameMarkHtml } from './games.js';
-
-// Icons for the icon-only workspace action buttons (rounded 24px line icons).
-const WS_ICON_PATHS = {
-  deploy: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>',
-  start: '<path d="M7 4.5v15a1 1 0 0 0 1.52.85l12-7.5a1 1 0 0 0 0-1.7l-12-7.5A1 1 0 0 0 7 4.5z" fill="currentColor"/>',
-  stop: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
-  restart: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
-  maint: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
-  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
-  gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
-  key: '<path d="M2.59 18.4A2 2 0 0 0 2 19.82V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.17a2 2 0 0 0 1.42-.59l.81-.81a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
-  trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
-};
-
-function wsIcon(name) {
-  return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WS_ICON_PATHS[name]}</svg>`;
-}
 
 let lastBannerEntityKey = null;
 
@@ -308,138 +291,42 @@ function renderDatabaseWorkspaceHeader(banner) {
     }
   }
 
-  const pidFromContainer = (d.containerId || d.container_id || '').startsWith('pid-')
-    ? Number((d.containerId || d.container_id).slice(4))
-    : null;
-  const effectivePid = d.pid || resItem?.pid || pidFromContainer;
-  const diskStr = d.diskFormatted || d.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted || '';
-  const accessMode = d.accessMode || d.access_mode || 'local';
-  const dbName = d.dbName || d.db_name || 'app';
-  const dbUser = d.dbUser || d.db_user || 'app_user';
-  const linkedName = d.linkedProjectName || d.linked_project_name || '';
-
-  const bannerSig = `db:${d.id}:${d.name}:${d.status}:${isRunning ? 1 : 0}:${d.port}:${accessMode}:${d.domain || ''}:${dbName}:${dbUser}:${linkedName}:${diskStr}:${effectivePid || ''}`;
-  if (state.lastWsBannerSig !== bannerSig) {
-    state.lastWsBannerSig = bannerSig;
-
-    const links = document.getElementById('ws-project-links');
-    if (links) {
-      let accessText = `${icon('lock', { size: 11 })} Localhost`;
-      if (accessMode === 'allowlist') accessText = `${icon('shield', { size: 11 })} IP whitelist`;
-      else if (accessMode === 'public') accessText = `${icon('globe', { size: 11 })} Public internet`;
-
-      links.innerHTML = `
-        ${d.domain ? `
-          <span class="ws-meta-item" style="color:var(--accent-light); font-weight:600; display:inline-flex; align-items:center; gap:4px;" title="Assigned Database Domain">
-            ${icon('globe', { size: 12 })}
-            <span>${escapeHtml(d.domain)}</span>
-          </span>
-          <span class="ws-meta-sep">&bull;</span>
-        ` : ''}
-        <span class="ws-meta-item" style="color:var(--accent-light); font-weight:600; display:inline-flex; align-items:center; gap:4px;">
-          ${icon(engineMeta(d).icon, { size: 14 })}
-          <span>${engineMeta(d).cluster}</span>
-        </span>
-        <span class="ws-meta-sep">&bull;</span>
-        <span class="ws-meta-item" title="Database &amp; Role">
-          <code class="ws-meta-sha">${escapeHtml(dbUser)}@${escapeHtml(dbName)}</code>
-        </span>
-        ${d.port ? `
-          <span class="ws-meta-sep">&bull;</span>
-          <span class="ws-meta-item" title="Listening Port">Port <strong style="color:var(--text-main); font-weight:600;">${d.port}</strong></span>
-        ` : ''}
-        ${diskStr ? `
-          <span class="ws-meta-sep">&bull;</span>
-          <span class="ws-meta-item" title="On-Disk Storage">Disk <strong style="color:var(--text-main); font-weight:600;">${diskStr}</strong></span>
-        ` : ''}
-        <span class="ws-meta-sep">&bull;</span>
-        <span class="ws-meta-item" title="Network Access Policy (locked at creation)" style="font-size:11px;">${accessText}</span>
-        ${linkedName ? `
-          <span class="ws-meta-sep">&bull;</span>
-          <span class="ws-meta-item" title="Linked App">Linked <strong style="color:var(--text-main); font-weight:600;">${escapeHtml(linkedName)}</strong></span>
-        ` : ''}
-        ${(isRunning && effectivePid) ? `
-          <span class="ws-meta-sep">&bull;</span>
-          <span class="ws-meta-item" title="Master Postmaster PID">PID <strong style="color:var(--text-main); font-weight:600;">${effectivePid}</strong></span>
-        ` : ''}
-      `;
-    }
-
-    const actions = document.getElementById('ws-project-actions');
-    if (actions) {
-      const dbScope = databaseScope(d);
-      const canManage = typeof window.hasPower === 'function' ? window.hasPower('app_delete', dbScope) : false;
-      const canControl = typeof window.hasAnyPower === 'function' ? window.hasAnyPower(['databases', 'databases_manage'], dbScope) : false;
-      const canCreds = typeof window.hasAnyPower === 'function' ? window.hasAnyPower(['databases_manage', 'env'], dbScope) : false;
-      actions.innerHTML = `
-        <div class="ws-actions-group">
-          ${canControl ? `
-            <button class="btn btn-sm btn-icon ${isRunning ? 'ws-btn-stop' : 'ws-btn-start'}" id="ws-btn-db-toggle-${d.id}" onclick="toggleDatabaseState(${d.id})" title="${isRunning ? 'Stop database' : isStarting ? 'Starting' : isStopping ? 'Stopping' : 'Start database'}" aria-label="${isRunning ? 'Stop database' : 'Start database'}" ${(isStarting || isStopping) ? 'disabled' : ''}>
-              ${isRunning
-            ? wsIcon('stop')
-            : isStarting
-              ? `<span class="btn-spinner"></span>`
-              : isStopping
-                ? `<span class="btn-spinner"></span>`
-                : wsIcon('start')}
-            </button>
-            <button class="btn btn-sm btn-icon ws-btn-restart" onclick="restartDatabase(${d.id})" title="Restart ${engineMeta(d).label} database" aria-label="Restart ${engineMeta(d).label} database" ${(isStarting || isStopping) ? 'disabled' : ''}>
-              ${wsIcon('restart')}
-            </button>
-          ` : ''}
-        </div>
-
-        <div class="ws-actions-group">
-          ${canCreds ? `
-            <button class="btn btn-sm btn-icon ws-btn-settings" onclick="showDatabaseDetails(${d.id})" title="Connection details and credentials" aria-label="Connection details">
-              ${wsIcon('key')}
-            </button>
-          ` : ''}
-          ${canManage ? `
-            <button class="btn btn-sm btn-icon ws-btn-delete" onclick="deleteDatabase(${d.id}, ${jsArg(d.name)})" title="Delete database" aria-label="Delete database">
-              ${wsIcon('trash')}
-            </button>
-          ` : ''}
-        </div>
-      `;
-    }
+  const sig = `db:${d.id}:${d.status}:${d.domain || ''}:${d.nodeId || ''}:${d.linkedProjectName || ''}`;
+  if (state.lastWsBannerSig !== sig) {
+    state.lastWsBannerSig = sig;
+    paintMeta([
+      `<span>${engineMeta(d).label}</span>`,
+      d.domain ? `<span>${escapeHtml(d.domain)}</span>` : '',
+      d.linkedProjectName ? `<span>Used by ${escapeHtml(d.linkedProjectName)}</span>` : '',
+      d.nodeId && getAppNodeLabel(d.nodeId) ? `<span>${escapeHtml(getAppNodeLabel(d.nodeId))}</span>` : '',
+    ]);
+    const scope = databaseScope(d);
+    const busy = isStarting || isStopping;
+    const control = window.hasAnyPower(['databases', 'databases_manage'], scope);
+    document.getElementById('ws-project-actions').innerHTML = [
+      window.hasAnyPower(['databases_manage', 'env'], scope) && cardButton('key', 'Show login', `showDatabaseDetails(${d.id})`, { tone: 'main' }),
+      control && (isRunning || busy) && cardButton('restart', 'Restart', `restartDatabase(${d.id})`, { off: busy }),
+      control && cardButton(busy ? 'busy' : isRunning ? 'stop' : 'start', busy ? (isStarting ? 'Starting' : 'Stopping') : isRunning ? 'Stop' : 'Start', `toggleDatabaseState(${d.id})`, { id: `ws-btn-db-toggle-${d.id}`, off: busy, tone: isRunning ? 'stop' : 'start' }),
+      window.hasPower('app_delete', scope) && cardButton('trash', 'Delete', `deleteDatabase(${d.id}, ${jsArg(d.name)})`, { tone: 'delete' }),
+    ].filter(Boolean).join('');
   }
+  renderAppTabs();
+  centreTabs(`db:${d.id}`);
+  renderGlance();
+  renderAppSettings();
+}
 
-  const depTabLabel = document.getElementById('ws-tab-deployments-label');
-  if (depTabLabel) depTabLabel.textContent = 'Overview';
+/** The short line under the name. Everything else about the app is in "At a glance" on its Overview. */
+function paintMeta(parts) {
+  const line = document.getElementById('ws-project-links');
+  if (line) line.innerHTML = parts.filter(Boolean).join('');
+}
 
-  const dbTabPowerMap = {
-    deployments: ['databases', 'databases_manage'],
-    logs: ['databases', 'databases_manage', 'logs'],
-    files: ['databases', 'databases_manage', 'files', 'files_write'],
-    audit: ['databases', 'databases_manage', 'audit', 'activity'],
-    backups: ['databases_manage', 'backups'],
-    access: ['access_manage'],
-    'app-settings': ['databases_manage'],
-  };
-
-  const tabsBar = document.getElementById('ws-tabs-bar');
-  let activeBtn = null;
-  document.querySelectorAll('#ws-tabs-bar .ws-tab-item').forEach((btn) => {
-    const tab = btn.getAttribute('data-ws-tab');
-    const isAllowed = DATABASE_WORKSPACE_TABS.has(tab);
-    const reqPowers = dbTabPowerMap[tab];
-    const hasAccess = !reqPowers || (typeof window.hasAnyPower === 'function' ? window.hasAnyPower(reqPowers) : true);
-    const isActive = tab === state.currentView;
-    btn.style.display = (isAllowed && hasAccess) ? '' : 'none';
-    btn.classList.toggle('active', isActive);
-    if (isActive) activeBtn = btn;
-  });
-
-  const activeTabSig = `db:${d.id}:${state.currentView}`;
-  if (tabsBar && activeBtn && state.lastCenteredWsTab !== activeTabSig) {
-    requestAnimationFrame(() => {
-      if (centerActiveWebsiteTab(true)) state.lastCenteredWsTab = activeTabSig;
-      setTimeout(() => {
-        if (centerActiveWebsiteTab(true)) state.lastCenteredWsTab = activeTabSig;
-      }, 80);
-    });
-  }
+function centreTabs(key) {
+  const tab = `${key}:${state.currentView}`;
+  if (state.lastCenteredWsTab === tab) return;
+  const centre = () => { if (centerActiveWebsiteTab(true)) state.lastCenteredWsTab = tab; };
+  requestAnimationFrame(() => { centre(); setTimeout(centre, 80); });
 }
 
 function renderWebsiteWorkspaceHeader() {
@@ -519,212 +406,36 @@ function renderWebsiteWorkspaceHeader() {
     }
   }
 
-  const effectivePid = p.app_pid || p.status?.pid || resItem?.pid;
-  const diskStr = p.diskFormatted || p.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted || '';
+  const domains = (p.domains || []).filter(Boolean);
+  const sig = `${p.id}:${p.app_status}:${isOnline ? 1 : 0}:${isMaintenance ? 1 : 0}:${p.deployed_sha ? 1 : 0}:${domains.join(',')}:${p.project_type}:${p.repo_url || ''}:${p.node_id}`;
+  if (state.lastWsBannerSig !== sig) {
+    state.lastWsBannerSig = sig;
+    const game = isGameServer(p) ? gameForType(p.project_type) : null;
+    paintMeta([
+      `<span>${escapeHtml(isGameServer(p) ? game?.name || 'Game server' : appStack(p).name)}</span>`,
+      domains.length ? `<a class="ws-meta-link" href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener">${escapeHtml(domains[0])}</a>` : '',
+      getAppNodeLabel(p.node_id) ? `<span>${escapeHtml(getAppNodeLabel(p.node_id))}</span>` : '',
+    ]);
 
-  const bannerSig = `${p.id}:${p.name}:${p.slug}:${p.app_status}:${isOnline ? 1 : 0}:${isMaintenance ? 1 : 0}:${effectivePid || ''}:${p.port}:${p.branch}:${p.deployed_sha}:${(p.domains || []).join(',')}:${p.project_kind}:${p.project_type}:${p.start_cmd || ''}:${p.build_cmd || ''}:${p.access_mode || ''}:${p.repo_url || ''}:${diskStr}`;
-  if (state.lastWsBannerSig !== bannerSig) {
-    state.lastWsBannerSig = bannerSig;
-
-    const links = document.getElementById('ws-project-links');
-    if (links) {
-      const sha = p.deployed_sha ? shortSha(p.deployed_sha) : 'Not deployed';
-      if (isService) {
-        const pt = (p.project_type || '').toLowerCase();
-        const stack = appStack(p);
-        let typeLabel = `${icon(stack.icon, { size: 14 })} ${stack.name}`;
-        if (isGameServer(p)) {
-          const game = gameForType(p.project_type);
-          typeLabel = `${gameMarkHtml(game, 14)} ${escapeHtml(game ? game.name : 'Game Server')}`;
-        }
-
-        const isLocal = !p.repo_url || p.repo_url === 'local' || pt.includes('lavalink');
-        const serviceDomainLink = (p.domains && p.domains.length > 0)
-          ? `<a class="ws-meta-link active" href="https://${escapeHtml(p.domains[0])}" target="_blank" style="color:var(--accent-light); font-weight:600;" title="Custom Domain: https://${escapeHtml(p.domains[0])}">
-               ${icon('globe', { size: 12 })}
-               <span>${escapeHtml(p.domains[0])}</span>
-             </a><span class="ws-meta-sep">&bull;</span>`
-          : '';
-
-        let accessText = `${icon('lock', { size: 11 })} Localhost`;
-        if (p.access_mode === 'allowlist') accessText = `${icon('shield', { size: 11 })} Allowlist`;
-        else if (p.access_mode === 'public') accessText = `${icon('globe', { size: 11 })} Public`;
-
-        links.innerHTML = `
-          ${serviceDomainLink}
-          <span class="ws-meta-item" style="color:var(--accent-light); font-weight:600; display: inline-flex; align-items: center; gap: 4px;">
-            ${typeLabel}
-          </span>
-          <span class="ws-meta-sep">&bull;</span>
-          ${isLocal ? `
-            <span class="ws-meta-item" title="Deployment Mode">
-              <span class="badge badge-neutral" style="font-size:11px; padding: 2px 8px;">${icon('folder', { size: 11 })} Manual Upload</span>
-            </span>
-          ` : `
-            <span class="ws-meta-item" title="Git Branch">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>
-              <span style="color:var(--text-main); font-weight:600;">${escapeHtml(p.branch || 'main')}</span>
-            </span>
-            <span class="ws-meta-sep">&bull;</span>
-            <span class="ws-meta-item" title="Deployed Commit SHA">
-              <code class="ws-meta-sha">${escapeHtml(sha)}</code>
-            </span>
-          `}
-          ${p.port ? `
-            <span class="ws-meta-sep">&bull;</span>
-            <span class="ws-meta-item" title="Listening Port">Port <strong style="color:var(--text-main); font-weight:600;">${p.port}</strong></span>
-          ` : ''}
-          ${diskStr ? `
-            <span class="ws-meta-sep">&bull;</span>
-            <span class="ws-meta-item" title="On-Disk Storage">Disk <strong style="color:var(--text-main); font-weight:600;">${diskStr}</strong></span>
-          ` : ''}
-          <span class="ws-meta-sep">&bull;</span>
-          <span class="ws-meta-item" title="Click to configure Network Access Policy" style="font-size:11px; cursor:pointer;" onclick="openEditServiceModal(${p.id})">${accessText}</span>
-          ${(isOnline && effectivePid) ? `
-            <span class="ws-meta-sep">&bull;</span>
-            <span class="ws-meta-item" title="Process PID">PID <strong style="color:var(--text-main); font-weight:600;">${effectivePid}</strong></span>
-          ` : ''}
-        `;
-      } else {
-        const url = p.port ? `http://127.0.0.1:${p.port}` : null;
-        const customDomains = Array.isArray(p.domains) ? p.domains.filter(Boolean) : [];
-        const primaryLinkHtml = customDomains.length
-          ? `<a class="ws-meta-link active" href="https://${escapeHtml(customDomains[0])}" target="_blank" style="color:var(--accent-light); font-weight:600;" title="Open https://${escapeHtml(customDomains[0])}">
-               ${icon('globe', { size: 12 })}
-               <span>${escapeHtml(customDomains[0])}</span>
-             </a>`
-          : url
-            ? `<a class="ws-meta-link active" href="${url}" target="_blank" title="Open ${url}">
-                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-                 <span>${url}</span>
-               </a>`
-            : '';
-
-        let accessText = `${icon('lock', { size: 11 })} Localhost`;
-        if (p.access_mode === 'allowlist') accessText = `${icon('shield', { size: 11 })} Allowlist`;
-        else if (p.access_mode === 'public') accessText = `${icon('globe', { size: 11 })} Public`;
-
-        const isLocalSite = !p.repo_url || p.repo_url === 'local';
-        links.innerHTML = `
-          ${primaryLinkHtml ? `${primaryLinkHtml}<span class="ws-meta-sep">&bull;</span>` : ''}
-          ${isLocalSite ? `
-            <span class="ws-meta-item" title="Files are uploaded in the Files tab and deployed as a snapshot">
-              ${icon('folder', { size: 12 })} Manual upload
-            </span>
-            <span class="ws-meta-sep">&bull;</span>
-            <span class="ws-meta-item">${p.deployed_sha ? 'Deployed' : '<code class="ws-meta-sha">Not deployed</code>'}</span>
-          ` : `
-            <span class="ws-meta-item" title="Git Branch">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>
-              <span style="color:var(--text-main); font-weight:600;">${escapeHtml(p.branch || 'main')}</span>
-            </span>
-            <span class="ws-meta-sep">&bull;</span>
-            <span class="ws-meta-item" title="Deployed Commit SHA">
-              <code class="ws-meta-sha">${escapeHtml(sha)}</code>
-            </span>
-          `}
-          ${p.port ? `
-            <span class="ws-meta-sep">&bull;</span>
-            <span class="ws-meta-item" title="Local Port">Port <strong style="color:var(--text-main); font-weight:600;">${p.port}</strong></span>
-          ` : ''}
-          ${diskStr ? `
-            <span class="ws-meta-sep">&bull;</span>
-            <span class="ws-meta-item" title="On-Disk Storage">Disk <strong style="color:var(--text-main); font-weight:600;">${diskStr}</strong></span>
-          ` : ''}
-          <span class="ws-meta-sep">&bull;</span>
-          <span class="ws-meta-item" title="Click to configure Network Access Policy" style="font-size:11px; cursor:pointer;" onclick="openEditWebsiteModal(${p.id})">${accessText}</span>
-          ${(isOnline && effectivePid) ? `
-            <span class="ws-meta-sep">&bull;</span>
-            <span class="ws-meta-item" title="Process PID">PID <strong style="color:var(--text-main); font-weight:600;">${effectivePid}</strong></span>
-          ` : ''}
-        `;
-      }
-    }
-
-    const actions = document.getElementById('ws-project-actions');
-    if (actions) {
-      const I = Object.fromEntries(Object.keys(WS_ICON_PATHS).map((k) => [k, wsIcon(k)]));
-      const localSource = !p.repo_url || p.repo_url === 'local';
-      const canDeploy = hasPower('deploy') && (!isService || !localSource);
-      const canProcess = hasPower('process');
-      // Websites must be deployed once before they can start; manual services run from their files directly.
-      const neverDeployed = !isService && !p.deployed_sha;
-
-      const canMaint = !isService && canProcess;
-      const canDelete = hasPower('app_delete');
-
-      actions.innerHTML = `
-        <div class="ws-actions-group">
-          ${canDeploy ? `<button class="btn btn-primary ws-btn-deploy" onclick="deployProject(${p.id})" title="${localSource ? 'Deploy the files uploaded in the Files tab' : 'Pull the latest commit and deploy it'}" aria-label="Deploy">${I.deploy}<span>Deploy</span></button>` : ''}
-          ${canProcess ? `
-            ${isOnline || isMaintenance
-              ? `<button class="btn btn-sm btn-icon ws-btn-stop" onclick="stopProject(${p.id})" title="Stop the process" aria-label="Stop">${I.stop}</button>`
-              : `<button class="btn btn-sm btn-icon ws-btn-start" onclick="startProject(${p.id})" aria-label="Start" ${neverDeployed ? 'disabled title="Deploy this website once before starting it"' : 'title="Start the process"'}>${I.start}</button>`}
-            ${isOnline ? `<button class="btn btn-sm btn-icon ws-btn-restart" onclick="restartProject(${p.id})" title="Restart the process" aria-label="Restart the process">${I.restart}</button>` : ''}
-          ` : ''}
-        </div>
-        <div class="ws-actions-group">
-          ${isMaintenance ? `<span class="badge badge-warning" title="Visitors see the maintenance page">${I.maint} Maintenance</span>` : ''}
-          ${canMaint ? `<button class="btn btn-sm btn-icon ws-btn-maint ${isMaintenance ? 'is-on' : ''}" onclick="toggleMaintenanceMode(${p.id})" title="${isMaintenance ? 'Exit maintenance mode' : 'Maintenance mode: show visitors a maintenance page'}" aria-label="${isMaintenance ? 'Exit maintenance mode' : 'Maintenance mode'}" aria-pressed="${isMaintenance ? 'true' : 'false'}">${I.maint}</button>` : ''}
-          ${canDelete ? `<button class="btn btn-sm btn-icon ws-btn-delete" onclick="deleteProject(${p.id})" title="Delete this ${isService ? 'service' : 'website'}" aria-label="Delete this ${isService ? 'service' : 'website'}">${I.trash}</button>` : ''}
-        </div>
-      `;
-    }
+    const localSource = !p.repo_url || p.repo_url === 'local';
+    const canDeploy = hasPower('deploy') && (!isService || !localSource);
+    // Websites must be deployed once before they can start; manual services run from their files directly.
+    const neverDeployed = !isService && !p.deployed_sha;
+    const canProcess = hasPower('process');
+    document.getElementById('ws-project-actions').innerHTML = [
+      canDeploy && cardButton('rocket', localSource ? 'Deploy the files uploaded in the Files tab' : 'Deploy the latest commit', `deployProject(${p.id})`, { tone: 'main' }),
+      canProcess && isOnline && cardButton('restart', 'Restart', `restartProject(${p.id})`),
+      canProcess && (isOnline || isMaintenance
+        ? cardButton('stop', 'Stop', `stopProject(${p.id})`, { tone: 'stop' })
+        : cardButton('start', neverDeployed ? 'Deploy this website once before starting it' : 'Start', `startProject(${p.id})`, { off: neverDeployed, tone: 'start' })),
+      canProcess && !isService && cardButton('wrench', isMaintenance ? 'End maintenance: visitors see the maintenance page now' : 'Show visitors a maintenance page', `toggleMaintenanceMode(${p.id})`, { tone: isMaintenance ? 'on' : '' }),
+      hasPower('app_delete') && cardButton('trash', 'Delete', `deleteProject(${p.id})`, { tone: 'delete' }),
+    ].filter(Boolean).join('');
   }
-
-  const tabPowerMap = {
-    logs: ['logs'],
-    files: ['files', 'files_write'],
-    env: ['env'],
-    backups: ['backups'],
-    audit: ['audit', 'activity'],
-    rollbacks: ['deploy'],
-    access: ['access_manage'],
-    'app-settings': ['projects_manage', 'services_manage', 'domains'],
-  };
-
-  const depTabLabel = document.getElementById('ws-tab-deployments-label');
-  if (depTabLabel) {
-    depTabLabel.textContent = 'Overview';
-  }
-
-  const tabsBar = document.getElementById('ws-tabs-bar');
-  let activeBtn = null;
-  document.querySelectorAll('#ws-tabs-bar .ws-tab-item').forEach((btn) => {
-    const tab = btn.getAttribute('data-ws-tab');
-    const reqPowers = tabPowerMap[tab];
-    const isActive = tab === state.currentView;
-    const isLocalService = isService && (!p.repo_url || p.repo_url === 'local' || (p.project_type && p.project_type.includes('lavalink')));
-    const isLocalWebsite = !isService && (!p.repo_url || p.repo_url === 'local');
-    if (isLocalService && (tab === 'github' || tab === 'releases' || tab === 'rollbacks')) {
-      btn.style.display = 'none';
-    } else if (isLocalWebsite && tab === 'github') {
-      // No repository to show commits for.
-      btn.style.display = 'none';
-    } else if (tab === 'env' && isService) {
-      btn.style.display = 'none';
-    } else if (reqPowers && !hasAnyPower(reqPowers)) {
-      btn.style.display = 'none';
-    } else {
-      btn.style.display = '';
-    }
-    btn.classList.toggle('active', isActive);
-    if (isActive) activeBtn = btn;
-  });
-
-  const activeTabSig = `${p.id}:${state.currentView}`;
-  if (tabsBar && activeBtn && state.lastCenteredWsTab !== activeTabSig) {
-    requestAnimationFrame(() => {
-      if (centerActiveWebsiteTab(true)) {
-        state.lastCenteredWsTab = activeTabSig;
-      }
-      setTimeout(() => {
-        if (centerActiveWebsiteTab(true)) {
-          state.lastCenteredWsTab = activeTabSig;
-        }
-      }, 80);
-    });
-  }
+  renderAppTabs();
+  centreTabs(p.id);
+  renderGlance();
+  renderAppSettings();
 }
 
 function centerActiveWebsiteTab(smooth = true) {
@@ -782,8 +493,6 @@ window.leaveMissingEntity = leaveMissingEntity;
 function renderCurrentView() {
   leaveMissingEntity(state.selectedEntityKind, false);
   state.currentView = guardView(state.currentView);
-  // The Settings tab shows the app's editors inline; anywhere else they are pop-ups again.
-  if (state.currentView !== 'app-settings') restoreEmbeddedModals();
   syncAdminMenu();
   syncPhoneBar();
   updateBreadcrumbs();
@@ -837,13 +546,14 @@ function renderCurrentView() {
   // Load relevant view data
   switch (state.currentView) {
     case 'overview': void loadOverview(); break;
-    case 'projects': void loadProjectsView(); break;
-    case 'services': void loadServicesView(); break;
-    case 'games': if (window.loadGamesView) void window.loadGamesView(); break;
-    case 'databases': void loadDatabasesView(); break;
+    case 'projects': void loadProjectsView(); void loadOverview().then(() => window.renderProjectsList()); break;
+    case 'services': void loadServicesView(); void loadOverview().then(() => window.renderServicesList()); break;
+    case 'games': void window.loadGamesView(); void loadOverview().then(() => window.renderGamesList()); break;
+    case 'databases': void loadDatabasesView(); void loadOverview().then(() => window.renderDatabasesList()); break;
     case 'uptime': if (window.loadUptimeView) void window.loadUptimeView(); break;
     case 'github': void loadGithubView(); break;
-    case 'deployments': void loadDeploymentsView(); break;
+    case 'deployments':
+    case 'history': void loadDeploymentsView(); break;
     case 'dependencies': void loadAppDependencies(getSelectedProject()); break;
     case 'releases': void loadReleasesView(); break;
     case 'backups': void loadBackupsView(); break;
@@ -851,7 +561,7 @@ function renderCurrentView() {
     case 'logs': void loadLogsView(); break;
     case 'env': void loadEnvView(); break;
     case 'files': void loadFilesView(); break;
-    case 'monitor': renderAppHealth(); void loadOverview().then(renderAppHealth); break;
+    case 'monitor': renderAppHealth(); void loadAppHealth(); break;
     case 'admin': renderAdminHome(); void window.loadNodes?.().then(renderAdminHome); break;
     case 'server-health': renderServerHealth(); void loadOverview().then(renderServerHealth); break;
     case 'panel-backups': void loadPanelBackups(); break;
@@ -879,62 +589,11 @@ function renderCurrentView() {
     case 'access':
       loadAccountsView(state.currentView);
       break;
-    case 'app-settings': renderAppSettingsView(); break;
+    case 'app-settings': renderAppSettings(); break;
   }
 }
 
 
-
-/**
- * The app's Settings tab: its main settings and its domains in one place. Each card opens the
- * editor that saves it (the same dialogs the header buttons used to open), shown only with the
- * permission it needs.
- */
-function renderAppSettingsView() {
-  const wrap = document.getElementById('app-settings-content');
-  const isDatabase = state.selectedEntityKind === 'database';
-  const subtitle = document.getElementById('app-settings-subtitle');
-  if (subtitle) subtitle.textContent = isDatabase ? 'Who can reach this database, and its domain' : "This app's configuration and domains";
-  if (isDatabase) {
-    const d = getSelectedDatabase();
-    if (!wrap || !d) return;
-    restoreEmbeddedModals();
-    renderDatabaseAccess(wrap, d, window.hasAnyPower(['databases_manage'], databaseScope(d)));
-    return;
-  }
-  const p = getSelectedProject();
-  if (!wrap || !p) return;
-  const isService = p.project_kind === 'service';
-  const canManage = hasPower(isService ? 'services_manage' : 'projects_manage');
-  const canDomains = hasPower('domains');
-  if (!canManage && !canDomains) {
-    restoreEmbeddedModals();
-    wrap.innerHTML = '<p class="acct-muted">You do not have permission to change this app’s settings.</p>';
-    return;
-  }
-  // Hosts stay in place across re-renders, so an embedded editor is not torn down while in use.
-  if (!wrap.querySelector('#app-settings-general')) {
-    wrap.innerHTML = '<div id="app-settings-general"></div><div id="app-settings-domains"></div><div id="app-settings-push"></div>';
-  }
-  const generalHost = wrap.querySelector('#app-settings-general');
-  const domainsHost = wrap.querySelector('#app-settings-domains');
-  const settingsModal = isService ? 'modal-service' : 'modal-website';
-  generalHost.hidden = !canManage;
-  domainsHost.hidden = !canDomains;
-
-  // The same editors the pop-ups used (same fields and save logic), shown inline here.
-  if (canManage) {
-    embedModal(settingsModal, generalHost);
-    if (isService) window.openEditServiceModal?.(p.id);
-    else void window.openEditWebsiteModal?.(p.id);
-  }
-  if (canDomains) {
-    embedModal('modal-nginx', domainsHost);
-    void window.openNginxModal?.(p.id);
-  }
-  setTimeout(() => hideEmptySteps(generalHost), 0);
-  renderPushDeploys(wrap.querySelector('#app-settings-push'), p, canManage && hasPower('deploy'));
-}
 
 window.renderWebsiteWorkspaceHeader = renderWebsiteWorkspaceHeader;
 window.updateBreadcrumbs = updateBreadcrumbs;

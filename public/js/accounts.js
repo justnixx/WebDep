@@ -719,51 +719,44 @@ function canEditUser(u) {
   return hasPanelPower('users_edit') || hasPower('access_manage');
 }
 
+const PRESENCE = { online: ['badge-success', 'Online'], idle: ['badge-warning', 'Idle'] };
+
 function renderUsers() {
-  const tbody = byId('users-list-body');
-  if (!tbody) return;
+  const box = byId('users-list');
+  if (!box) return;
   const q = (byId('users-search-input')?.value || '').trim().toLowerCase();
   const list = usersCache.filter((u) => !q
     || [u.username, u.displayName, u.email].some((v) => (v || '').toLowerCase().includes(q)));
   if (!list.length) {
-    setHtmlIfChanged(tbody, emptyRow(7, 'user', q ? 'Nobody found' : 'No users yet', q ? 'Try another name or email address.' : ''));
+    setHtmlIfChanged(box, `<div class="card empty-state"><h3>${q ? 'Nobody found' : 'No users yet'}</h3><p>${q ? 'Try another name or email address.' : ''}</p></div>`);
     return;
   }
-  setHtmlIfChanged(tbody, list.map((u) => {
-    const sub = `@${escapeHtml(u.username)}${u.email ? ` &middot; ${escapeHtml(u.email)}` : ''}`;
-    const status = u.disabled
-      ? '<span class="badge badge-danger">Disabled</span>'
-      : u.presence === 'online'
-        ? '<span class="badge badge-success">Online</span>'
-        : u.presence === 'idle'
-          ? '<span class="badge badge-warning">Idle</span>'
-          : '<span class="badge badge-neutral">Offline</span>';
-    const roleBadge = `<span class="badge ${u.isAdmin || u.isMainAdmin ? 'badge-pro' : 'badge-neutral'}">${roleLabel(u)}</span>`;
-    const tfa = u.totpEnabled ? '<span class="badge badge-success">On</span>' : '<span class="acct-muted">Off</span>';
-    const last = u.lastLoginAt ? escapeHtml(formatRelativeTime(u.lastLoginAt)) : '<span class="acct-muted">Never</span>';
-    const actions = canEditUser(u) ? `<button class="btn btn-secondary btn-sm" onclick="openUserEditor(${u.id})">Edit</button>` : '';
-    return `<tr>
-      <td>${personCell(u, sub)}</td>
-      <td>${roleBadge}</td>
-      <td>${accessSummary(u)}</td>
-      <td>${tfa}</td>
-      <td>${status}</td>
-      <td>${last}</td>
-      <td><div class="acct-actions">${actions}</div></td>
-    </tr>`;
-  }).join(''));
+  const row = (name, value) => `<div class="kv"><span>${name}</span><b>${value}</b></div>`;
+  setHtmlIfChanged(box, `<div class="setting-grid">${list.map((u) => {
+    const [cls, word] = u.disabled ? ['badge-danger', 'Disabled'] : PRESENCE[u.presence] || ['badge-neutral', 'Offline'];
+    const edit = canEditUser(u);
+    return `<section class="setting-card user-card${u.isMainAdmin ? ' is-main-admin' : ''}${edit ? ' is-link' : ''}" ${edit ? `onclick="openUserEditor(${u.id})"` : ''}>
+      <header>${personCell(u, `@${escapeHtml(u.username)}`)}<span class="badge ${cls}">${word}</span></header>
+      ${row('Role', roleLabel(u))}
+      ${row('Access', accessSummary(u))}
+      ${row('Email', u.email ? escapeHtml(u.email) : 'None')}
+      ${row('Two-factor sign-in', u.totpEnabled ? 'On' : 'Off')}
+      ${row('Last sign-in', u.lastLoginAt ? escapeHtml(formatRelativeTime(u.lastLoginAt)) : 'Never')}
+      ${edit ? '<div class="setting-card-more"><button type="button" class="btn btn-secondary btn-sm">Edit</button></div>' : ''}
+    </section>`;
+  }).join('')}</div>`);
 }
 
 async function loadUsersView() {
   const createBtn = byId('users-create-btn');
   if (createBtn) createBtn.hidden = !hasPanelPower('users_create');
-  const tbody = byId('users-list-body');
-  if (tbody && !usersCache.length) tbody.innerHTML = '<tr><td colspan="7" class="acct-empty">Loading users</td></tr>';
+  const box = byId('users-list');
+  if (box && !usersCache.length) box.innerHTML = '<p class="page-note">Loading</p>';
   try {
     usersCache = await api('/api/users', { noCache: true });
     renderUsers();
   } catch (err) {
-    if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="acct-empty">${escapeHtml(err.message)}</td></tr>`;
+    if (box) box.innerHTML = `<p class="page-note">${escapeHtml(err.message)}</p>`;
   }
 }
 
@@ -903,11 +896,12 @@ function renderEditor() {
   byId('user-editor-title').textContent = isNew ? 'Create account' : `Edit ${user.displayName || user.username}`;
   const own = !isNew && user.id === me?.id;
   const manage = !isNew && isAdmin() && (me?.isMainAdmin || !user.isAdmin);
+  const tool = (id, name, text, button, cls = 'btn-secondary') => `<div class="switch-row"><span><strong>${name}</strong><small>${text}</small></span><button type="button" class="btn ${cls} btn-sm" id="${id}">${button}</button></div>`;
   const tools = [
-    manage && !user.isMainAdmin ? '<button type="button" class="btn btn-secondary" id="ue-reset-link">Password reset link</button>' : '',
-    !isNew && isAdmin() && (me?.isMainAdmin || !user.isAdmin || own) ? '<button type="button" class="btn btn-secondary" id="ue-sessions">Sessions</button>' : '',
-    manage && user.totpEnabled ? '<button type="button" class="btn btn-secondary" id="ue-reset-2fa">Turn off two-factor</button>' : '',
-    manage && !user.isMainAdmin && !own ? '<button type="button" class="btn btn-danger" id="ue-delete">Delete account</button>' : '',
+    manage && !user.isMainAdmin ? tool('ue-reset-link', 'Password reset link', 'Works once, for 24 hours', 'Create link') : '',
+    !isNew && isAdmin() && (me?.isMainAdmin || !user.isAdmin || own) ? tool('ue-sessions', 'Sessions', 'Where this person is signed in', 'Show') : '',
+    manage && user.totpEnabled ? tool('ue-reset-2fa', 'Two-factor sign-in', 'For someone who lost their authenticator app', 'Turn off') : '',
+    manage && !user.isMainAdmin && !own ? tool('ue-delete', 'Delete account', 'Removes the person and their permissions', 'Delete', 'btn-danger') : '',
   ].join('');
   const disabled = !isNew && !user.isMainAdmin && !own
     ? `<label class="switch-row"><span><strong>Account disabled</strong><small>Signs the person out and keeps them out</small></span><input type="checkbox" class="acct-switch" id="ue-disabled" ${user.disabled ? 'checked' : ''} ${canEditProfile ? '' : 'disabled'}></label>` : '';
@@ -915,7 +909,7 @@ function renderEditor() {
   byId('user-editor-body').innerHTML = `<div class="steps">${step('Details', profile + role
     + `<p class="form-note" id="ue-admin-note" ${targetIsAdmin ? '' : 'hidden'}>Admins have full access to every app and setting.</p>`)}
     <div id="ue-access-wrap" class="step-group" ${targetIsAdmin ? 'hidden' : ''}>${panel}${apps}</div>
-    ${tools || disabled ? step('Account', `${disabled}<div class="button-row">${tools}</div>`) : ''}</div>`;
+    ${tools || disabled ? step('Account', `<div class="ruled-rows">${disabled}${tools}</div>`) : ''}</div>`;
   byId('user-editor-save').textContent = isNew ? 'Create account' : 'Save';
 }
 
@@ -1386,7 +1380,7 @@ async function loadAccessView() {
     return;
   }
   const title = byId('access-view-title');
-  if (title) title.textContent = 'People';
+  if (title) title.textContent = 'Access';
   // Never leave another app's people on screen under this app's name.
   const key = `${app.scope}:${app.id}`;
   if (body.dataset.app !== key) {

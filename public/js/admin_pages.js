@@ -10,6 +10,12 @@ import { gameForType, gameMarkHtml } from './games.js';
 import { engineMeta } from './db_engines.js';
 import { cardTones } from './tones.js';
 
+/** The colour of an app or database, the same as on its card. */
+export function appTone(kind, id) {
+  const isDb = kind === 'database';
+  return cardTones((isDb ? state.databases : state.projects) || [], isDb ? 'database' : 'project')[id] || '#9aa3b2';
+}
+
 /** The logo of an app or database in its own colour. `kind`: 'database', or anything else for an app. */
 export function appMark(kind, id) {
   const isDb = kind === 'database';
@@ -19,7 +25,7 @@ export function appMark(kind, id) {
   const mark = isDb ? icon(engineMeta(app).icon, { size: 20 })
     : isGameServer(app) ? gameMarkHtml(gameForType(app.project_type), 20)
       : icon(appStack(app).icon, { size: 20 });
-  return `<span class="tone-icon" style="--tone:${cardTones(list, isDb ? 'database' : 'project')[app.id]}">${mark}</span>`;
+  return `<span class="tone-icon" style="--tone:${appTone(kind, app.id)}">${mark}</span>`;
 }
 
 /** Table cell with the logo, the name and a quiet second line. */

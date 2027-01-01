@@ -20,7 +20,6 @@ import { hasPower } from './auth.js';
 import { renderThemePicker, applyTheme, THEME_STORAGE_KEY } from './themes.js';
 
 // Re-export submodules so consumers importing from './settings.js' have full API parity
-export * from './settings_caddy.js';
 
 import { loadRegistrationSetting } from './accounts.js';
 

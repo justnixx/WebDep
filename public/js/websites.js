@@ -3,10 +3,10 @@
  * Hosted websites list, configuration detector, port allocator, and website modal workflows
  */
 
-import { fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort } from './create_form.js';
+import { cleanDomainList, fetchSuggestedPort, refreshSuggestedPort, resetPortField, resetBranchField, lookUpBranches, noteChangedPort } from './create_form.js';
 import { icon } from './icons.js';
 import { appStack } from './app_stack.js';
-import { accessFact, appCard, emptyCard, fact, usageNumbers } from './app_cards.js';
+import { accessFact, appCard, cardButton, emptyCard, fact, usageNumbers } from './app_cards.js';
 import { cardTones } from './tones.js';
 import { showStepOf } from './steps.js';
 import {
@@ -25,11 +25,10 @@ import {
   WEBSITE_WORKSPACE_TABS,
   PRESETS,
   nodeLabel,
-  appNodeBadgeHtml,
+  getAppNodeLabel,
   isGameServer,
 } from './state.js';
 import { api, toast, isPanelReachable } from './api.js';
-import { cleanDomainList } from './settings.js';
 import { toggleDatabaseAccessIpFields } from './databases_modal.js';
 import { readLimitFields, resetLimitFields, setLimitFieldsVisible } from './limits_fields.js';
 import { renderWebsiteWorkspaceHeader, navigateTo, openWebsiteWorkspace } from './workspace.js';
@@ -167,30 +166,30 @@ function renderProjectsList() {
       mark: icon(stack.icon, { size: 28 }),
       name: p.name,
       sub: stack.name,
+      node: getAppNodeLabel(p.node_id),
       lead: domains.length
-        ? `<a href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(domains[0])}</a>${domains.length > 1 ? `<small>and ${domains.length - 1} more</small>` : ''}`
-        : '<small>No domain yet</small>',
+        ? `${icon('globe', { size: 15 })}<a href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(domains[0])}</a>${domains.length > 1 ? `<small>and ${domains.length - 1} more</small>` : ''}`
+        : `${icon('globe', { size: 15 })}<small>No domain yet</small>`,
       dot: isOnline ? 'online' : isMaintenance ? 'maintenance' : 'offline',
       status: isOnline ? 'Online' : isMaintenance ? 'Maintenance' : 'Stopped',
-      command: p.start_cmd || 'npm start',
-      pid: isOnline ? (p.app_pid || p.status?.pid || resItem?.pid) : null,
       facts: [
-        appNodeBadgeHtml(p.node_id),
         manual
           ? fact('folder', 'Uploaded files', 'Files are uploaded in the Files tab')
           : fact('git-branch', `${p.branch || 'main'}${sha ? ` · ${shortSha(sha)}` : ''}`, 'Branch and live commit'),
         p.port ? fact('', `Port ${p.port}`) : '',
         accessFact(p.access_mode, p.allowed_ips),
-        p.app_started_at && isOnline ? fact('clock', `Started ${formatRelativeTime(p.app_started_at)}`) : '',
       ],
+      foot: isOnline ? (p.app_started_at ? `Started ${formatRelativeTime(p.app_started_at)}` : 'Running') : 'Not running',
       numbers: usageNumbers(resItem, isOnline, disk),
-      actions: `
-        ${hasPower('process', scope) ? (isOnline
-          ? `<button class="btn btn-danger btn-sm" onclick="stopProject(${p.id})">Stop</button>`
-          : `<button class="btn btn-success btn-sm" onclick="startProject(${p.id})">Start</button>`) : ''}
-        ${hasAnyPower(['files', 'files_write'], scope) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'files')">Files</button>` : ''}
-        ${hasPower('logs', scope) ? `<button class="btn btn-secondary btn-sm" onclick="openWebsiteWorkspace(${p.id}, 'logs')">Logs</button>` : ''}
-        ${hasPower('projects_manage', scope) ? `<button class="btn btn-secondary btn-sm btn-icon" onclick="openEditWebsiteModal(${p.id})" title="Website settings" aria-label="Website settings">${icon('settings', { size: 14 })}</button>` : ''}`,
+      actions: [
+        hasPower('logs', scope) && cardButton('terminal', 'Logs', `openWebsiteWorkspace(${p.id}, 'logs')`),
+        hasAnyPower(['files', 'files_write'], scope) && cardButton('folder', 'Files', `openWebsiteWorkspace(${p.id}, 'files')`),
+        hasAnyPower(['access_manage'], scope) && cardButton('user', 'Access', `openWebsiteWorkspace(${p.id}, 'access')`),
+        hasPower('projects_manage', scope) && cardButton('settings', 'Settings', `openWebsiteWorkspace(${p.id}, 'app-settings')`),
+        hasPower('process', scope) && (isOnline
+          ? cardButton('stop', 'Stop', `stopProject(${p.id})`, { tone: 'stop' })
+          : cardButton('start', 'Start', `startProject(${p.id})`, { tone: 'start' })),
+      ].filter(Boolean).join(''),
     });
   }).join(''));
 
@@ -561,9 +560,7 @@ document.getElementById('save-website-submit-btn')?.addEventListener('click', as
     await loadProjects();
     renderProjectsList();
     if (typeof WEBSITE_WORKSPACE_TABS !== 'undefined' && WEBSITE_WORKSPACE_TABS.has(state.currentView)) {
-      if (typeof renderWebsiteWorkspaceHeader === 'function') {
-        renderWebsiteWorkspaceHeader();
-      }
+      renderWebsiteWorkspaceHeader();
     }
   } catch (err) {
     if (window.handleNoFreePort?.(err)) return;

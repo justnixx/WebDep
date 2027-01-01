@@ -12,8 +12,6 @@
   .settings-cards-grid { grid-template-columns: 1fr; }
   .env-quick-add-bar { grid-template-columns: 1fr; gap: 10px; }
   .env-quick-submit .env-quick-label { display: none; }
-  .ws-banner-identity { min-width: 0; width: 100%; }
-  .ws-actions-toolbar { width: 100%; justify-content: flex-start; gap: 8px; }
 
 }
 
@@ -44,8 +42,6 @@
     padding: 4px;
   }
   .filter-pills .pill { white-space: nowrap; flex-shrink: 0; }
-
-  .ws-meta-line { font-size: 12px; gap: 6px; }
 
   /* Ensure all horizontal scrollers on mobile never scroll vertically and have space above scrollbar */
   .table-responsive,

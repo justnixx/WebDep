@@ -19,8 +19,6 @@ import {
   openModal,
   showConfirmDialog,
   hasCachedApi,
-  isPublicIp,
-  renderPublicIpPill,
   setButtonBusy,
   restoreButtonIdle,
 } from './state.js';
@@ -37,6 +35,7 @@ export * from './env_vars.js';
 
 import { waterPipelines, renderPipelineStages, resetWaterPipeline, recallPipeline } from './pipeline_engine.js';
 import { loadAppUsageCards } from './app_usage.js';
+import { renderGlance } from './app_glance.js';
 
 // ============================================================================
 // View 3: GitHub View
@@ -152,18 +151,6 @@ async function loadDatabaseOverviewSection(db) {
     deploymentPollTimer = null;
   }
 
-  const depTitle = document.getElementById('deployments-view-title');
-  const depDesc = document.getElementById('deployments-view-desc');
-  if (depTitle) depTitle.textContent = 'Overview';
-  if (depDesc) {
-    depDesc.textContent = `Live PostgreSQL cluster metrics, runtime lifecycle, and endpoint details for ${db.name}`;
-  }
-
-  const depRecordsCard = document.getElementById('deployments-records-card');
-  const dbDetailsCard = document.getElementById('db-overview-details-card');
-  if (depRecordsCard) depRecordsCard.style.display = 'none';
-  if (dbDetailsCard) dbDetailsCard.style.display = '';
-
   void loadAppUsageCards({ kind: 'database', id: db.id, name: db.name });
 
   const isRunning = db.status === 'running';
@@ -198,66 +185,7 @@ async function loadDatabaseOverviewSection(db) {
     const subs = document.getElementById('main-pipeline-track')?.querySelectorAll('.water-node-sub');
     if (subs && subs.length > 0) subs[subs.length - 1].textContent = 'Online';
   }
-
-  const accessMode = db.accessMode || db.access_mode || 'local';
-  const accessBadge = document.getElementById('db-overview-access-badge');
-  if (accessBadge) {
-    if (accessMode === 'public') {
-      accessBadge.textContent = 'Public internet';
-      accessBadge.className = 'badge badge-warning';
-    } else if (accessMode === 'allowlist') {
-      accessBadge.textContent = 'IP whitelist';
-      accessBadge.className = 'badge badge-info';
-    } else {
-      accessBadge.textContent = 'Localhost only';
-      accessBadge.className = 'badge badge-neutral';
-    }
-  }
-
-  const body = document.getElementById('db-overview-details-body');
-  if (body) {
-    const hostOrDomain = db.domain ? db.domain : (db.host || '127.0.0.1');
-    const dbName = db.dbName || db.db_name || 'app';
-    const dbUser = db.dbUser || db.db_user || 'app_user';
-    const linkedName = db.linkedProjectName || db.linked_project_name || 'Standalone Cluster';
-    const dataDir = db.dataDir || db.data_dir || `data/databases/db-${db.id}`;
-    const psqlCmd = db.psqlCommand || db.psql_command || `psql -h ${hostOrDomain} -p ${db.port || 5432} -U ${dbUser} -d ${dbName}`;
-    const canCreds = typeof window.hasAnyPower === 'function' ? window.hasAnyPower(['databases_manage', 'env']) : false;
-    const canManage = typeof window.hasPower === 'function' ? window.hasPower('databases_manage') : false;
-
-    const nextHtml = `
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 12px;">
-        <div style="background: var(--bg-alt); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 10px 12px;">
-          <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 4px;">Host / Endpoint</div>
-          <div style="font-family: var(--font-mono); font-size: 12.5px; color: var(--text-main); font-weight: 600; display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">${isPublicIp(hostOrDomain) ? `${renderPublicIpPill(hostOrDomain, { label: 'Host' })}:${db.port || 5432}` : `${escapeHtml(hostOrDomain)}:${db.port || 5432}`}</div>
-        </div>
-        <div style="background: var(--bg-alt); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 10px 12px;">
-          <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 4px;">Database Name</div>
-          <div style="font-family: var(--font-mono); font-size: 12.5px; color: var(--text-main); font-weight: 600;">${escapeHtml(dbName)}</div>
-        </div>
-        <div style="background: var(--bg-alt); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 10px 12px;">
-          <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 4px;">Database User</div>
-          <div style="font-family: var(--font-mono); font-size: 12.5px; color: var(--text-main); font-weight: 600;">${escapeHtml(dbUser)}</div>
-        </div>
-        <div style="background: var(--bg-alt); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 10px 12px;">
-          <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 4px;">Linked Application</div>
-          <div style="font-size: 12.5px; color: var(--text-main); font-weight: 600;">${escapeHtml(linkedName)}</div>
-        </div>
-      </div>
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--bg-alt); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 8px 12px;">
-        <div style="min-width: 0; flex: 1 1 260px;">
-          <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 2px;">PostgreSQL CLI Command &bull; Data Dir: <code style="overflow-wrap: anywhere;">${escapeHtml(dataDir)}</code></div>
-          <code style="font-size: 12px; color: var(--text-main); word-break: break-all;">${escapeHtml(psqlCmd)}</code>
-        </div>
-        <div style="display: flex; gap: 6px; flex-shrink: 0;">
-          ${canCreds ? `<button class="btn btn-secondary btn-sm" onclick="showDatabaseDetails(${db.id})" title="Connection Strings &amp; Credentials">Creds</button>` : ''}
-          <button class="btn btn-secondary btn-sm" onclick="switchWebsiteTab('logs')">Logs</button>
-          <button class="btn btn-secondary btn-sm" onclick="switchWebsiteTab('files')">Files</button>
-        </div>
-      </div>
-    `;
-    setHtmlIfChanged(body, nextHtml);
-  }
+  renderGlance();
 }
 
 async function loadDeploymentsView() {
@@ -269,34 +197,22 @@ async function loadDeploymentsView() {
     return;
   }
 
-  const depRecordsCard = document.getElementById('deployments-records-card');
-  const dbDetailsCard = document.getElementById('db-overview-details-card');
-  if (depRecordsCard) depRecordsCard.style.display = '';
-  if (dbDetailsCard) dbDetailsCard.style.display = 'none';
-
+  // Overview and Deploys › History show the same deployments: one as a pipeline, one as a list.
+  const onOverview = state.currentView === 'deployments';
   const p = getSelectedProject();
   const query = p ? `?project=${p.id}&limit=50` : '?limit=50';
   const tbody = document.getElementById('deployments-table-body');
   const drawPipeline = (stage, status, depId = null) => {
+    if (!onOverview) return;
     renderPipelineStages('main-pipeline-track', stage, status, depId, undefined, p ? `project:${p.id}` : null);
   };
 
   const isService = p && p.project_kind === 'service';
-  const depTitle = document.getElementById('deployments-view-title');
-  const depDesc = document.getElementById('deployments-view-desc');
-  if (depTitle) {
-    depTitle.textContent = 'Overview';
+  if (onOverview) {
+    if (p) recallPipeline('main-pipeline-track', `project:${p.id}`);
+    renderGlance();
+    void loadAppUsageCards(p);
   }
-  if (depDesc) {
-    depDesc.textContent = isService
-      ? 'Live resource usage, service lifecycle pipeline, and recent deployment records'
-      : 'Live resource usage, deployment pipeline, and recent deployment records';
-  }
-
-  if (p) recallPipeline('main-pipeline-track', `project:${p.id}`);
-
-  // Load 4 app usage cards (CPU, RAM, Network Inbound/Outbound graph, Disk) concurrently
-  void loadAppUsageCards(p);
 
   try {
     const deployments = await api(`/api/deployments${query}`, { noCache: true });
@@ -320,7 +236,7 @@ async function loadDeploymentsView() {
       // Auto-poll while deployment is in flight so the UI updates live in real-time
       if (deploymentPollTimer) clearTimeout(deploymentPollTimer);
       deploymentPollTimer = setTimeout(() => {
-        if (state.currentView === 'deployments') {
+        if (['deployments', 'history'].includes(state.currentView)) {
           void loadDeploymentsView();
         }
       }, 1500);
@@ -458,7 +374,7 @@ async function cancelDeployment(depId) {
     toast(err.message, 'error');
     cancelling.delete(depId);
   }
-  if (state.currentView === 'deployments') await loadDeploymentsView();
+  if (['deployments', 'history'].includes(state.currentView)) await loadDeploymentsView();
 }
 
 function renderDeploymentRow(d, isOverview = false) {

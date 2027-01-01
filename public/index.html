@@ -23,7 +23,7 @@
   </style>
   <meta name="color-scheme" content="dark light">
   <script src="/js/boot.js"></script>
-  <link rel="stylesheet" href="/style.css?v=4.1.15">
+  <link rel="stylesheet" href="/style.css?v=4.2.15">
   <link rel="modulepreload" href="/vendor/framer-motion/dom.js">
   <link rel="modulepreload" href="/js/login_motion.js">
   <link rel="modulepreload" href="/js/motion_ui.js">
@@ -293,25 +293,11 @@
               </div>
               <div id="ws-project-links" class="ws-meta-line"></div>
             </div>
-            <div id="ws-project-actions" class="ws-actions-toolbar"></div>
+            <div id="ws-project-actions" class="ws-actions"></div>
           </div>
 
-          <!-- Sleek Underline Navigation Tabs -->
-          <div id="ws-tabs-bar" class="ws-tabs-bar">
-            <button class="ws-tab-item" data-ws-tab="deployments" onclick="switchWebsiteTab('deployments')"><span id="ws-tab-deployments-label">Overview</span></button>
-            <button class="ws-tab-item" data-ws-tab="logs" onclick="switchWebsiteTab('logs')"><span>Logs</span></button>
-            <button class="ws-tab-item" data-ws-tab="github" onclick="switchWebsiteTab('github')"><span>GitHub</span></button>
-            <button class="ws-tab-item" data-ws-tab="dependencies" onclick="switchWebsiteTab('dependencies')"><span>Dependencies</span></button>
-            <button class="ws-tab-item" data-ws-tab="files" onclick="switchWebsiteTab('files')"><span>Files</span></button>
-            <button class="ws-tab-item" data-ws-tab="env" onclick="switchWebsiteTab('env')"><span>.env</span></button>
-            <button class="ws-tab-item" data-ws-tab="releases" onclick="switchWebsiteTab('releases')"><span>Releases</span></button>
-            <button class="ws-tab-item" data-ws-tab="rollbacks" onclick="switchWebsiteTab('rollbacks')"><span>Rollback</span></button>
-            <button class="ws-tab-item" data-ws-tab="backups" onclick="switchWebsiteTab('backups')"><span>Backups</span></button>
-            <button class="ws-tab-item" data-ws-tab="monitor" onclick="switchWebsiteTab('monitor')"><span>Health</span></button>
-            <button class="ws-tab-item" data-ws-tab="audit" onclick="switchWebsiteTab('audit')"><span>Activity</span></button>
-            <button class="ws-tab-item" data-ws-tab="access" onclick="switchWebsiteTab('access')"><span>Permissions</span></button>
-            <button class="ws-tab-item" data-ws-tab="app-settings" onclick="switchWebsiteTab('app-settings')"><span>Settings</span></button>
-          </div>
+          <nav id="ws-tabs-bar" class="ws-tabs-bar" aria-label="Pages of this app"></nav>
+          <div id="ws-subtabs" class="filter-pills ws-subtabs" hidden></div>
         </div>
 
         <!-- ==================== 1. OVERVIEW VIEW ==================== -->
@@ -773,6 +759,8 @@
             </div>
           </div>
 
+          <div class="card pad" id="app-glance"></div>
+
           <!-- Visual Stage Progression Container -->
           <div class="card">
             <div class="card-header">
@@ -788,7 +776,11 @@
               </div>
             </div>
           </div>
+        </section>
 
+        <!-- ==================== DEPLOY HISTORY ==================== -->
+        <section id="view-history" class="view-section">
+          <h1 class="visually-hidden">Deploy history</h1>
           <!-- Deployments History Table -->
           <div class="card deployments-records-card" id="deployments-records-card">
             <div class="card-header deployments-records-header">
@@ -828,15 +820,6 @@
               <div class="pagination-bar" id="deployments-pagination"></div>
             </div>
           </div>
-
-          <!-- Database Connection & Cluster Overview (visible inside Database workspace Overview) -->
-          <div class="card" id="db-overview-details-card" style="display: none;">
-            <div class="card-header">
-              <span class="card-title" id="db-overview-details-title">Database &amp; Endpoint</span>
-              <span class="badge badge-neutral" id="db-overview-access-badge">Localhost only</span>
-            </div>
-            <div class="card-body" id="db-overview-details-body"></div>
-          </div>
         </section>
 
         <!-- ==================== DEPENDENCIES VIEW ==================== -->
@@ -847,13 +830,10 @@
               <p>Packages from package.json and requirements.txt, with the version installed where the app runs</p>
             </div>
             <div class="view-actions">
-              <span class="badge badge-neutral" id="app-deps-badge"></span>
               <button type="button" class="btn btn-secondary" id="app-deps-refresh">Refresh</button>
             </div>
           </div>
-          <div class="card">
-            <div class="card-body" id="app-deps-body"></div>
-          </div>
+          <div id="app-deps-body"></div>
         </section>
 
         <!-- ==================== 5. RELEASES VIEW ==================== -->
@@ -2017,22 +1997,7 @@
               <button class="btn btn-primary" id="users-create-btn" hidden>Create account</button>
             </div>
           </div>
-          <div class="table-responsive acct-table-wrap">
-            <table class="table acct-table">
-              <thead>
-                <tr>
-                  <th>User</th>
-                  <th>Role</th>
-                  <th>Access</th>
-                  <th>2FA</th>
-                  <th>Status</th>
-                  <th>Last sign-in</th>
-                  <th style="text-align: right;">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="users-list-body"></tbody>
-            </table>
-          </div>
+          <div id="users-list"></div>
         </section>
 
         <!-- ==================== ADMIN: REQUESTS VIEW ==================== -->
@@ -2113,7 +2078,7 @@
           <button type="button" class="crumb" onclick="navigateTo('admin')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg><span>Admin</span></button>
           <div class="view-header">
             <div class="view-title-group">
-              <p class="eyebrow">Ports, CPU, memory, disk and backups in one place</p>
+              <p class="eyebrow">How much each app may use</p>
               <h1>App Configs</h1>
             </div>
             <div class="view-actions">
@@ -2122,14 +2087,7 @@
           </div>
           <div id="limits-banner" class="acct-callout" hidden></div>
           <div id="isolation-banner" class="acct-callout" hidden></div>
-          <div class="table-responsive acct-table-wrap">
-            <table class="table acct-table lim-table">
-              <thead>
-                <tr><th>App</th><th>Type</th><th>Server</th><th>Port</th><th>Extra ports</th><th>CPU (% of a core)</th><th>Memory (MB)</th><th>Disk</th><th>Backups</th><th style="text-align: right;">Action</th></tr>
-              </thead>
-              <tbody id="limits-list-body"></tbody>
-            </table>
-          </div>
+          <div id="limits-list"></div>
           <p class="page-note table-note">CPU and memory are enforced when WebDep runs as root. Limits are checked shortly after an app starts or restarts and then every 2 minutes. An app that grows past its disk limit is stopped and can't be started until it is under the limit; an app at its memory or CPU limit keeps running but is slowed down. In each case the people who can see the app get a pop-up explaining it. Backups is the most an app can hold at a time.</p>
         </section>
 
@@ -2157,19 +2115,17 @@
         <!-- ==================== APP PERMISSIONS TAB ==================== -->
         <!-- App Settings: the app's own settings and its domains (opens the existing editors) -->
         <section id="view-app-settings" class="view-section">
-          <div class="view-header">
-            <div class="view-title-group">
-              <h1>Settings</h1>
-              <p id="app-settings-subtitle">This app's configuration and domains</p>
-            </div>
+          <div class="settings-find-row">
+            <p class="page-note">Every setting is on one of these cards.</p>
+            <input type="search" id="app-settings-find" class="form-control" placeholder="Find a setting, like port" aria-label="Find a setting" autocomplete="off">
           </div>
-          <div id="app-settings-content" class="app-settings-grid"></div>
+          <div id="app-settings-cards"></div>
         </section>
 
         <section id="view-access" class="view-section">
           <div class="view-header view-header-sub">
             <div class="view-title-group">
-              <h1 id="access-view-title">People</h1>
+              <h1 id="access-view-title">Access</h1>
               <p id="access-view-subtitle">Who can use this app, and what they can do</p>
             </div>
             <div class="view-actions"><button type="button" class="btn btn-primary" id="access-add-btn">Add person</button></div>
@@ -2318,7 +2274,7 @@
       <div class="modal-header">
         <div>
           <h3 class="modal-title" id="modal-website-title">New website</h3>
-          <div class="modal-sub">Runs in its own space, with its own port</div>
+          <div class="modal-sub" id="modal-website-subtitle">Runs in its own space, with its own port</div>
         </div>
         <button class="modal-close" data-close-modal>&times;</button>
       </div>
@@ -2342,7 +2298,7 @@
           </div></div><div class="grid-2 tight"><div class="form-group">
               <label class="form-label" for="website-name">Website Name *</label>
               <input type="text" id="website-name" class="form-control" placeholder="Website name" required>
-            </div><div class="form-group">
+            </div><div class="form-group" data-part="port">
               <label class="form-label" for="website-port">Port *</label>
               <input type="number" id="website-port" class="form-control" placeholder="Port" required min="1"
                 max="65535">
@@ -2371,7 +2327,7 @@
             </div><div class="form-group">
               <label class="form-label" for="website-branch">Branch *</label>
               <input type="text" id="website-branch" class="form-control" value="main" required>
-            </div><label class="switch-row" id="website-auto-deploy-row"><span><strong>Deploy on every push</strong><small>GitHub tells WebDep about new commits. Set up the webhook in the app's Settings.</small></span><input type="checkbox" id="website-auto-deploy" class="acct-switch"></label>
+            </div><label class="switch-row" id="website-auto-deploy-row"><span><strong>Deploy on every push</strong><small>GitHub tells WebDep about new commits. The webhook is set up in Settings › Code.</small></span><input type="checkbox" id="website-auto-deploy" class="acct-switch"></label>
 </section>
 <section class="step" data-title="Address">
 <div class="form-group">
@@ -2459,7 +2415,7 @@
 <div class="game-panel-note" id="service-game-note"></div><div class="game-panel-warn" id="service-game-warn" style="display: none;"></div></div><div class="grid-2 tight"><div class="form-group">
               <label class="form-label" for="service-name">Service Name *</label>
               <input type="text" id="service-name" class="form-control" placeholder="Service name" required>
-            </div><div class="form-group">
+            </div><div class="form-group" data-part="port">
               <label class="form-label" for="service-port">Port *</label>
               <input type="number" id="service-port" class="form-control" placeholder="Port" min="1"
                 max="65535" required>
@@ -2497,7 +2453,7 @@
               <select id="service-git-credential" class="form-control" style="margin-top: 6px; font-size: 12px;"
                 aria-label="Repository access"></select>
               <div id="service-git-credential-hint" style="font-size: 11px; color: var(--text-dim); margin-top: 4px;"></div>
-          <label class="switch-row"><span><strong>Deploy on every push</strong><small>GitHub tells WebDep about new commits. Set up the webhook in the app's Settings.</small></span><input type="checkbox" id="service-auto-deploy" class="acct-switch"></label>
+          <label class="switch-row"><span><strong>Deploy on every push</strong><small>GitHub tells WebDep about new commits. The webhook is set up in Settings › Code.</small></span><input type="checkbox" id="service-auto-deploy" class="acct-switch"></label>
 </div><div class="form-group" id="service-branch-group" style="display: none;">
               <label class="form-label" for="service-branch">Branch *</label>
               <input type="text" id="service-branch" class="form-control" value="main">
@@ -2555,53 +2511,19 @@
   </div>
 
   <!-- CADDY REVERSE PROXY & AUTO-SSL MODAL -->
-  <div class="modal-overlay" id="modal-nginx">
-    <div class="modal-container" style="max-width: 650px;">
+  <!-- A SETTING OF AN APP OR DATABASE (js/setting_window.js) -->
+  <div class="modal-overlay" id="modal-setting">
+    <form class="modal-container" id="setting-window" style="max-width: 540px;" autocomplete="off" novalidate>
       <div class="modal-header">
-        <h3 class="modal-title">Domains and HTTPS</h3>
-        <button class="modal-close" data-close-modal>&times;</button>
+        <div><h3 class="modal-title" id="setting-title">Setting</h3><p class="modal-sub" id="setting-text"></p></div>
+        <button type="button" class="modal-close" data-close-modal>&times;</button>
       </div>
-      <div class="modal-body">
-        <div id="nginx-modal-status-banner" style="margin-bottom: 16px;"></div>
-
-        <!-- DOMAINS CONFIGURATION CARD -->
-        <div class="card"
-          style="padding: 16px; margin-bottom: 16px; background: rgba(255,255,255,0.02); border: 1px solid var(--border-color); border-radius: var(--radius-md);">
-          <div class="form-group" style="margin-bottom: 0;">
-            <label class="form-label" for="caddy-domains-input"
-              style="font-weight: 600; display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-              <span>Custom Domain(s)</span>
-              <span style="font-size: 11px; font-weight: 400; color: var(--text-muted);">Separate multiple with
-                commas</span>
-            </label>
-            <div style="display: flex; gap: 8px;">
-              <input type="text" id="caddy-domains-input" class="form-control"
-                placeholder="Domain names, comma separated">
-              <button class="btn btn-primary" id="caddy-save-domains-btn" onclick="saveCaddyDomains()"
-                style="white-space: nowrap;">Save &amp; Apply</button>
-            </div>
-            <div style="margin-top: 8px; font-size: 12px; color: var(--text-muted); line-height: 1.5;">
-              <span style="color: var(--accent); font-weight: 600;">DNS Setup:</span> Point your domain's
-              <strong>A</strong> or <strong>CNAME</strong> record to this server's public IP. Caddy will automatically
-              provision and renew a free Let's Encrypt / ZeroSSL TLS certificate.
-            </div>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label" for="nginx-config-preview">Auto-Generated Caddyfile</label>
-          <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">Caddy automatically provisions,
-            verifies, and renews Let's Encrypt / ZeroSSL certificates out-of-the-box with zero certbot setup.</p>
-          <textarea id="nginx-config-preview" class="form-control" rows="8" readonly
-            style="font-family: monospace; font-size: 13px;" aria-label="Auto-Generated Caddyfile"></textarea>
-        </div>
-      </div>
+      <div class="modal-body" id="setting-form"></div>
       <div class="modal-footer">
-        <button class="btn btn-secondary" data-close-modal>Close</button>
-        <button class="btn btn-primary" id="nginx-apply-btn" onclick="saveCaddyDomains()">Apply &amp; Reload
-          Caddy</button>
+        <button type="button" class="btn btn-secondary" data-close-modal id="setting-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="setting-save">Save</button>
       </div>
-    </div>
+    </form>
   </div>
 
   <!-- ADD / BULK ENV VAR MODAL -->
@@ -3219,14 +3141,10 @@
   <div class="modal-overlay" id="modal-database-details">
     <div class="modal-container" style="max-width: 600px;">
       <div class="modal-header">
-        <div style="display: flex; align-items: center; gap: 10px;">
-          <h3 class="modal-title" id="db-details-title">Connection details</h3>
-          <span class="badge badge-neutral" title="Locked after creation">Locked at creation</span>
-        </div>
+        <div><h3 class="modal-title" id="db-details-title">Login</h3><p class="modal-sub">Name, user and password stay the same for the life of the database</p></div>
         <button class="modal-close" data-close-modal>&times;</button>
       </div>
       <div class="modal-body">
-<p class="form-note">Login, port and access are fixed once a database exists. To change them, delete it and make a new one.</p>
 <div class="steps" data-steps="view">
 <section class="step" data-title="Addresses">
 <div class="form-group">
@@ -3243,7 +3161,7 @@
             <input type="text" id="db-detail-external-url" class="form-control mono" readonly>
             <button class="btn btn-secondary btn-sm" onclick="copyElementValue('db-detail-external-url')">Copy</button>
           </div>
-          <span class="form-hint">Includes ?sslmode=prefer. Uses the Network Access policy configured at creation.</span>
+          <span class="form-hint">Works from the places chosen under Settings › Access.</span>
         </div><div class="form-group">
           <label class="form-label" for="db-detail-psql" id="db-detail-cli-label">CLI Command</label>
           <div class="input-row">
@@ -3604,7 +3522,7 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Client Script -->
-  <script type="module" src="/app.js?v=4.1.9"></script>
+  <script type="module" src="/app.js?v=4.2.15"></script>
 </body>
 
 </html>

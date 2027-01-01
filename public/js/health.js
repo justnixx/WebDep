@@ -3,7 +3,12 @@
  * Both read the overview the panel already keeps, so they show the same numbers as the home page.
  */
 
-import { state, setHtmlIfChanged, escapeHtml, formatDuration, getSelectedProject, isProjectOnline, isProjectMaintenance, nodeLabel } from './state.js';
+import { state, setHtmlIfChanged, escapeHtml, formatDuration, formatRelativeTime, getSelectedDatabase, getSelectedProject, isGameServer, isProjectOnline, isProjectMaintenance, nodeLabel } from './state.js';
+import { api } from './api.js';
+import { icon } from './icons.js';
+import { engineMeta } from './db_engines.js';
+import { ago, barHtml, pct } from './uptime.js';
+import { databasePid } from './app_glance.js';
 import { formatBytesShort } from './app_usage.js';
 import { appCell, emptyRow } from './admin_pages.js';
 
@@ -40,51 +45,109 @@ function appState(p) {
   };
 }
 
-const row = ([label, value]) => `<div class="kv"><span>${label}</span><b>${value}</b></div>`;
+// What the page asked the server for, and for which app.
+let extra = { key: '', uptime: null, backups: null };
+
+const openApp = () => {
+  const isDb = state.selectedEntityKind === 'database';
+  const app = isDb ? getSelectedDatabase() : getSelectedProject();
+  return app ? { isDb, app, key: `${isDb ? 'databases' : 'projects'}/${app.id}` } : null;
+};
+
+/** Reads usage, uptime and backups, then draws the page again. */
+export async function loadAppHealth() {
+  const open = openApp();
+  if (!open) return;
+  const kind = open.isDb ? 'database' : open.app.project_kind === 'service' ? 'service' : 'website';
+  const [, uptime, backups] = await Promise.all([
+    window.loadOverview?.(),
+    api('/api/uptime').catch(() => null),
+    api(`/api/${open.key}/backups`).catch(() => null),
+  ]);
+  extra = {
+    key: open.key,
+    uptime: (uptime?.targets || []).find((t) => t.kind === kind && Number(t.id) === open.app.id) || null,
+    backups: Array.isArray(backups) ? backups : backups?.items || null,
+  };
+  renderAppHealth();
+}
+
+const check = (ok, name, note) => `<li class="${ok === null ? 'is-idle' : ok ? 'is-ok' : 'is-bad'}">${icon(ok === null ? 'clock' : ok ? 'check-circle' : 'x-circle', { size: 20, stroke: 1.8 })}<span>${name}</span><small>${note}</small></li>`;
+
+function checks({ online, since, known, answers, last }) {
+  const t = known.uptime;
+  const backup = (known.backups || []).find((b) => b.status === 'complete' || !b.status);
+  return [
+    check(online, online ? 'Running' : 'Not running', online ? `for ${since}` : 'Start it from the top of this page'),
+    !t || t.state === 'pending' ? check(null, answers, 'Waiting for the first check')
+      : t.state === 'up' ? check(true, answers, `Checked ${ago(t.lastCheckedAt)}`)
+        : check(online ? false : null, answers, t.state === 'down' ? escapeHtml(t.detail || 'No answer') : 'Not checked while it is stopped'),
+    last,
+    known.backups ? check(backup ? true : null, 'Last backup', backup ? escapeHtml(formatRelativeTime(backup.finishedAt || backup.createdAt || backup.created_at)) : 'None yet') : '',
+  ].join('');
+}
+
+function uptimeCard(t) {
+  return `<div class="card pad uptime-card">
+    <h2 class="card-heading">Uptime</h2>
+    ${t ? `<div class="uptime-figures">${[['Today', t.uptime24h], ['7 days', t.uptime7d], ['30 days', t.uptime30d]].map(([l, v]) => `<div><strong>${pct(v)}</strong>${l}</div>`).join('')}</div>
+      ${barHtml(t.bar || [])}<div class="uptime-ends"><span>24 hours ago</span><span>Now</span></div>` : '<p class="page-note">The first check is still to come. It is checked once a minute.</p>'}
+  </div>`;
+}
 
 export function renderAppHealth() {
   const body = document.getElementById('app-health-body');
-  const p = getSelectedProject();
-  if (!body || !p) return;
-  const s = appState(p);
-  const node = nodes().find((n) => Number(n.id) === Number(p.node_id)) || nodes().find((n) => n.isLocal);
-  const last = s.item?.lastSuccess || s.item?.last_success;
+  const open = openApp();
+  if (!body || !open) return;
+  const known = extra.key === open.key ? extra : { uptime: null, backups: null };
+  let facts;
+  let list;
+  if (open.isDb) {
+    const d = open.app;
+    const r = (state.overview?.resources || []).find((x) => Number(x.databaseId) === d.id);
+    const online = d.status === 'running';
+    const since = online && d.startedAt ? formatDuration(Math.max(0, (Date.now() - d.startedAt) / 1000)) : '–';
+    list = checks({ online, since, known, answers: 'Accepts connections', last: d.status === 'error' ? check(false, 'Last start', 'Failed. See the logs') : '' });
+    facts = [
+      ['Status', online ? '<span class="badge badge-success">Online</span>' : `<span class="badge badge-danger">${d.status === 'error' ? 'Error' : 'Stopped'}</span>`],
+      ['Engine', engineMeta(d).label],
+      ['Process', online && databasePid(d, r) ? `PID ${databasePid(d, r)}` : '–'],
+      ['CPU and memory', online && r ? `${(r.cpuPct || 0).toFixed(1)}%, ${escapeHtml(r.memoryFormatted || '0 MB')}` : '–'],
+      ['Disk', escapeHtml(d.diskFormatted || r?.diskFormatted || '–')],
+      ['Answer time', known.uptime?.latencyMs != null ? `${known.uptime.latencyMs} ms` : '–'],
+    ];
+  } else {
+    const p = open.app;
+    const s = appState(p);
+    const done = s.item?.lastSuccess || s.item?.last_success;
+    const doneAt = done?.finished_at || done?.started_at;
+    list = checks({ online: s.online, since: s.since, known, answers: 'Answers on its port', last: p.deployed_sha || doneAt ? check(true, 'Last successful deploy', doneAt ? escapeHtml(formatRelativeTime(doneAt)) : 'Live') : '' });
+    facts = [
+      ['Status', s.badge],
+      ['Process', s.online && (s.r?.pid || p.app_pid) ? `PID ${s.r?.pid || p.app_pid}` : '–'],
+      ['CPU and memory', s.online && s.r ? `${(s.r.cpuPct || 0).toFixed(1)}%, ${escapeHtml(s.r.memoryFormatted || '0 MB')}` : '–'],
+      ['Disk', escapeHtml(s.disk)],
+      ['Live commit', s.sha],
+      ['Answer time', known.uptime?.latencyMs != null ? `${known.uptime.latencyMs} ms` : '–'],
+    ];
+  }
+  const what = open.isDb ? 'database' : isGameServer(open.app) ? 'game server' : open.app.project_kind === 'service' ? 'service' : 'website';
   setHtmlIfChanged(body, `
     <div class="grid-2">
-      <div class="card pad">
-        <h2 class="card-heading">This app</h2>
-        ${[
-          ['Status', s.badge],
-          ['Running for', s.since],
-          ['Process', s.online && (s.r?.pid || p.app_pid) ? `PID ${s.r?.pid || p.app_pid}` : '–'],
-          ['CPU and memory', s.online && s.r ? `${(s.r.cpuPct || 0).toFixed(1)}%, ${escapeHtml(s.r.memoryFormatted || '0 MB')}` : '–'],
-          ['Disk', escapeHtml(s.disk)],
-          ['Live commit', s.sha],
-          ['Last successful deploy', last?.finished_at || last?.started_at ? escapeHtml(window.formatRelativeTime(last.finished_at || last.started_at)) : '–'],
-        ].map(row).join('')}
-      </div>
-      <div class="card pad">
-        <h2 class="card-heading">${node ? escapeHtml(nodeLabel(node)) : 'Server'}</h2>
-        ${node ? [
-          ['Status', node.status === 'online' || node.isLocal ? '<span class="badge badge-success">Online</span>' : `<span class="badge badge-warning">${escapeHtml(node.status)}</span>`],
-          ['CPU', `${Math.round(node.cpuPct || 0)}% of ${node.cpuCores || 1} core${node.cpuCores === 1 ? '' : 's'}`],
-          ['Memory', `${node.memPct || 0}% of ${formatBytesShort(node.memTotal || 0)}`],
-          ['Disk', `${node.diskPct || 0}% used, ${formatBytesShort(node.diskFree || 0)} free`],
-          ['Public address', `<span class="mono">${escapeHtml(node.publicIp || '–')}</span>`],
-          ['Web server', 'Caddy, with automatic HTTPS'],
-        ].map(row).join('') : '<p class="page-note">This server is not in the list right now.</p>'}
-      </div>
-    </div>`);
+      <div class="card pad"><h2 class="card-heading">Checks</h2><ul class="check-list">${list}</ul></div>
+      <div class="card pad"><h2 class="card-heading">This ${what}</h2>${facts.map(([name, value]) => `<div class="kv"><span>${name}</span><b>${value}</b></div>`).join('')}</div>
+    </div>
+    ${uptimeCard(known.uptime)}`);
 }
 
 export function renderServerHealth() {
   const body = document.getElementById('server-health-body');
   if (!body) return;
   const list = nodes();
-  const extra = (n) => (state.nodes || []).find((x) => Number(x.id) === Number(n.id)) || {};
+  const live = (n) => (state.nodes || []).find((x) => Number(x.id) === Number(n.id)) || {};
   setHtmlIfChanged(body, `
     ${list.map((n) => {
-    const m = extra(n).metrics || {};
+    const m = live(n).metrics || {};
     const up = n.status === 'online' || n.isLocal;
     return `<section class="card pad health-server">
         <header><h2 class="card-heading">${escapeHtml(nodeLabel(n))}</h2>${up ? '<span class="badge badge-success">Online</span>' : `<span class="badge badge-danger">${n.status === 'draining' ? 'Frozen' : 'Offline'}</span>`}

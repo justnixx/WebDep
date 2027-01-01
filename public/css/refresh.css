@@ -34,11 +34,6 @@ select.form-control {
 /* ---------- Action menu ---------- */
 
 /* ---------- Workspace header ---------- */
-.ws-banner { overflow: visible; }
-.ws-actions-toolbar { gap: 8px; }
-.ws-actions-toolbar .badge { display: inline-flex; align-items: center; gap: 5px; height: 28px; }
-.ws-actions-toolbar .badge svg { width: 12px; height: 12px; }
-.ws-btn-stop:hover { color: var(--danger-light) !important; }
 
 /* Pipeline stage labels were 10px: hard to read. */
 .water-pipeline-wrapper.compact .water-node-name { font-size: 12px !important; font-weight: 500 !important; }

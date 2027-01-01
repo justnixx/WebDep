@@ -2,7 +2,7 @@
  * Long windows are split into short steps, so nothing has to scroll. A window lists its steps as
  * `.steps > .step[data-title]`; this module adds the row of step names and the Back / Next buttons.
  * A step without anything to fill in (hidden by another choice) leaves the row.
- * Inside an app's Settings tab the same form is shown in full, without steps.
+ * With `data-only` on the window only the named step is shown: an app's setting cards open it that way.
  */
 
 const current = new WeakMap();
@@ -23,7 +23,8 @@ function titleOf(step, modal) {
 
 function usable(modal) {
   const root = rootOf(modal);
-  return [...root.querySelectorAll('.step')].filter((s) => titleOf(s, modal) !== '-'
+  const only = modal.dataset.only;
+  return [...root.querySelectorAll('.step')].filter((s) => (only ? s.dataset.title === only : titleOf(s, modal) !== '-')
     && shown(s.parentElement, root)
     && [...s.querySelectorAll('input:not([type="hidden"]), select, textarea, button, .step-content')].some((el) => shown(el, s)));
 }
@@ -46,7 +47,7 @@ function footerButtons(modal) {
 /** Draws the row of steps again and keeps the open one, or the first when it is gone. */
 export function refreshSteps(modal) {
   const root = rootOf(modal);
-  if (!root || modal.querySelector('.modal-container.is-embedded')) return;
+  if (!root) return;
   const steps = usable(modal);
   if (!steps.length) return;
   let open = current.get(modal);
@@ -91,13 +92,6 @@ export function showStep(modal, step) {
   refreshSteps(modal);
 }
 
-/** A form shown in full on a page: hides the headings of steps that have nothing to fill in. */
-export function hideEmptySteps(box) {
-  box?.querySelectorAll('.step').forEach((s) => {
-    s.classList.toggle('is-empty', ![...s.querySelectorAll('input:not([type="hidden"]), select, textarea')].some((el) => shown(el, s)));
-  });
-}
-
 function move(modal, by) {
   const steps = usable(modal);
   showStep(modal, steps[steps.indexOf(current.get(modal)) + by]);
@@ -114,6 +108,8 @@ function watch(modal) {
   new MutationObserver(() => {
     if (!modal.classList.contains('active')) {
       current.delete(modal);
+      delete modal.dataset.only;
+      delete modal.dataset.hide;
       return;
     }
     refreshSteps(modal);
@@ -123,11 +119,13 @@ function watch(modal) {
   // Before saving: go to the first field that must be filled in. Each form still does its own check.
   modal.addEventListener('click', (e) => {
     const save = e.target.closest('.modal-footer .btn-primary');
-    if (!save || !rootOf(modal) || modal.querySelector('.is-embedded')) return;
+    if (!save || !rootOf(modal)) return;
     const root = rootOf(modal);
     const empty = [...root.querySelectorAll('input, select, textarea')]
       .find((el) => !el.disabled && shown(el, root) && !el.checkValidity());
     if (!empty) return;
+    // The field is on a step this window does not show: show them all.
+    if (modal.dataset.only && !usable(modal).includes(empty.closest('.step'))) delete modal.dataset.only;
     showStepOf(empty);
     if (save.type === 'submit') {
       e.preventDefault();

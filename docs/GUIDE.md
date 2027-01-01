@@ -28,6 +28,9 @@
 - **Sign-up bot check**: the request form runs a short proof-of-work check in the browser, and
   requests are capped at 30 per hour in total. Behind a reverse proxy on the same machine (Caddy),
   the real client address comes from `X-Forwarded-For`; from anywhere else the header is ignored.
+- **Ports of an app** (**Admin › Port Config**): click **Edit ports** on an app to change its main
+  port or give it more ports, or click a free port and give it to an app. Restart the app to use
+  new ports.
 - **Port ranges**: nodes can be given a port range in **Admin › Port Config**. Nodes
   without one assign ports automatically.
 - **Daily backups**: the control database is backed up once a day to

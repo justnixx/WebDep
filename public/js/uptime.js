@@ -36,7 +36,7 @@ let data = null;
 let filter = 'all';
 let search = '';
 
-function pct(value) {
+export function pct(value) {
   if (value === null || value === undefined) return '—';
   if (value >= 100) return '100%';
   // Never round a gap up to 100%: 99.996 shows as 99.99%.
@@ -57,14 +57,14 @@ function slotClass(value) {
   return 'is-down';
 }
 
-function ago(ms) {
+export function ago(ms) {
   if (!ms) return '';
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
   if (s < 60) return `${s}s ago`;
   return `${Math.round(s / 60)}m ago`;
 }
 
-function barHtml(bar) {
+export function barHtml(bar) {
   const slots = bar.map((v, i) => {
     const hoursAgo = (bar.length - i) / 2;
     const tip = `${hoursAgo === 0.5 ? 'Last 30 min' : `${hoursAgo - 0.5}–${hoursAgo} h ago`}: ${v === null ? 'no data' : pct(v)}`;

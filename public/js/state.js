@@ -439,6 +439,7 @@ window.copyTextToClipboard = copyTextToClipboard;
 // ============================================================================
 const WEBSITE_WORKSPACE_TABS = new Set([
   'deployments',
+  'history',
   'github',
   'logs',
   'env',
@@ -458,6 +459,7 @@ const DATABASE_WORKSPACE_TABS = new Set([
   'logs',
   'files',
   'backups',
+  'monitor',
   'audit',
   'access',
   'app-settings',
@@ -537,41 +539,12 @@ function shortSha(sha) {
 }
 window.shortSha = shortSha;
 
-// Dialogs shown inline inside a page (the app's Settings tab) instead of as pop-ups. The box
-// keeps its form and save logic; only where it sits changes. modalId -> { box, placeholder }.
-const embeddedModals = new Map();
-
-/** Moves a dialog's box into `host`, shown inline. Idempotent. */
-function embedModal(modalId, host) {
-  const box = embeddedModals.get(modalId)?.box || document.querySelector(`#${modalId} > .modal-container`);
-  if (!box || !host) return;
-  if (!embeddedModals.has(modalId)) {
-    const placeholder = document.createComment(`embedded:${modalId}`);
-    box.before(placeholder);
-    embeddedModals.set(modalId, { box, placeholder });
-  }
-  if (box.parentElement !== host) host.appendChild(box);
-  box.classList.add('is-embedded');
-}
-
-/** Puts every embedded dialog back in its pop-up, so it opens normally elsewhere. */
-function restoreEmbeddedModals() {
-  for (const { box, placeholder } of embeddedModals.values()) {
-    box.classList.remove('is-embedded');
-    placeholder.after(box);
-    placeholder.remove();
-  }
-  embeddedModals.clear();
-}
-
 function openModal(modalId) {
-  if (embeddedModals.has(modalId)) return; // already on the page
   animateModalOpen(modalId);
 }
 window.openModal = openModal;
 
 function closeModal(modalId) {
-  if (embeddedModals.has(modalId)) return; // stays on the page after saving
   animateModalClose(modalId);
 }
 window.closeModal = closeModal;
@@ -1064,8 +1037,6 @@ export {
   copyTextToClipboard,
   openModal,
   closeModal,
-  embedModal,
-  restoreEmbeddedModals,
   getDialogElements,
   prepareDialogModal,
   showConfirmDialog,

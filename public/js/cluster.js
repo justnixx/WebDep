@@ -22,7 +22,8 @@ import {
   showPromptDialog,
 } from './state.js';
 import { api, toast } from './api.js';
-import { appCell, emptyRow } from './admin_pages.js';
+import { appCell, appMark, appTone, emptyRow } from './admin_pages.js';
+import { openAppPorts, saveExtraPorts } from './app_ports.js';
 import { nodeNetChartHtml, syncNodeNetCharts, stopNodeNetCharts } from './node_net_charts.js';
 
 function formatBytesHuman(bytes) {
@@ -1128,7 +1129,7 @@ function renderIpAddresses(nid) {
   const list = ipsAddrs.get(nid) || [];
   return `<div class="card pad">
     <h2 class="card-heading">IP addresses</h2>
-    <p class="page-note">For a server with several public IPs: add them, then choose one per app in the list below. Apps without a choice use every IP.</p>
+    <p class="page-note">For a server with several public IPs: add them, then choose one per app with Edit ports. Apps without a choice use every IP.</p>
     <div class="ipx-addr-list">${list.map((a) => `<div class="ipx-addr">
         <span class="ipx-addr-ip">${escapeHtml(a.ip)}</span>
         ${a.label ? `<span class="acct-muted">${escapeHtml(a.label)}</span>` : ''}
@@ -1142,17 +1143,6 @@ function renderIpAddresses(nid) {
     </div>
   </div>`;
 }
-
-function appIpSelect(appId, nid) {
-  const list = ipsAddrs.get(nid) || [];
-  const current = projectById(appId)?.bind_ip || '';
-  if (!list.length && !current) return '<span class="acct-muted">Every IP</span>';
-  const opts = [`<option value="">Every IP</option>`]
-    .concat(list.map((a) => `<option value="${escapeHtml(a.ip)}" ${a.ip === current ? 'selected' : ''}>${escapeHtml(a.ip)}${a.label ? ` (${escapeHtml(a.label)})` : ''}</option>`));
-  if (current && !list.some((a) => a.ip === current)) opts.push(`<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}</option>`);
-  return `<select class="form-control ipx-ip-select" data-app="${appId}" aria-label="IP the app is served on">${opts.join('')}</select>`;
-}
-
 
 /** in-use | extra | free | closed */
 function portState(p) {
@@ -1235,14 +1225,7 @@ function renderPortMap(ports) {
   }).join('')}</div>`;
 }
 
-function appActionButtons(appId, running, others) {
-  return `<button class="btn btn-sm ${running ? 'ipx-btn-stop' : 'ipx-btn-start'}" data-ipx-act="${running ? 'app-stop' : 'app-start'}" data-app="${appId}">${running ? 'Stop' : 'Start'}</button>
-    ${others.length ? `<select class="form-control ipx-move" data-app="${appId}" aria-label="Move to another node">
-      <option value="">Move to server</option>${others.map((t) => `<option value="${t.id}">${escapeHtml(nodeLabel(t))}</option>`).join('')}
-    </select>` : ''}`;
-}
-
-function renderDetail(ports, others) {
+function renderDetail(ports) {
   const picked = ports.filter((p) => ipsUi.selected.has(p.port));
   if (!picked.length) {
     return `<div class="ipx-detail-empty">
@@ -1280,15 +1263,12 @@ function renderDetail(ports, others) {
         <div class="acct-person-sub">${kindLabel(u.kind)} &middot; ${u.running ? 'Running' : 'Stopped'}${u.role === 'extra' ? ' &middot; extra port' : ''}</div>
       </div>
       ${u.role === 'main' && u.access ? `<p class="ipx-access"><strong>${escapeHtml((ACCESS_TEXT[u.access] || u.access).split(':')[0])}</strong>: ${escapeHtml((ACCESS_TEXT[u.access] || '').split(': ')[1] || '')}. Change it in the app's settings.</p>` : ''}
-      ${u.role === 'main'
-        ? `<div class="ipx-detail-actions">
-            <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="5" autocomplete="off" class="form-control ipx-port-pick" id="ipx-port-pick" placeholder="New port" aria-label="New port">
-            <button class="btn btn-secondary btn-sm" data-ipx-act="app-port" data-app="${u.id}" data-kind="${u.kind}">Change port</button>
-          </div>
-          <p class="acct-muted">Type a free port, or leave it empty to use the next free one. Updates its firewall and domain routes.</p>`
-        : '<p class="acct-muted">Change extra ports in Admin &rsaquo; App Configs.</p>'}`;
+      <div class="ipx-detail-actions"><button type="button" class="btn btn-secondary btn-sm" data-ipx-act="app-ports" data-key="${u.kind}:${u.id}">Change its ports</button></div>`;
   } else {
-    body = `<div class="ipx-detail-actions">
+    const apps = appsOnServer(ports);
+    body = `${p.open && p.inPool && apps.length ? `<div class="form-group"><label class="form-label" for="ipx-give">Give it to an app</label>
+      <div class="input-row"><select id="ipx-give" class="form-control">${apps.map((a) => `<option value="${a.kind}:${a.id}">${escapeHtml(a.name)}</option>`).join('')}</select><button type="button" class="btn btn-primary" data-ipx-act="give">Give</button></div></div>` : ''}
+      <div class="ipx-detail-actions">
         ${p.open ? '<button class="btn btn-secondary btn-sm" data-ipx-act="close-one">Close port</button>' : '<button class="btn btn-secondary btn-sm" data-ipx-act="open-one">Open port</button>'}
         ${p.public ? '<button class="btn btn-secondary btn-sm" data-ipx-act="private-one">Make private</button>' : '<button class="btn btn-secondary btn-sm" data-ipx-act="public-one">Make public</button>'}
         <button class="btn btn-sm ipx-btn-remove" data-ipx-act="remove-one">Remove port</button>
@@ -1301,35 +1281,33 @@ function renderDetail(ports, others) {
     ${body}`;
 }
 
-function renderAppsTable(ports, others) {
+/** Every app with a port here: `{ kind, id, name, running, main, extra, ip }`, by main port. */
+function appsOnServer(ports) {
   const apps = new Map();
   ports.forEach((p) => {
     if (!p.usedBy) return;
     const key = `${p.usedBy.kind}:${p.usedBy.id}`;
-    const row = apps.get(key) || { ...p.usedBy, main: null, extra: [] };
+    const row = apps.get(key) || { ...p.usedBy, main: null, extra: [], ip: p.usedBy.kind === 'database' ? '' : projectById(p.usedBy.id)?.bind_ip || '' };
     if (p.usedBy.role === 'extra') row.extra.push(p.port); else row.main = p.port;
     row.running = row.running || p.usedBy.running;
     apps.set(key, row);
   });
+  return [...apps.values()].sort((a, b) => (a.main || 0) - (b.main || 0));
+}
+
+function renderApps(ports) {
   const q = (document.getElementById('ips-search')?.value || '').trim().toLowerCase();
-  const list = [...apps.values()]
-    .filter((a) => !q || a.name.toLowerCase().includes(q) || String(a.main).includes(q))
-    .sort((a, b) => (a.main || 0) - (b.main || 0));
+  const list = appsOnServer(ports).filter((a) => !q || a.name.toLowerCase().includes(q) || [a.main, ...a.extra].some((p) => String(p).includes(q)));
   if (!list.length) return '';
-  return `<div class="card">
-    <div class="card-header"><h2 class="card-heading">Apps on this server</h2></div>
-    <div class="table-responsive"><table class="table acct-table">
-      <thead><tr><th>App</th><th>Port</th><th>IP</th><th>Extra ports</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
-      <tbody>${list.map((a) => `<tr>
-        <td>${appCell(a.kind, a.id, a.name, kindLabel(a.kind))}</td>
-        <td>${a.main ? `<button type="button" class="ipx-port-link" data-ipx-jump="${a.main}">${a.main}</button>` : '-'}</td>
-        <td>${a.kind !== 'database' ? appIpSelect(a.id, Number(ipsUi.nodeId)) : '<span class="acct-muted">-</span>'}</td>
-        <td>${a.extra.length ? a.extra.map((x) => `<button type="button" class="ipx-port-link" data-ipx-jump="${x}">${x}</button>`).join(' ') : '<span class="acct-muted">None</span>'}</td>
-        <td>${a.running ? '<span class="badge badge-success">Running</span>' : '<span class="badge badge-neutral">Stopped</span>'}</td>
-        <td><div class="acct-actions">${a.kind !== 'database' ? appActionButtons(a.id, a.running, others) : '<span class="acct-muted">Ports: App Configs</span>'}</div></td>
-      </tr>`).join('')}</tbody>
-    </table></div>
-  </div>`;
+  const jump = (p) => `<button type="button" class="ipx-port-link" data-ipx-jump="${p}">${p}</button>`;
+  const hasIps = (ipsAddrs.get(Number(ipsUi.nodeId)) || []).length > 0;
+  return `<h2 class="section-title ipx-apps-title">Apps on this server</h2>
+    <div class="setting-grid">${list.map((a) => `<section class="setting-card" style="--tone:${appTone(a.kind, a.id)}">
+      <header>${appMark(a.kind, a.id)}<div><h3>${escapeHtml(a.name)}</h3><p>${kindLabel(a.kind)} · ${a.running ? 'Running' : 'Stopped'}</p></div><button type="button" class="btn btn-secondary btn-sm" data-ipx-act="app-ports" data-key="${a.kind}:${a.id}">Edit ports</button></header>
+      <div class="kv"><span>Main port</span><b>${a.main ? jump(a.main) : '–'}</b></div>
+      <div class="kv"><span>More ports</span><b class="ipx-more">${a.extra.length ? a.extra.map(jump).join('') : 'None'}</b></div>
+      ${hasIps && a.kind !== 'database' ? `<div class="kv"><span>IP address</span><b>${escapeHtml(a.ip || 'Every IP')}</b></div>` : ''}
+    </section>`).join('')}</div>`;
 }
 
 function renderFirewallBanner(pool, data) {
@@ -1381,7 +1359,6 @@ export async function loadIpsView(reloadPools = true) {
   const data = ipsPools.get(nid) || {};
   const pool = data.pool || { ports: [] };
   const ports = pool.ports || [];
-  const others = nodes.filter((t) => t.status === 'online' && Number(t.id) !== nid);
   const c = poolCounts(ports);
   ipsUi.selected = new Set([...ipsUi.selected].filter((p) => ports.some((x) => x.port === p)));
   const pill = (key, label, count) => `<button type="button" class="pill ${ipsUi.stateFilter === key ? 'active' : ''}" data-ipx-filter="${key}">${label} <span class="ipx-pill-count">${count}</span></button>`;
@@ -1409,11 +1386,12 @@ export async function loadIpsView(reloadPools = true) {
       ${renderUsageBar(c)}
       ${ports.length ? `<div class="ipx-main">
         <div class="ipx-map">${renderPortMap(ports)}</div>
-        <aside class="ipx-detail" aria-live="polite">${renderDetail(ports, others)}</aside>
+        <aside class="ipx-detail" aria-live="polite">${renderDetail(ports)}</aside>
       </div>` : renderPortMap(ports)}
     </div>
-    <div class="grid-2 ipx-setup">${renderPortSettings(nid, pool, data)}${renderIpAddresses(nid)}</div>
-    ${renderAppsTable(ports, others)}`}`;
+    ${renderApps(ports)}
+    <h2 class="section-title ipx-apps-title">Server</h2>
+    <div class="grid-2 ipx-setup">${renderPortSettings(nid, pool, data)}${renderIpAddresses(nid)}</div>`}`;
 }
 
 async function portRequest(nodeId, method, path, body) {
@@ -1430,7 +1408,6 @@ async function runIpxAction(act, el) {
   const ports = ipsPools.get(nid)?.pool?.ports || [];
   const picked = ports.filter((p) => ipsUi.selected.has(p.port));
   const one = picked[0];
-  const appId = Number(el.dataset.app || 0);
   switch (act) {
     case 'toggle-select':
       ipsUi.selectMode = !ipsUi.selectMode;
@@ -1510,23 +1487,23 @@ async function runIpxAction(act, el) {
       toast('IP address removed.', 'success');
       return loadIpsView(false);
     }
-    case 'app-port': {
-      const typed = (document.getElementById('ipx-port-pick')?.value || '').trim();
-      if (typed && !/^\d{1,5}$/.test(typed)) return toast('Enter a port number.', 'warning');
-      const pick = Number(typed || 0);
-      const base = el.dataset.kind === 'database' ? `/api/databases/${appId}` : `/api/projects/${appId}`;
-      const res = await api(`${base}/port`, { method: 'PUT', body: { port: pick || null } });
-      const moved = Number(res?.port || pick || 0);
-      if (moved) ipsUi.selected = new Set([moved]);
-      toast(moved ? `Moved to port ${moved}.` : 'Port changed.', 'success');
-      if (res && res.linkedAppNeedsRestart) toast('Restart the linked app to use the new database port.', 'warning');
+    case 'app-ports': {
+      const app = appsOnServer(ports).find((a) => `${a.kind}:${a.id}` === el.dataset.key);
+      const hasRange = ports.some((p) => p.inPool);
+      openAppPorts(app, {
+        free: hasRange ? ports.filter((p) => p.inPool && p.open && !p.usedBy).map((p) => p.port) : null,
+        ips: ipsAddrs.get(nid) || [],
+        saved: () => loadIpsView(true),
+      });
+      return undefined;
+    }
+    case 'give': {
+      const key = document.getElementById('ipx-give').value;
+      const app = appsOnServer(ports).find((a) => `${a.kind}:${a.id}` === key);
+      await saveExtraPorts(app, [...app.extra, one.port].sort((a, b) => a - b));
+      toast(`Port ${one.port} now belongs to ${app.name}.${app.kind !== 'database' && app.running ? ' Restart it to use the port.' : ''}`, 'success');
       return loadIpsView(true);
     }
-    case 'app-stop':
-    case 'app-start':
-      await api(`/api/projects/${appId}/${act === 'app-stop' ? 'stop' : 'start'}`, { method: 'POST' });
-      toast(act === 'app-stop' ? 'App stopped.' : 'App started.', 'success');
-      return loadIpsView(true);
     default:
       return undefined;
   }
@@ -1575,21 +1552,6 @@ document.getElementById('ips-view-body')?.addEventListener('click', async (e) =>
   return undefined;
 });
 
-// Enter in the port box applies the change, like clicking Change port.
-document.getElementById('ips-view-body')?.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || e.target.id !== 'ipx-port-pick') return;
-  e.preventDefault();
-  e.target.closest('.ipx-detail-actions')?.querySelector('[data-ipx-act="app-port"]')?.click();
-});
-
-document.getElementById('ips-view-body')?.addEventListener('change', (e) => {
-  const sel = e.target.closest('.ipx-move');
-  if (!sel || !sel.value) return;
-  const target = Number(sel.value);
-  const appId = Number(sel.dataset.app);
-  sel.value = '';
-  void openMoveToNodeModal(appId, target);
-});
 document.getElementById('ips-search')?.addEventListener('input', debounce(() => void loadIpsView(false), 200));
 
 export async function loadMovesView() {
@@ -1730,16 +1692,3 @@ window.handleNoFreePort = handleNoFreePort;
 window.loadIpsView = loadIpsView;
 window.loadMovesView = loadMovesView;
 
-document.getElementById('ips-view-body')?.addEventListener('change', async (e) => {
-  const sel = e.target.closest('.ipx-ip-select');
-  if (!sel) return;
-  sel.disabled = true;
-  try {
-    await api(`/api/projects/${sel.dataset.app}/ip`, { method: 'PUT', body: { ip: sel.value } });
-    toast(sel.value ? `Now served on ${sel.value}. Caddy updated.` : 'Now served on every IP. Caddy updated.', 'success');
-    await loadIpsView(true);
-  } catch (err) {
-    toast(err.message, 'error');
-    await loadIpsView(false);
-  }
-});

@@ -13,6 +13,13 @@ const byId = (id) => document.getElementById(id);
 // Port
 // ============================================================================
 
+/** "https://A.com/x, b.com" as ["a.com", "b.com"]. */
+export function cleanDomainList(text) {
+  return String(text || '').split(/[\n,;]+/)
+    .map((d) => d.trim().replace(/^https?:\/\//i, '').split('/')[0].trim().toLowerCase())
+    .filter(Boolean);
+}
+
 /**
  * Asks the server for the port a new app or database should use: the node's open ports one by one,
  * skipping used ones and ones something already listens on. Returns the port, or null after

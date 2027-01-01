@@ -510,7 +510,7 @@ pub async fn check_assignable_for(db: &DbPool, node_id: i64, port: u16, owner: O
         .await
         .map_err(|e| e.to_string())?;
     match open {
-        None => return Err(format!("Port {port} isn't in this node's port list. Add it first.")),
+        None => return Err(format!("Port {port} isn't in this server's port list. Add it in Admin > Port Config first.")),
         Some(false) => return Err(format!("Port {port} is closed. Open it first.")),
         Some(true) => {}
     }
