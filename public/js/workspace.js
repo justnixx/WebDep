@@ -225,7 +225,8 @@ window.addEventListener('pageshow', (e) => {
 function updateBreadcrumbs() {
   const inside = WEBSITE_WORKSPACE_TABS.has(state.currentView);
   const open = inside ? (state.selectedEntityKind === 'database' ? getSelectedDatabase() : getSelectedProject()) : null;
-  const heading = document.querySelector(`#view-${state.currentView} h1`)?.textContent.trim();
+  const title = document.querySelector(`#view-${state.currentView} h1`);
+  const heading = title?.dataset.page || title?.textContent.trim();
   const name = open?.name || (state.currentView === 'overview' ? '' : heading);
   document.title = name ? `${name} · WebDep` : 'WebDep — VPS Manager';
 }

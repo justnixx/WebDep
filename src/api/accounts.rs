@@ -508,7 +508,9 @@ pub(crate) async fn my_sessions_handler(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let user = require_current_user(&state, &headers).await?;
-    let current = extract_session_id(&headers).map(|s| crate::auth::manager::session_ref(&s));
+    let current = extract_session_id(&headers)
+        // The list is made from the stored keys, so this one has to be too.
+        .map(|s| crate::auth::manager::session_ref(&crate::auth::manager::session_key(&s)));
     let list = state.auth.list_user_sessions(user.id).await;
     Ok(Json(serde_json::json!({ "sessions": list, "current": current })))
 }
@@ -855,6 +857,21 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         let (st, _) = call(&router, Method::GET, "/api/projects", temp_s, json!({})).await;
         assert_eq!(st, StatusCode::OK);
+    }
+
+    /// "This device" in My Account: the current session is one of the listed ones.
+    #[tokio::test]
+    async fn own_sessions_mark_the_current_one() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let here = state.auth.create_session(1).await.unwrap();
+        let other = state.auth.create_session(1).await.unwrap();
+        let (st, body) = call(&router, Method::GET, "/api/auth/sessions", Some((here.id.as_str(), here.csrf_token.as_str())), json!({})).await;
+        assert_eq!(st, StatusCode::OK);
+        let marked: Vec<_> = body["sessions"].as_array().unwrap().iter().filter(|s| s["ref"] == body["current"]).collect();
+        assert_eq!(marked.len(), 1, "{body}");
+        let other_ref = crate::auth::manager::session_ref(&crate::auth::manager::session_key(&other.id));
+        assert_ne!(body["current"], json!(other_ref));
     }
 
     #[tokio::test]

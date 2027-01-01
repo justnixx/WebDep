@@ -215,7 +215,7 @@ function renderServiceCards(list) {
       lead: domains.length
         ? `${icon('globe', { size: 15 })}<a href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(domains[0])}</a>${domains.length > 1 ? `<small>and ${domains.length - 1} more</small>` : ''}`
         : `${icon('server', { size: 15 })}<span>Port ${p.port || '–'}</span>`,
-      dot: isBuilding ? 'maintenance' : isOnline ? 'online' : 'offline',
+      dot: isBuilding ? 'building' : isOnline ? 'online' : 'offline',
       status: isBuilding ? 'Building' : isOnline ? 'Online' : 'Stopped',
       facts: [
         manual

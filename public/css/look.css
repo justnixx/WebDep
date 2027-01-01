@@ -134,12 +134,6 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
 .tick-list { list-style: none; margin-top: 12px; }
 .tick-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border-subtle); }
 .tick-list svg { width: 17px; color: var(--success); }
-.settings-cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.project-card.settings-card { border-radius: var(--radius-lg); }
-.settings-card .project-info-title { font: 400 22px/1.1 var(--font-display) !important; letter-spacing: 0.035em; text-transform: uppercase; }
-.settings-card .project-card-icon { display: none; }
-.settings-sec-label { font-size: 12.5px; }
-.settings-sec-val { font-size: 14px; }
 .colour-card { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 14px 28px; }
 .colour-card .card-heading { margin-bottom: 4px; }
 .colour-control { display: grid; gap: 8px; }
@@ -216,7 +210,7 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
   .grid-3 { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 }
 @media (max-width: 760px) {
-  .grid-2:not(.tight), .settings-cards-grid, .colour-card { grid-template-columns: minmax(0, 1fr); }
+  .grid-2:not(.tight), .colour-card { grid-template-columns: minmax(0, 1fr); }
   .modal-overlay { padding: 10px; }
   .modal-container { max-height: calc(100dvh - 20px); }
   .modal-header { padding: 14px 16px 0; }

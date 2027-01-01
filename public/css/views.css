@@ -25,52 +25,6 @@
 }
 
 /* Website, Service & Database Cards */
-.project-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-/* Uniform card header icon badge: identical 28px optical size across Websites, Services, and Databases */
-.project-card-icon {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.project-card-icon svg {
-  width: 28px !important;
-  height: 28px !important;
-  max-width: 28px !important;
-  max-height: 28px !important;
-  display: block;
-}
-
-.project-info-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-main);
-  text-decoration: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.project-card-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
-}
 
 /* ---------- Logs ---------- */
 .log-console-wrapper {
@@ -352,68 +306,6 @@
   text-overflow: ellipsis;
 }
 
-/* Modern, Clean Compact Card Settings Layout */
-/* Compact cards three to a row (sharing one height, buttons on the bottom edge); cards that grow
-   with content (GitHub tokens, themes, users) take the full width below. */
-.settings-cards-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: stretch;
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-@media (max-width: 1280px) {
-  .settings-cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-.settings-card > .project-card-actions,
-.settings-card form > .project-card-actions {
-  margin-top: auto;
-  padding-top: 12px;
-}
-
-.project-card.settings-card {
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  box-sizing: border-box;
-  margin-bottom: 0;
-  transition: border-color var(--transition-fast);
-}
-
-.project-card.settings-card:hover {
-  border-color: var(--border-medium);
-}
-
-/* Group headings that split the settings into Platform / Deploy / Access / Appearance. */
-
-/* Accounts card sits in the top row beside Platform Update and Server Controls, so its fields stack.
-   When the page has two columns the card takes the full row and splits into two. */
-
-.settings-card form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex: 1;
-}
-
-.settings-sec-label {
-  font-size: 11px;
-  color: var(--text-dim);
-  font-weight: 500;
-}
-
-.settings-sec-val {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-main);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* ============================================================================
    Overview Live Resource Telemetry Breakdown
    ============================================================================ */
@@ -471,10 +363,7 @@
   background: transparent;
 }
 
-.res-workload-icon .icon,
-.res-workload-icon .devicon,
-.project-card-icon .icon,
-.project-card-icon .devicon {
+.res-workload-icon .icon, .res-workload-icon .devicon {
   display: block;
 }
 

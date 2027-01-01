@@ -58,12 +58,12 @@
 .top-btn:hover, .top-btn.active { background: var(--ink-4); color: var(--text-main); }
 .top-btn svg { width: 19px; height: 19px; stroke-width: 1.8; }
 .user-avatar { width: 27px; height: 27px; border-radius: 50%; display: grid; place-items: center; flex: none; font: 600 12px var(--font-menu); background: color-mix(in srgb, var(--accent) 34%, var(--bg-card)); color: var(--text-main); }
-.user-name { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-snippet { display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.user-snippet .user-avatar { width: 38px; height: 38px; font-size: 13.5px; }
+.user-snippet:hover .user-avatar, .user-snippet.active .user-avatar { box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--border-medium); }
 
 /* A quiet dot while the panel answers, a clear message when it does not. */
-.server-pill { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: var(--radius-full); font-size: 12.5px; color: var(--text-muted); }
-.server-pill:has(.status-dot.online) #server-status-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.server-pill:has(.status-dot.offline) { padding: 7px 14px; border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger); font-weight: 600; }
+.server-pill:empty { display: none; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); display: inline-block; flex: none; }
 .status-dot.online { background: var(--success); }
 .status-dot.offline { background: var(--danger); }
@@ -130,7 +130,6 @@
   .view-header-sub h1 { font-size: 22px; }
 }
 @media (max-width: 560px) {
-  .user-snippet .user-name { display: none; }
   .view-actions { width: 100%; }
   .view-actions > .form-control { flex: 1 1 160px; width: auto !important; }
 }

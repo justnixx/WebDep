@@ -7,9 +7,7 @@
 }
 
 @media (max-width: 900px) {
-  .projects-grid,
-  .nodes-grid,
-  .settings-cards-grid { grid-template-columns: 1fr; }
+  .projects-grid, .nodes-grid { grid-template-columns: 1fr; }
   .env-quick-add-bar { grid-template-columns: 1fr; gap: 10px; }
   .env-quick-submit .env-quick-label { display: none; }
 

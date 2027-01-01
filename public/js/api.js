@@ -9,15 +9,12 @@ import { animateToastEnter, animateToastExit } from './motion_ui.js';
 
 let panelReachable = true;
 
-/** Keeps the pill in the header honest: green only while the panel answers. */
+/** The header warns only while the panel does not answer. */
 function setPanelReachable(reachable) {
   if (reachable === panelReachable) return;
   panelReachable = reachable;
-  const dot = document.getElementById('server-status-dot');
-  dot?.classList.toggle('online', reachable);
-  dot?.classList.toggle('offline', !reachable);
   const text = document.getElementById('server-status-text');
-  if (text) text.textContent = reachable ? 'Server Online' : 'Server Offline';
+  if (text) text.textContent = reachable ? '' : 'Panel offline';
 }
 
 export const isPanelReachable = () => panelReachable;

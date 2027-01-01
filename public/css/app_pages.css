@@ -7,12 +7,18 @@
 .projects-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 16px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.app-card { display: flex; flex-direction: column; gap: 0; min-width: 0; padding: 0; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 20px; background: linear-gradient(180deg, var(--tone-wash), transparent 100px), var(--bg-card); cursor: pointer; transition: border-color var(--transition-fast); }
+.app-card { position: relative; display: flex; flex-direction: column; gap: 0; min-width: 0; padding: 0; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 20px; background: linear-gradient(180deg, var(--tone-wash), transparent 100px), var(--bg-card); cursor: pointer; transition: border-color var(--transition-fast); }
 .app-card:hover { border-color: var(--tone-line); }
 .app-card-head { display: flex; align-items: center; gap: 14px; padding: 18px 18px 14px; }
 .app-card-name { flex: 1; min-width: 0; }
-.app-card-name h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app-card-name h2 button { max-width: 100%; padding: 0; border: 0; background: none; color: var(--text-main); font: 400 26px/1.1 var(--font-display); letter-spacing: 0.035em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; cursor: pointer; }
+/* The logo of the app, big and faint behind the top right corner. */
+.app-card-mark { position: absolute; top: -20px; right: -22px; width: 150px; height: 150px; opacity: 0.14; pointer-events: none; }
+.app-card-mark :is(svg, img, .icon, .devicon) { display: block; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; }
+.app-card-mark > span:not([hidden]) { display: block; height: 100%; }
+.app-card > :not(.app-card-head), .app-card-name { position: relative; }
+.app-card-name .status-dot { width: 9px; height: 9px; }
+.app-card-name h2 { display: flex; align-items: center; gap: 10px; }
+.app-card-name h2 button { min-width: 0; padding: 0; border: 0; background: none; color: var(--text-main); font: 400 26px/1.1 var(--font-display); letter-spacing: 0.035em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; cursor: pointer; }
 .app-card-name > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-muted); }
 .app-card-lead { display: flex; align-items: center; gap: 8px; min-height: 22px; margin: 0 18px 15px; overflow: hidden; white-space: nowrap; font-size: 13.5px; color: var(--text-main); }
 .app-card-lead svg { flex: none; color: var(--text-dim); }
@@ -121,6 +127,30 @@ fieldset.access-pick { display: grid; gap: 8px; margin: 0 0 14px; padding: 0; bo
 .domain-and-port .form-hint { grid-column: 1 / -1; }
 .more-details summary { padding: 6px 0; color: var(--text-muted); font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .more-details textarea { margin-top: 8px; }
+
+/* ---------- My Account ---------- */
+.account-avatar { width: 62px; height: 62px; font-size: 21px; }
+.account-who { flex: 1 1 240px; min-width: 0; }
+.account-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.account-name h1 { min-width: 0; font: 400 34px/1.1 var(--font-display); letter-spacing: 0.03em; text-transform: uppercase; overflow-wrap: anywhere; }
+.account-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.view-section > .account-strip { margin: 14px 0; }
+.account-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+#account-access-card { grid-column: 1 / -1; }
+.setting-card .kv:has(.btn) { min-height: 51px; }
+.setting-card .kv:has(.btn) b { flex: none; margin-left: auto; }
+.setting-card .kv .btn { flex: none; min-width: 82px; }
+.line-item { display: flex; align-items: center; gap: 14px; padding: 9px 0; }
+.line-item + .line-item { border-top: 1px solid var(--border-subtle); }
+.line-item > div { flex: 1; min-width: 0; }
+.line-item strong { font-size: 13.5px; font-weight: 600; color: var(--text-main); }
+.line-item p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-muted); }
+.line-item .btn { flex: none; }
+.setting-card .page-note { padding: 8px 0; }
+@media (max-width: 1000px) {
+  .account-buttons .btn { flex: 1; }
+  .account-grid { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---------- Admin: users, ports, limits ---------- */
 .setting-card .is-unset { color: var(--text-muted); font-weight: 500; }

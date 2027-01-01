@@ -218,7 +218,6 @@ export function renderDatabasesList() {
       dot,
       dotId: `db-card-status-dot-${d.id}`,
       status,
-      statusId: `db-card-status-badge-${d.id}`,
       facts: [
         fact('', `Port ${d.port || engine.port}`),
         accessFact(d.accessMode || d.access_mode, d.allowedIps || d.allowed_ips),
@@ -249,31 +248,14 @@ export function syncDatabaseCardState(id, status) {
 
   const cardDot = document.getElementById(`db-card-status-dot-${id}`);
   if (cardDot) {
-    cardDot.className = `status-dot ${isRunning ? 'online' : (isStarting || isStopping) ? 'maintenance' : 'offline'}`;
-  }
-
-  const cardBadge = document.getElementById(`db-card-status-badge-${id}`);
-  if (cardBadge) {
-    if (isRunning) {
-      cardBadge.textContent = 'Online';
-      cardBadge.className = 'badge badge-success';
-    } else if (isStarting) {
-      cardBadge.textContent = 'Starting';
-      cardBadge.className = 'badge badge-warning';
-    } else if (isStopping) {
-      cardBadge.textContent = 'Stopping';
-      cardBadge.className = 'badge badge-warning';
-    } else if (isError) {
-      cardBadge.textContent = 'Error';
-      cardBadge.className = 'badge badge-danger';
-    } else {
-      cardBadge.textContent = 'Stopped';
-      cardBadge.className = 'badge badge-danger';
-    }
+    const label = isRunning ? 'Online' : isStarting ? 'Starting' : isStopping ? 'Stopping' : isError ? 'Error' : 'Stopped';
+    cardDot.className = `status-dot ${isRunning ? 'online' : (isStarting || isStopping) ? 'building' : 'offline'}`;
+    cardDot.title = label;
+    cardDot.setAttribute('aria-label', label);
   }
 
   const toggleBtn = document.getElementById(`btn-db-toggle-${id}`);
-  forgetRenderedHtml(cardBadge || toggleBtn);
+  forgetRenderedHtml(cardDot || toggleBtn);
   if (toggleBtn) {
     toggleBtn.disabled = isStarting || isStopping;
     if (isStarting || isStopping) setButtonBusy(toggleBtn, '');

@@ -36,13 +36,15 @@ export function renderSecurityStatusSummary() {
     badge.className = `badge ${isProtected ? 'badge-success' : 'badge-warning'}`;
     badge.textContent = isProtected ? 'Protected' : 'Unprotected';
   }
-  const unameEl = document.getElementById('settings-sec-username');
-  if (unameEl) unameEl.textContent = `${state.user.username} (${state.user.isMainAdmin ? 'Main admin' : state.user.isAdmin ? 'Admin' : 'User'})`;
+  const stat = (name, value) => { const el = document.getElementById(`account-stat-${name}`); if (el) el.textContent = value; };
+  stat('2fa', is2fa ? 'On' : 'Off');
+  stat('passkeys', pkCount);
+  stat('devices', state.activeSessions || 1);
 
   const pkText = document.getElementById('settings-sec-passkeys-text');
   if (pkText) {
     pkText.textContent = pkCount > 0 ? `${pkCount} registered` : 'None';
-    pkText.style.color = pkCount > 0 ? 'var(--text-main)' : 'var(--text-dim)';
+    pkText.style.color = pkCount > 0 ? '' : 'var(--text-muted)';
   }
 
   const pkModalBadge = document.getElementById('sec-passkey-modal-badge');
@@ -53,8 +55,8 @@ export function renderSecurityStatusSummary() {
 
   const tfaText = document.getElementById('settings-sec-2fa-text');
   if (tfaText) {
-    tfaText.textContent = is2fa ? 'Enabled' : 'Not enabled';
-    tfaText.style.color = is2fa ? 'var(--text-main)' : 'var(--warning-light)';
+    tfaText.textContent = is2fa ? 'On' : 'Off';
+    tfaText.style.color = is2fa ? '' : 'var(--warning)';
   }
 
   const sessText = document.getElementById('settings-sec-sessions');
@@ -65,7 +67,7 @@ export function renderSecurityStatusSummary() {
   if (modalSess) modalSess.textContent = `Your account currently has ${count} active authenticated session${count === 1 ? '' : 's'}.`;
 
   const open2faBtn = document.getElementById('settings-open-2fa-btn');
-  if (open2faBtn) open2faBtn.textContent = is2fa ? 'Manage 2FA' : 'Enable 2FA';
+  if (open2faBtn) open2faBtn.textContent = is2fa ? 'Manage' : 'Turn on';
 }
 
 export async function loadSettingsView() {

@@ -21,7 +21,6 @@ export function accessFact(mode, allowedIps = '') {
   return fact('lock', 'This server only');
 }
 
-const STATUS_CLASS = { online: 'badge-success', maintenance: 'badge-warning', offline: 'badge-danger' };
 const GLYPHS = {
   stop: '<path d="M12 3v9"/><path d="M6.3 7a8 8 0 1 0 11.4 0"/>',
   start: '<path d="M7 4v16l13-8z"/>',
@@ -38,19 +37,18 @@ export function cardButton(glyph, name, call, { id = '', off = false, tone = '' 
 
 /**
  * `mark`, `facts`, `lead` and `actions` are ready HTML; everything else is plain text.
- * `dot`: online, maintenance or offline. `numbers`: [[value, label, percent], …], empty while stopped.
+ * `sub` says what it is (language, game or engine): the logo shows it, screen readers read it.
+ * `dot`: online, maintenance, building or offline; `status` is its name. `numbers`: [[value, label, percent], …], empty while stopped.
  */
-export function appCard({ domId, kind, tone, open, mark, name, sub, node = '', lead = '', dot, status, statusId = '', dotId = '', facts = [], numbers = [], foot = '', actions = '' }) {
+export function appCard({ domId, kind, tone, open, mark, name, sub, node = '', lead = '', dot, status, dotId = '', facts = [], numbers = [], foot = '', actions = '' }) {
   return `
     <article class="project-card app-card ${kind}-card" id="${domId}" style="--tone:${tone}" onclick="${open}">
       <div class="app-card-head">
-        <span class="tone-icon tone-icon-lg">${mark}</span>
+        <span class="app-card-mark" role="img" aria-label="${escapeHtml(sub)}">${mark}</span>
         <div class="app-card-name">
-          <h2><button type="button" onclick="event.stopPropagation();${open}">${escapeHtml(name)}</button></h2>
-          <span title="${escapeHtml(sub)}">${escapeHtml(sub)}${node ? ` · ${escapeHtml(node)}` : ''}</span>
+          <h2><span class="status-dot ${dot}" ${dotId ? `id="${dotId}"` : ''} role="img" aria-label="${escapeHtml(status)}" title="${escapeHtml(status)}"></span><button type="button" onclick="event.stopPropagation();${open}">${escapeHtml(name)}</button></h2>
+          ${node ? `<span title="Server">${escapeHtml(node)}</span>` : ''}
         </div>
-        <span class="status-dot ${dot}" ${dotId ? `id="${dotId}"` : ''} hidden></span>
-        <span class="badge ${STATUS_CLASS[dot]}" ${statusId ? `id="${statusId}"` : ''}>${escapeHtml(status)}</span>
       </div>
       <div class="app-card-lead">${lead}</div>
       <div class="app-card-numbers">${numbers.map(([v, l, pct]) => `<div><small>${escapeHtml(l)}</small><b>${escapeHtml(v)}</b><i style="--p:${Math.min(100, Math.max(0, pct || 0)).toFixed(1)}%"></i></div>`).join('')}</div>

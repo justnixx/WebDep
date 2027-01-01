@@ -23,7 +23,7 @@
   </style>
   <meta name="color-scheme" content="dark light">
   <script src="/js/boot.js"></script>
-  <link rel="stylesheet" href="/style.css?v=4.2.16">
+  <link rel="stylesheet" href="/style.css?v=4.2.23">
   <link rel="modulepreload" href="/vendor/framer-motion/dom.js">
   <link rel="modulepreload" href="/js/login_motion.js">
   <link rel="modulepreload" href="/js/motion_ui.js">
@@ -251,23 +251,16 @@
         <nav class="topnav" id="nav-group-main" aria-label="Main">
           <button type="button" class="nav-item active" data-view="overview"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg><span>Home</span></button>
           <button type="button" class="nav-item" data-view="projects"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg><span>Websites</span><span class="nav-badge nav-badge-count" id="badge-projects-count">0</span></button>
-          <button type="button" class="nav-item" data-view="services"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"></path><path d="M3 13l9 5 9-5"></path></svg><span>Services</span><span class="nav-badge nav-badge-count" id="badge-services-count">0</span></button>
+          <button type="button" class="nav-item" data-view="services"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M7.5 9.5 10 12l-2.5 2.5"></path><path d="M12.5 15h4"></path></svg><span>Services</span><span class="nav-badge nav-badge-count" id="badge-services-count">0</span></button>
           <button type="button" class="nav-item" data-view="games"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><!-- Game controller: grips, D-pad and two buttons --><line x1="6" x2="10" y1="11" y2="11"></line><line x1="8" x2="8" y1="9" y2="13"></line><line x1="15" x2="15.01" y1="12" y2="12"></line><line x1="18" x2="18.01" y1="10" y2="10"></line><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"></path></svg><span>Games</span><span class="nav-badge nav-badge-count" id="badge-games-count">0</span></button>
           <button type="button" class="nav-item" data-view="databases"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg><span>Databases</span><span class="nav-badge nav-badge-count" id="badge-databases-count">0</span></button>
           <button type="button" class="nav-item" data-view="uptime"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg><span>Uptime</span><span class="nav-badge nav-badge-alert" id="badge-uptime-down" hidden>0</span></button>
           <button type="button" class="nav-item" data-view="admin" data-admin-enter hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg><span>Admin</span><span class="nav-badge nav-badge-alert" id="badge-admin-requests" hidden>0</span></button>
         </nav>
         <div class="topbar-actions">
-          <div class="server-pill" title="Connection to the panel">
-            <span class="status-dot online" id="server-status-dot"></span>
-            <span id="server-status-text" role="status">Server Online</span>
-          </div>
+          <span class="badge badge-danger server-pill" id="server-status-text" role="status"></span>
           <button type="button" class="top-btn" id="palette-open" title="Search (Ctrl K)" aria-label="Search pages and apps"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></button>
-          <div class="user-snippet top-btn" id="user-profile-snippet" data-view="account" role="button" tabindex="0" title="My Account" aria-label="My Account">
-            <span class="user-avatar" id="current-user-avatar">AD</span>
-            <span class="user-name" id="current-user-name">Admin</span>
-            <span class="user-role" id="current-user-role" hidden>admin</span>
-          </div>
+          <button type="button" class="user-snippet" id="user-profile-snippet" data-view="account" title="My Account" aria-label="My Account"><span class="user-avatar" id="current-user-avatar">AD</span></button>
         </div>
       </div>
     </header>
@@ -1560,32 +1553,32 @@
           <div class="admin-group">
             <h2 class="section-title">Servers</h2>
             <div class="tiles">
-            <button type="button" class="nav-item tile" data-view="nodes" style="--tone:#ff9a5c"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="7" rx="2"></rect><rect x="2" y="14" width="20" height="7" rx="2"></rect><line x1="6" y1="6.5" x2="6.01" y2="6.5"></line><line x1="6" y1="17.5" x2="6.01" y2="17.5"></line></svg></span><b>Servers</b><span class="tile-sub" data-admin-sub="nodes">Every VPS and its health</span><span class="nav-badge nav-badge-count" id="badge-nodes-count">0</span></button>
-            <button type="button" class="nav-item tile" data-view="modules" style="--tone:#ff6bb5"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg></span><b>Modules</b><span class="tile-sub" data-admin-sub="modules">Languages and tools</span><span class="nav-badge nav-badge-alert" id="badge-modules-updates" style="display: none;">0</span></button>
-            <button type="button" class="nav-item tile" data-view="ips" style="--tone:#e3b341"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg></span><b>Port Config</b><span class="tile-sub" data-admin-sub="ips">Open and close ports</span></button>
-            <button type="button" class="nav-item tile" data-view="moves" style="--tone:#35d3ee"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path></svg></span><b>Move Apps</b><span class="tile-sub" data-admin-sub="moves">To another server</span></button>
+            <button type="button" class="nav-item tile" data-view="nodes" style="--tone:#ff8a3d"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="7" rx="2"></rect><rect x="2" y="14" width="20" height="7" rx="2"></rect><line x1="6" y1="6.5" x2="6.01" y2="6.5"></line><line x1="6" y1="17.5" x2="6.01" y2="17.5"></line></svg></span><b>Servers</b><span class="tile-sub" data-admin-sub="nodes">Every VPS and its health</span><span class="nav-badge nav-badge-count" id="badge-nodes-count">0</span></button>
+            <button type="button" class="nav-item tile" data-view="modules" style="--tone:#ff5cc8"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg></span><b>Modules</b><span class="tile-sub" data-admin-sub="modules">Languages and tools</span><span class="nav-badge nav-badge-alert" id="badge-modules-updates" style="display: none;">0</span></button>
+            <button type="button" class="nav-item tile" data-view="ips" style="--tone:#f2d21b"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg></span><b>Port Config</b><span class="tile-sub" data-admin-sub="ips">Open and close ports</span></button>
+            <button type="button" class="nav-item tile" data-view="moves" style="--tone:#22d3ee"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path></svg></span><b>Move Apps</b><span class="tile-sub" data-admin-sub="moves">To another server</span></button>
             </div>
           </div>
           <div class="admin-group">
             <h2 class="section-title">People and apps</h2>
             <div class="tiles">
-            <button type="button" class="nav-item tile" data-view="users" style="--tone:#8ab8ff"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg></span><b>Users</b><span class="tile-sub" data-admin-sub="users">Accounts and permissions</span></button>
-            <button type="button" class="nav-item tile" data-view="requests" style="--tone:#3fce72"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg></span><b>Requests</b><span class="tile-sub" data-admin-sub="requests">Who asks for an account</span><span class="nav-badge nav-badge-alert" id="badge-requests-count" hidden>0</span></button>
-            <button type="button" class="nav-item tile" data-view="limits" style="--tone:#ff6b6b"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 21v-7"></path><path d="M4 10V3"></path><path d="M12 21v-9"></path><path d="M12 8V3"></path><path d="M20 21v-5"></path><path d="M20 12V3"></path><path d="M1 14h6"></path><path d="M9 8h6"></path><path d="M17 16h6"></path></svg></span><b>App Configs</b><span class="tile-sub" data-admin-sub="limits">CPU, memory and disk limits</span></button>
-            <button type="button" class="nav-item tile" data-view="admin-audit" style="--tone:#9aa3b2"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg></span><b>Audit</b><span class="tile-sub" data-admin-sub="admin-audit">Who did what</span></button>
+            <button type="button" class="nav-item tile" data-view="users" style="--tone:#4d94ff"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg></span><b>Users</b><span class="tile-sub" data-admin-sub="users">Accounts and permissions</span></button>
+            <button type="button" class="nav-item tile" data-view="requests" style="--tone:#2fd072"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg></span><b>Requests</b><span class="tile-sub" data-admin-sub="requests">Who asks for an account</span><span class="nav-badge nav-badge-alert" id="badge-requests-count" hidden>0</span></button>
+            <button type="button" class="nav-item tile" data-view="limits" style="--tone:#ff5340"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 21v-7"></path><path d="M4 10V3"></path><path d="M12 21v-9"></path><path d="M12 8V3"></path><path d="M20 21v-5"></path><path d="M20 12V3"></path><path d="M1 14h6"></path><path d="M9 8h6"></path><path d="M17 16h6"></path></svg></span><b>App Configs</b><span class="tile-sub" data-admin-sub="limits">CPU, memory and disk limits</span></button>
+            <button type="button" class="nav-item tile" data-view="admin-audit" style="--tone:#aab3c0"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg></span><b>Audit</b><span class="tile-sub" data-admin-sub="admin-audit">Who did what</span></button>
             </div>
           </div>
           <div class="admin-group">
             <h2 class="section-title">Panel</h2>
             <div class="tiles">
-            <button type="button" class="nav-item tile" data-view="panel-update" style="--tone:#45b8e0"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg></span><b>Panel Update</b><span class="tile-sub" data-admin-sub="panel-update">Version and channel</span></button>
-            <button type="button" class="nav-item tile" data-view="signin-rules" style="--tone:#a778ff"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg></span><b>Sign-in Rules</b><span class="tile-sub" data-admin-sub="signin-rules">Who can join, two-factor rules</span></button>
-            <button type="button" class="nav-item tile" data-view="deploy-defaults" style="--tone:#5b9bff"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"></path><path d="M3 13l9 5 9-5"></path></svg></span><b>Deploy Defaults</b><span class="tile-sub" data-admin-sub="deploy-defaults">Disk guard, releases, time limits</span></button>
-            <button type="button" class="nav-item tile" data-view="theme" style="--tone:#f472b6"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".8" fill="currentColor"></circle><circle cx="17.5" cy="10.5" r=".8" fill="currentColor"></circle><circle cx="8.5" cy="7.5" r=".8" fill="currentColor"></circle><circle cx="6.5" cy="12.5" r=".8" fill="currentColor"></circle><path d="M12 2C6.5 2 2 6.500 2 12s4.500 10 10 10c.9 0 1.600-.700 1.600-1.700 0-.4-.2-.8-.4-1.100-.3-.3-.4-.700-.4-1.100a1.600 1.600 0 0 1 1.700-1.700h2c3 0 5.500-2.500 5.500-5.500C22 6 17.500 2 12 2z"></path></svg></span><b>Theme</b><span class="tile-sub" data-admin-sub="theme">Colours of the panel</span></button>
-            <button type="button" class="nav-item tile" data-view="panel-database" style="--tone:#6fa8dc"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg></span><b>Panel Database</b><span class="tile-sub" data-admin-sub="panel-database">PostgreSQL version</span></button>
-            <button type="button" class="nav-item tile" data-view="panel-backups" style="--tone:#4ade80"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg></span><b>Panel Backups</b><span class="tile-sub" data-admin-sub="panel-backups">Settings, users and history</span></button>
-            <button type="button" class="nav-item tile" data-view="server-health" style="--tone:#22d3ee"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg></span><b>Server Health</b><span class="tile-sub" data-admin-sub="server-health">CPU, memory and disk</span></button>
-            <button type="button" class="nav-item tile" data-view="restart-panel" style="--tone:#f2b04a"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.500 0 4.900 1 6.700 2.700L21 8"></path><path d="M21 3v5h-5"></path></svg></span><b>Restart Panel</b><span class="tile-sub" data-admin-sub="restart-panel">Your apps keep running</span></button>
+            <button type="button" class="nav-item tile" data-view="panel-update" style="--tone:#38b6ff"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg></span><b>Panel Update</b><span class="tile-sub" data-admin-sub="panel-update">Version and channel</span></button>
+            <button type="button" class="nav-item tile" data-view="signin-rules" style="--tone:#8b5cff"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg></span><b>Sign-in Rules</b><span class="tile-sub" data-admin-sub="signin-rules">Who can join, two-factor rules</span></button>
+            <button type="button" class="nav-item tile" data-view="deploy-defaults" style="--tone:#6376ff"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"></path><path d="M3 13l9 5 9-5"></path></svg></span><b>Deploy Defaults</b><span class="tile-sub" data-admin-sub="deploy-defaults">Disk guard, releases, time limits</span></button>
+            <button type="button" class="nav-item tile" data-view="theme" style="--tone:#c65bff"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".8" fill="currentColor"></circle><circle cx="17.5" cy="10.5" r=".8" fill="currentColor"></circle><circle cx="8.5" cy="7.5" r=".8" fill="currentColor"></circle><circle cx="6.5" cy="12.5" r=".8" fill="currentColor"></circle><path d="M12 2C6.5 2 2 6.500 2 12s4.500 10 10 10c.9 0 1.600-.700 1.600-1.700 0-.4-.2-.8-.4-1.100-.3-.3-.4-.700-.4-1.100a1.600 1.600 0 0 1 1.700-1.700h2c3 0 5.500-2.500 5.500-5.500C22 6 17.500 2 12 2z"></path></svg></span><b>Theme</b><span class="tile-sub" data-admin-sub="theme">Colours of the panel</span></button>
+            <button type="button" class="nav-item tile" data-view="panel-database" style="--tone:#14c8a6"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg></span><b>Panel Database</b><span class="tile-sub" data-admin-sub="panel-database">PostgreSQL version</span></button>
+            <button type="button" class="nav-item tile" data-view="panel-backups" style="--tone:#a3e635"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg></span><b>Panel Backups</b><span class="tile-sub" data-admin-sub="panel-backups">Settings, users and history</span></button>
+            <button type="button" class="nav-item tile" data-view="server-health" style="--tone:#ff5c86"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg></span><b>Server Health</b><span class="tile-sub" data-admin-sub="server-health">CPU, memory and disk</span></button>
+            <button type="button" class="nav-item tile" data-view="restart-panel" style="--tone:#ffb020"><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.500 0 4.900 1 6.700 2.700L21 8"></path><path d="M21 3v5h-5"></path></svg></span><b>Restart Panel</b><span class="tile-sub" data-admin-sub="restart-panel">Your apps keep running</span></button>
             </div>
           </div>
           </div>
@@ -1803,184 +1796,42 @@
 
         <!-- ==================== MY ACCOUNT VIEW ==================== -->
         <section id="view-account" class="view-section">
-          <div class="view-header">
-            <div class="view-title-group">
-              <p class="eyebrow">Your profile, security and access</p>
-              <h1>My Account</h1>
+          <div class="ws-hero" style="--tone:#4d94ff">
+            <span class="user-avatar account-avatar" id="account-avatar"></span>
+            <div class="account-who">
+              <div class="account-name"><h1 id="account-name" data-page="My Account"></h1><span class="badge badge-pro" id="account-role"></span></div>
+              <p class="page-note" id="account-facts"></p>
             </div>
-            <div class="view-actions"><button type="button" class="btn btn-secondary" id="logout-btn">Sign out</button></div>
+            <div class="account-buttons">
+              <button type="button" class="btn btn-secondary" id="account-edit">Edit profile</button>
+              <button type="button" class="btn btn-secondary" id="logout-btn">Sign out</button>
+            </div>
           </div>
-          <div class="settings-cards-grid">
-            <div class="project-card settings-card" id="account-profile-card">
-              <div class="project-card-header" style="min-height: 40px; display: flex; justify-content: space-between; align-items: center;">
-                <div class="project-info-title" style="font-size: 15px; font-weight: 500;"><span>Profile</span></div>
-                <span class="badge badge-neutral" id="account-role-badge">User</span>
-              </div>
-              <form id="account-profile-form" class="acct-form" autocomplete="off">
-                <div class="acct-form-grid">
-                  <div class="form-group">
-                    <label class="form-label" for="account-username">Username</label>
-                    <input type="text" id="account-username" class="form-control" disabled>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label" for="account-display-name">Full name</label>
-                    <input type="text" id="account-display-name" class="form-control" maxlength="80">
-                  </div>
-                  <div class="form-group acct-span-2">
-                    <label class="form-label" for="account-email">Email</label>
-                    <input type="email" id="account-email" class="form-control" placeholder="Email address">
-                    <span class="form-hint">Used for password reset links and notifications.</span>
-                  </div>
-                  <div class="acct-meta acct-span-2">
-                    <div>
-                      <div class="settings-sec-label">Role</div>
-                      <div class="settings-sec-val" id="account-meta-role">-</div>
-                    </div>
-                    <div>
-                      <div class="settings-sec-label">Last sign-in</div>
-                      <div class="settings-sec-val" id="account-meta-last">-</div>
-                    </div>
-                    <div>
-                      <div class="settings-sec-label">Member since</div>
-                      <div class="settings-sec-val" id="account-meta-since">-</div>
-                    </div>
-                  </div>
-                </div>
-                <div class="project-card-actions" style="justify-content: flex-end;">
-                  <button type="submit" class="btn btn-primary btn-sm" id="account-profile-save">Save profile</button>
-                </div>
-              </form>
-            </div>
-            <!-- Account security (password, passkeys, 2FA, sessions) -->
-            <div class="project-card settings-card" id="settings-security-card">
-              <div class="project-card-header"
-                style="min-height: 40px; display: flex; justify-content: space-between; align-items: center;">
-                <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-                  <div class="project-card-icon" style="color: var(--text-main);">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
-                      stroke-linejoin="round">
-                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                    </svg>
-                  </div>
-                  <div style="min-width: 0;">
-                    <div class="project-info-title" style="font-size: 15px; font-weight: 500;">
-                      <span>Account Security</span>
-                    </div>
-                    <div
-                      style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">
-                      Passkeys &bull; TOTP 2FA &bull; Sessions
-                    </div>
-                  </div>
-                </div>
-                <span class="badge badge-neutral" id="settings-2fa-status-badge"
-                  style="flex-shrink: 0;">Checking</span>
-              </div>
-
-              <div class="acct-sec-list">
-                <div class="acct-sec-row">
-                  <div class="acct-sec-text">
-                    <div class="settings-sec-label">Signed in as</div>
-                    <div class="settings-sec-val" id="settings-sec-username">admin</div>
-                  </div>
-                </div>
-                <div class="acct-sec-row">
-                  <div class="acct-sec-text">
-                    <div class="settings-sec-label">Passkeys</div>
-                    <div class="settings-sec-val" id="settings-sec-passkeys-text">None</div>
-                  </div>
-                  <button type="button" class="btn btn-secondary btn-sm" id="settings-open-passkeys-btn"
-                    onclick="openSecurityModal('passkeys')">Manage</button>
-                </div>
-                <div class="acct-sec-row">
-                  <div class="acct-sec-text">
-                    <div class="settings-sec-label">Two-factor (authenticator app)</div>
-                    <div class="settings-sec-val" id="settings-sec-2fa-text">Disabled</div>
-                  </div>
-                  <button type="button" class="btn btn-secondary btn-sm" id="settings-open-2fa-btn"
-                    onclick="openSecurityModal('2fa')">2FA</button>
-                </div>
-                <div class="acct-sec-row">
-                  <div class="acct-sec-text">
-                    <div class="settings-sec-label">Password</div>
-                    <div class="settings-sec-val">Change it any time</div>
-                  </div>
-                  <button type="button" class="btn btn-secondary btn-sm"
-                    onclick="openSecurityModal('password')">Change</button>
-                </div>
-                <div class="acct-sec-row">
-                  <div class="acct-sec-text">
-                    <div class="settings-sec-label">Sessions</div>
-                    <div class="settings-sec-val" id="settings-sec-sessions">1 active</div>
-                  </div>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="revokeOtherSessions()">Sign out others</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="project-card settings-card colour-card" data-colour-strength></div>
-
-            <div class="project-card settings-card" id="account-git-card">
-              <div class="project-card-header" style="min-height: 40px; display: flex; align-items: center;">
-                <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-                  <div class="project-card-icon" style="color: var(--text-main);">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                      <circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><circle cx="18" cy="8" r="2.5"></circle>
-                      <path d="M6 8.5v7M18 10.5c0 4-6 3-10.5 6"></path>
-                    </svg>
-                  </div>
-                  <div style="min-width: 0;">
-                    <div class="project-info-title" style="font-size: 15px; font-weight: 500;"><span>Git connections</span></div>
-                    <div style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">Your GitHub tokens. Only you can see their repositories or link them to apps.</div>
-                  </div>
-                </div>
-              </div>
-              <form id="account-git-form" class="acct-form" autocomplete="off"
-                style="display: grid; grid-template-columns: 180px 1fr auto; gap: 8px; align-items: end; margin-bottom: 10px;">
-                <div class="form-group" style="margin-bottom: 0;">
-                  <label class="form-label" for="account-git-label">Label</label>
-                  <input type="text" id="account-git-label" class="form-control" maxlength="80" placeholder="Token label">
-                </div>
-                <div class="form-group" style="margin-bottom: 0;">
-                  <label class="form-label" for="account-git-token">Token</label>
-                  <input type="password" id="account-git-token" class="form-control env-mono-input"
-                    placeholder="GitHub personal access token" autocomplete="new-password">
-                </div>
-                <button type="submit" class="btn btn-primary btn-sm" id="account-git-add">Add token</button>
-              </form>
+          <div class="strip account-strip">
+            <div><strong id="account-stat-2fa">-</strong>Two-factor</div>
+            <div><strong id="account-stat-passkeys">0</strong>Passkeys</div>
+            <div><strong id="account-stat-tokens">0</strong>Git tokens</div>
+            <div><strong id="account-stat-devices">1</strong>Devices</div>
+          </div>
+          <div class="account-grid">
+            <section class="setting-card" style="--tone:#2fd072">
+              <header><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span><div><h3>Security</h3><p>How you sign in</p></div><span class="badge badge-neutral" id="settings-2fa-status-badge">Checking</span></header>
+              <div class="kv"><span>Passkeys</span><b id="settings-sec-passkeys-text">None</b><button type="button" class="btn btn-secondary btn-sm" onclick="openSecurityModal('passkeys')">Manage</button></div>
+              <div class="kv"><span title="With an authenticator app">Two-factor</span><b id="settings-sec-2fa-text">Off</b><button type="button" class="btn btn-secondary btn-sm" id="settings-open-2fa-btn" onclick="openSecurityModal('2fa')">Turn on</button></div>
+              <div class="kv"><span>Password</span><b>••••••••</b><button type="button" class="btn btn-secondary btn-sm" onclick="openSecurityModal('password')">Change</button></div>
+            </section>
+            <section class="setting-card" style="--tone:#8b5cff">
+              <header><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg></span><div><h3>Git connections</h3><p>Only you can use them</p></div><button type="button" class="btn btn-secondary btn-sm" id="account-git-add">Add token</button></header>
               <div id="account-git-body"></div>
-            </div>
-            <div class="project-card settings-card" id="account-sessions-card">
-              <div class="project-card-header" style="min-height: 40px; display: flex; align-items: center;">
-                <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-                  <div class="project-card-icon" style="color: var(--text-main);">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                      <rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line>
-                    </svg>
-                  </div>
-                  <div style="min-width: 0;">
-                    <div class="project-info-title" style="font-size: 15px; font-weight: 500;"><span>Where you're signed in</span></div>
-                    <div style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">Devices with an active session</div>
-                  </div>
-                </div>
-              </div>
+            </section>
+            <section class="setting-card" style="--tone:#22d3ee">
+              <header><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span><div><h3>Devices</h3><p id="settings-sec-sessions">1 active</p></div><button type="button" class="btn btn-secondary btn-sm" onclick="revokeOtherSessions()">Sign out others</button></header>
               <div id="account-sessions-body"></div>
-            </div>
-            <div class="project-card settings-card" id="account-access-card">
-              <div class="project-card-header" style="min-height: 40px; display: flex; align-items: center;">
-                <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-                  <div class="project-card-icon" style="color: var(--text-main);">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.78 7.78 5.5 5.5 0 0 1 7.78-7.78zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
-                    </svg>
-                  </div>
-                  <div style="min-width: 0;">
-                    <div class="project-info-title" style="font-size: 15px; font-weight: 500;"><span>Your access</span></div>
-                    <div style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">What you can use in this panel</div>
-                  </div>
-                </div>
-              </div>
+            </section>
+            <section class="setting-card" id="account-access-card" style="--tone:#ffb020">
+              <header><span class="tone-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg></span><div><h3>Your access</h3><p>What you can use in this panel</p></div></header>
               <div id="account-access-body" class="acct-myaccess"></div>
-            </div>
+            </section>
           </div>
         </section>
 
@@ -2255,7 +2106,7 @@
       <nav class="mobile-bottom-nav" id="mobile-bottom-nav" aria-label="Mobile Navigation">
         <button type="button" class="mobile-nav-item active" data-mobile-view="overview" onclick="navigateTo('overview')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg><span>Home</span></button>
         <button type="button" class="mobile-nav-item" data-mobile-view="projects" onclick="navigateTo('projects')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg><span>Websites</span></button>
-        <button type="button" class="mobile-nav-item" data-mobile-view="services" onclick="navigateTo('services')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"></path><path d="M3 13l9 5 9-5"></path></svg><span>Services</span></button>
+        <button type="button" class="mobile-nav-item" data-mobile-view="services" onclick="navigateTo('services')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M7.5 9.5 10 12l-2.5 2.5"></path><path d="M12.5 15h4"></path></svg><span>Services</span></button>
         <button type="button" class="mobile-nav-item" data-mobile-view="databases" onclick="navigateTo('databases')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg><span>Databases</span></button>
         <button type="button" class="mobile-nav-item" data-mobile-view="admin" onclick="navigateTo('admin')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg><span>Admin</span></button>
         <button type="button" class="mobile-nav-item" id="more-open" aria-expanded="false" aria-controls="more-menu"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.500"></circle><circle cx="12" cy="12" r="1.500"></circle><circle cx="19" cy="12" r="1.500"></circle></svg><span>More</span><span class="nav-badge nav-badge-alert" id="badge-more" hidden>0</span></button>
@@ -3522,7 +3373,7 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Client Script -->
-  <script type="module" src="/app.js?v=4.2.15"></script>
+  <script type="module" src="/app.js?v=4.2.23"></script>
 </body>
 
 </html>

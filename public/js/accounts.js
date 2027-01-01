@@ -20,6 +20,7 @@ import {
 } from './state.js';
 import { api, toast } from './api.js';
 import { emptyRow } from './admin_pages.js';
+import { openSettingWindow } from './setting_window.js';
 import {
   APP_POWER_CATALOG,
   PANEL_ACCOUNT_POWERS,
@@ -111,10 +112,8 @@ export function syncAdminMenu() {
 /** Called after sign-in: name, menus, request badge. */
 export function applyAccountChrome() {
   if (!state.user) return;
-  const role = byId('current-user-role');
-  if (role) role.textContent = roleLabel(state.user);
-  const name = byId('current-user-name');
-  if (name) name.textContent = state.user.displayName || state.user.username;
+  const button = byId('user-profile-snippet');
+  if (button) button.title = `My Account: ${state.user.displayName || state.user.username} (${roleLabel(state.user)})`;
   const avatar = byId('current-user-avatar');
   if (avatar) avatar.textContent = initials(state.user);
   syncAdminMenu();
@@ -122,9 +121,6 @@ export function applyAccountChrome() {
 }
 
 byId('user-profile-snippet')?.addEventListener('click', () => nav('account'));
-byId('user-profile-snippet')?.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); nav('account'); }
-});
 
 async function refreshRequestBadge() {
   const badges = [byId('badge-requests-count'), byId('badge-admin-requests'), byId('badge-more')];
@@ -568,7 +564,7 @@ function renderMyAccess() {
   }
   body.innerHTML = rows.length
     ? rows.join('')
-    : '<p class="acct-muted" style="margin:4px 0">You don\'t have access to any apps yet. Ask an admin to give you access.</p>';
+    : '<p class="page-note">You don\'t have access to any apps yet. Ask an admin to give you access.</p>';
 }
 
 function describeAgent(ua) {
@@ -580,27 +576,33 @@ function describeAgent(ua) {
 }
 
 function sessionRows(list, current, revokeAttr) {
-  if (!list.length) return '<p class="acct-muted">No active sessions.</p>';
-  return `<div class="table-responsive"><table class="table acct-table"><thead><tr><th>Device</th><th>From</th><th>Last active</th><th></th></tr></thead><tbody>${list.map((s) => `<tr>
-    <td>${escapeHtml(describeAgent(s.userAgent))}${s.ref === current ? ' <span class="badge badge-success">This device</span>' : ''}</td>
-    <td>${escapeHtml(s.ip || 'unknown')}</td>
-    <td title="Signed in ${escapeHtml(formatDate((s.createdAt || 0) * 1000))}">${escapeHtml(formatRelativeTime((s.lastActiveAt || 0) * 1000))}</td>
-    <td style="text-align:right"><button class="btn btn-secondary btn-sm" ${revokeAttr}="${escapeHtml(s.ref)}">Sign out</button></td>
-  </tr>`).join('')}</tbody></table></div>`;
+  if (!list.length) return '<p class="page-note">No active sessions.</p>';
+  return list.map((s) => `<div class="line-item">
+    <div><strong>${escapeHtml(describeAgent(s.userAgent))}</strong>${s.ref === current ? ' <span class="badge badge-success">This device</span>' : ''}
+      <p title="Signed in ${escapeHtml(formatDate((s.createdAt || 0) * 1000))}">${escapeHtml(s.ip || 'Unknown address')} · ${escapeHtml(formatRelativeTime((s.lastActiveAt || 0) * 1000))}</p></div>
+    ${s.ref === current ? '' : `<button type="button" class="btn btn-secondary btn-sm" ${revokeAttr}="${escapeHtml(s.ref)}">Sign out</button>`}
+  </div>`).join('');
 }
 
+const SESSIONS_SHOWN = 3;
+let allSessions = false;
 async function loadMySessions() {
   const body = byId('account-sessions-body');
   if (!body) return;
   try {
     const res = await api('/api/auth/sessions', { noCache: true });
-    body.innerHTML = sessionRows(res.sessions || [], res.current, 'data-my-session');
+    const mine = (res.sessions || []).sort((a, b) => (b.ref === res.current) - (a.ref === res.current));
+    state.activeSessions = mine.length || 1;
+    window.renderSecurityStatusSummary?.();
+    body.innerHTML = sessionRows(allSessions ? mine : mine.slice(0, SESSIONS_SHOWN), res.current, 'data-my-session')
+      + (mine.length > SESSIONS_SHOWN && !allSessions ? `<button type="button" class="btn btn-secondary btn-sm" data-all-sessions>Show all ${mine.length}</button>` : '');
   } catch (err) {
     body.innerHTML = `<p class="acct-muted">${escapeHtml(err.message)}</p>`;
   }
 }
 
 byId('account-sessions-body')?.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-all-sessions]')) { allSessions = true; await loadMySessions(); return; }
   const b = e.target.closest('[data-my-session]');
   if (!b) return;
   try {
@@ -649,19 +651,16 @@ byId('user-sessions-revoke-all')?.addEventListener('click', async () => {
 function loadAccountView() {
   const u = state.user;
   if (!u) return;
-  const set = (id, v) => { const el = byId(id); if (el) el.value = v || ''; };
-  set('account-username', u.username);
-  set('account-display-name', u.displayName);
-  set('account-email', u.email);
-  const badge = byId('account-role-badge');
-  if (badge) {
-    badge.textContent = roleLabel(u);
-    badge.className = `badge ${u.isAdmin || u.isMainAdmin ? 'badge-pro' : 'badge-neutral'}`;
-  }
   const text = (id, v) => { const el = byId(id); if (el) el.textContent = v; };
-  text('account-meta-role', roleLabel(u));
-  text('account-meta-last', u.lastLoginAt ? formatRelativeTime(u.lastLoginAt) : 'Never');
-  text('account-meta-since', u.created_at ? formatDate(u.created_at) : '-');
+  text('account-avatar', initials(u));
+  text('account-name', u.displayName || u.username);
+  text('account-role', roleLabel(u));
+  text('account-facts', [
+    `@${u.username}`,
+    u.email || 'No email yet',
+    `Last sign-in ${u.lastLoginAt ? formatRelativeTime(u.lastLoginAt) : 'never'}`,
+    u.created_at ? `Member since ${formatDate(u.created_at)}` : '',
+  ].filter(Boolean).join(' · '));
   window.renderSecurityStatusSummary?.();
   window.loadPasskeysList?.().catch(() => {});
   renderMyAccess();
@@ -669,28 +668,23 @@ function loadAccountView() {
   window.loadMyGitConnections?.();
 }
 
-byId('account-profile-form')?.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const btn = byId('account-profile-save');
-  if (btn) btn.disabled = true;
-  try {
-    const updated = await api('/api/auth/profile', {
-      method: 'PATCH',
-      body: {
-        displayName: byId('account-display-name')?.value || '',
-        email: byId('account-email')?.value || '',
-      },
-    });
+byId('account-edit')?.addEventListener('click', () => openSettingWindow({
+  title: 'Edit profile',
+  text: 'Your username stays the same.',
+  body: `
+    <div class="form-group"><label class="form-label" for="profile-name">Full name</label>
+      <input type="text" id="profile-name" name="name" class="form-control" maxlength="80" value="${escapeHtml(state.user.displayName || '')}"></div>
+    <div class="form-group"><label class="form-label" for="profile-email">Email</label>
+      <input type="email" id="profile-email" name="email" class="form-control" placeholder="Email address" value="${escapeHtml(state.user.email || '')}">
+      <span class="form-hint">Used for password reset links and notifications.</span></div>`,
+  save: async (form) => {
+    const updated = await api('/api/auth/profile', { method: 'PATCH', body: { displayName: form.elements.name.value, email: form.elements.email.value } });
     state.user = { ...state.user, ...updated, access: updated.access || state.user.access };
     applyAccountChrome();
     loadAccountView();
-    toast('Profile saved.', 'success');
-  } catch (err) {
-    toast(err.message, 'error');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-});
+    return 'Profile saved.';
+  },
+}));
 
 // ============================================================================
 // Admin: users

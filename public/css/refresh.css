@@ -39,10 +39,6 @@ select.form-control {
 .water-pipeline-wrapper.compact .water-node-name { font-size: 12px !important; font-weight: 500 !important; }
 .water-pipeline-wrapper.compact .water-node-sub { font-size: 11px !important; }
 
-/* ---------- Settings ---------- */
-.project-card.settings-card .project-info-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.project-card.settings-card .project-card-actions { margin-top: auto; flex-wrap: wrap; gap: 8px; }
-
 /* ---------- VPS Modules matrix ---------- */
 .modules-fleet-list {
   display: flex;
@@ -153,9 +149,7 @@ button.preset-chip { font-family: inherit; line-height: 1.5; }
 /* Grids of cards never grow wider than the screen: `1fr` alone lets a card's longest unbreakable
    content (a URL, a command) push the column past the viewport. */
 @media (max-width: 900px) {
-  .settings-cards-grid,
-  .projects-grid,
-  .nodes-grid {
+  .projects-grid, .nodes-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .project-card,
@@ -167,9 +161,6 @@ button.preset-chip { font-family: inherit; line-height: 1.5; }
 }
 
 /* Tablet: two columns where a desktop page has three or more. */
-@media (min-width: 681px) and (max-width: 1080px) {
-  .settings-cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 
 /* Page headers: title on its own line, actions wrap underneath instead of squeezing the title. */
 @media (max-width: 680px) {
