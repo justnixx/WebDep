@@ -252,6 +252,10 @@ fn run_version_line(bin_path: &PathBuf, args: &[&str]) -> Option<String> {
         .map(|s| s.chars().take(72).collect())
 }
 
+fn names_a_version(answer: &str) -> bool {
+    answer.chars().any(|c| c.is_ascii_digit())
+}
+
 fn first_nonempty_line(text: &str) -> String {
     text.lines()
         .map(str::trim)
@@ -423,6 +427,10 @@ pub(super) fn check_single_module(id: &str) -> NodeModuleStatus {
         "java" => {
             if let Some(p) = find_command_path("java") {
                 let ver = run_version_line(&p, &["-version"]).unwrap_or_default();
+                // macOS has a `java` that only says no Java is there. A real one answers with a number.
+                if !names_a_version(&ver) {
+                    return NodeModuleStatus::missing(id, format!("{} is there but does not run: {ver}", p.display()));
+                }
                 let has_javac = find_command_path("javac").is_some();
                 NodeModuleStatus::at(
                     id,
@@ -1048,6 +1056,13 @@ mod tests {
         for entry in cat {
             assert!(snap.modules.iter().any(|m| m.id == entry.id));
         }
+    }
+
+    #[test]
+    fn a_java_that_only_reports_an_error_is_not_installed() {
+        assert!(!names_a_version("The operation couldn’t be completed. Unable to locate a Java Runtime."));
+        assert!(!names_a_version(""));
+        assert!(names_a_version("openjdk version \"25\" 2025-09-16"));
     }
 
     #[test]

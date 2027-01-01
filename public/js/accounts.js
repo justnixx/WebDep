@@ -5,6 +5,7 @@
 
 import {
   state,
+  AUDIT_ACTION_META,
   setHtmlIfChanged,
   openModal,
   closeModal,
@@ -18,6 +19,7 @@ import {
   getSelectedDatabase,
 } from './state.js';
 import { api, toast } from './api.js';
+import { emptyRow } from './admin_pages.js';
 import {
   APP_POWER_CATALOG,
   PANEL_ACCOUNT_POWERS,
@@ -724,7 +726,7 @@ function renderUsers() {
   const list = usersCache.filter((u) => !q
     || [u.username, u.displayName, u.email].some((v) => (v || '').toLowerCase().includes(q)));
   if (!list.length) {
-    setHtmlIfChanged(tbody, `<tr><td colspan="7" class="acct-empty">${q ? 'No users match your search.' : 'No users yet.'}</td></tr>`);
+    setHtmlIfChanged(tbody, emptyRow(7, 'user', q ? 'Nobody found' : 'No users yet', q ? 'Try another name or email address.' : ''));
     return;
   }
   setHtmlIfChanged(tbody, list.map((u) => {
@@ -1185,7 +1187,9 @@ async function loadRequestsView() {
   try {
     const list = await api(`/api/requests?status=${requestsFilter}`, { noCache: true });
     if (!list.length) {
-      tbody.innerHTML = `<tr><td colspan="5" class="acct-empty">${requestsFilter === 'pending' ? 'No pending requests.' : 'No requests yet.'}</td></tr>`;
+      tbody.innerHTML = requestsFilter === 'pending'
+        ? emptyRow(5, 'check-circle', 'Nobody is waiting', 'New requests for an account show up here for you to approve.')
+        : emptyRow(5, 'clock', 'No requests yet', 'Every approved and rejected request is kept here.');
     } else {
       tbody.innerHTML = list.map((r) => {
         const statusBadge = r.status === 'pending'
@@ -1280,17 +1284,29 @@ function auditFilterQuery() {
   return params;
 }
 
+/** Plain words for an action. One without a label of its own is read from its code. */
+function actionLabel(action) {
+  const words = String(action || '').split(/[._]/).filter(Boolean).join(' ');
+  return AUDIT_ACTION_META[action]?.label || words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** "DB #2" becomes the database's name while it exists. */
+function targetName(target) {
+  const id = /^DB #(\d+)$/.exec(target || '')?.[1];
+  return (id && (state.databases || []).find((d) => d.id === Number(id))?.name) || target || '';
+}
+
 function renderAdminAudit() {
   const tbody = byId('admin-audit-body');
   if (!tbody) return;
   const list = auditCache;
   tbody.innerHTML = list.length ? list.map((r) => `<tr>
-      <td title="${escapeHtml(formatDate(r.ts))}">${escapeHtml(formatRelativeTime(r.ts))}</td>
-      <td>${escapeHtml(r.actor || '')}</td>
-      <td><code>${escapeHtml(r.action || '')}</code></td>
-      <td>${escapeHtml(r.target || r.projectName || '')}</td>
+      <td class="nowrap" title="${escapeHtml(formatDate(r.ts))}">${escapeHtml(formatRelativeTime(r.ts))}</td>
+      <td><span class="audit-actor-pill"><span class="audit-actor-dot">${escapeHtml((r.actor || 'system').slice(0, 2).toUpperCase())}</span>${escapeHtml(r.actor || 'system')}</span></td>
+      <td><span class="badge ${AUDIT_ACTION_META[r.action]?.cls || 'badge-neutral'}" title="${escapeHtml(r.action || '')}">${escapeHtml(actionLabel(r.action))}</span></td>
+      <td>${escapeHtml(targetName(r.target || r.projectName))}</td>
       <td class="acct-muted">${escapeHtml(r.detail || '')}</td>
-    </tr>`).join('') : '<tr><td colspan="5" class="acct-empty">No activity yet.</td></tr>';
+    </tr>`).join('') : emptyRow(5, 'search', 'Nothing found', 'Actions in the panel are listed here. Try another search.');
 }
 
 /** Loads the first page (or, with `more`, the next page) of the panel-wide audit log. */

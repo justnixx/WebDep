@@ -38,6 +38,7 @@ import './js/select_menu.js';
 import './js/panel_backups.js';
 import './js/table_cards.js';
 import './js/accounts.js';
+import './js/admin_pages.js';
 import './js/git_connections.js';
 import { addPresetIcons } from './js/app_stack.js';
 

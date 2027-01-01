@@ -4,7 +4,7 @@
  */
 
 /* ---------- Colour tiles: an element with --tone gets its tints from here ---------- */
-.tone-icon, .tile, .app-card, .ws-hero, .ws-tabs-bar, .hero-card, .more-item, #website-workspace-banner {
+.tone-icon, .tile, .app-card, .modules-tile, .module-versions-window, .ws-hero, .ws-tabs-bar, .hero-card, .more-item, #website-workspace-banner {
   --tone-soft: color-mix(in oklab, var(--tone) var(--keep), var(--full-grey));
   --tone-wash: color-mix(in srgb, var(--tone) calc(3% + 11% * var(--colour)), transparent);
   --tone-fill: color-mix(in srgb, var(--tone) calc(7% + 9% * var(--colour)), transparent);
@@ -15,6 +15,9 @@
 .tone-icon-lg { width: 56px; height: 56px; border-radius: 16px; }
 .tone-icon-lg svg { width: 29px; height: 29px; }
 .tone-icon .devicon, .tone-icon img, .preset-chip svg, .res-workload-icon svg { filter: saturate(calc(0.45 + 0.55 * var(--colour))); }
+
+/* The heading font has one weight. Without this, a bold heading is smeared into a fake bold that looks like a glow. */
+html { font-synthesis-weight: none; }
 
 /* ---------- Buttons ---------- */
 button { font-family: inherit; }
@@ -164,14 +167,9 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
 .grid-2 .card .form-label { margin: 14px 0 6px; }
 .grid-2 .card .form-label:first-of-type { margin-top: 0; }
 .grid-2 .card > .btn { margin-top: 16px; }
-.setting-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 14px; }
-.setting-card { margin: 0; padding: 18px 20px; display: flex; flex-direction: column; gap: 8px; }
-.setting-card small { font-size: 12.5px; color: var(--text-muted); }
-.page-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
 .tick-list { list-style: none; margin-top: 12px; }
 .tick-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border-subtle); }
 .tick-list svg { width: 17px; color: var(--success); }
-.settings-accounts-col { gap: 12px; }
 .settings-cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .project-card.settings-card { border-radius: var(--radius-lg); }
 .settings-card .project-info-title { font: 400 22px/1.1 var(--font-display) !important; letter-spacing: 0.035em; text-transform: uppercase; }
@@ -191,7 +189,7 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
 .theme-picker-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
 .health-server header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
 .health-server header .page-note { margin-left: auto; font-size: 13px; }
-.node-card, .modules-node-card { border-radius: var(--radius-lg); }
+.node-card { border-radius: var(--radius-lg); }
 
 /* ---------- Windows ---------- */
 /* A closed window takes no part in drawing the page. Left in place, every one of them kept a
@@ -286,20 +284,72 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
   .modal-container .form-row, .modal-container .acct-grid-2, .modal-container .limits-grid { grid-template-columns: 1fr 1fr !important; gap: 0 10px; }
   .app-card-facts { gap: 5px; }
 }
+@media (max-width: 760px) {
+  .admin-page .view-title-group { column-gap: 12px; }
+  .admin-page .page-mark { width: 48px; height: 48px; border-radius: 14px; }
+  .setting-row { gap: 10px; }
+  .setting-value { grid-template-columns: 92px 58px; gap: 8px; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
 
+/* ---------- Pages behind the Admin tiles (js/admin_pages.js) ---------- */
+.admin-page .view-title-group { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 16px; align-items: end; }
+.page-mark { grid-row: span 2; align-self: center; }
+.admin-page .view-title-group h1 { align-self: start; }
+.admin-page > .strip, #ips-view-body > .strip { margin-bottom: 14px; background: linear-gradient(110deg, var(--tone-wash), transparent 45%), var(--bg-card); }
+.admin-page > .strip, #ips-view-body > .strip, .admin-page .acct-table-wrap, .admin-page .table { --tone-wash: color-mix(in srgb, var(--tone) calc(3% + 11% * var(--colour)), transparent); }
+.strip-six strong { font-size: 27px; }
+.card-actions { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 16px; }
+.grid-2 > .card.pad { display: flex; flex-direction: column; }
+.grid-2 > .card.pad > .btn { align-self: flex-start; }
+.hero-card .card-heading { margin: 0; }
+.hero-card .card-heading + .page-note { margin-top: 3px; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 12px 0; border-top: 1px solid var(--border-subtle); cursor: pointer; }
+.setting-row strong { display: block; font-size: 14px; font-weight: 600; }
+.setting-row small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--text-muted); }
+.setting-value { display: grid; grid-template-columns: 108px 62px; align-items: center; gap: 10px; flex: none; }
+.setting-value .form-control { text-align: right; font-variant-numeric: tabular-nums; }
+.setting-value em { font-style: normal; font-size: 13px; color: var(--text-muted); }
+.table-note { margin-top: 12px; font-size: 13px; }
+.nowrap { white-space: nowrap; }
+.table-app-name { min-width: 0; }
+.table-app-name strong, .table-app-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table-app-name small { font-size: 12.5px; color: var(--text-muted); }
+.table-app .tone-icon { width: 36px; height: 36px; border-radius: 11px; }
+
+/* A list with nothing in it */
+.table:has(.empty-row) thead { display: none; }
+.table .empty-row:hover td { background: none; }
+.empty-state { display: grid; justify-items: center; gap: 6px; padding: 44px 20px; text-align: center; }
+.empty-state .tone-icon { margin-bottom: 8px; }
+.empty-state h3 { font: 400 25px/1.1 var(--font-display); letter-spacing: 0.035em; text-transform: uppercase; color: var(--text-main); }
+.empty-state p { max-width: 420px; font-size: 13.5px; color: var(--text-muted); }
+
+/* Port Config */
+#ips-view-body .ipx-fw { margin: 12px 0 0; }
+.ipx-server { font: 400 30px/1.1 var(--font-display); letter-spacing: 0.035em; text-transform: uppercase; overflow-wrap: anywhere; }
+#ips-view-body .hero-card .card-heading-row { margin: 0; }
+.ipx-key { align-self: center; width: 10px; height: 10px; border-radius: 3px; background: var(--tone); }
+.ipx-toolbar .card-heading { margin: 0 auto 0 0; }
+.ipx-setup { margin-bottom: 14px; }
+.ipx-firewall { margin-top: auto; border-top: 1px solid var(--border-subtle); padding-top: 14px; }
+.ipx-setup .ipx-inline { margin-top: 10px; }
+.ipx-setup .form-label { margin: 16px 0 0 !important; }
+.ipx-setup .ipx-addr-list:not(:empty) { margin-top: 12px; }
+.ipx-setup .ipx-inline:has([data-ipx-act="add"]) { margin-bottom: 16px; }
+
 /* ---------- Servers, modules, limits ---------- */
 .node-card { background: linear-gradient(110deg, color-mix(in srgb, #ff9a5c calc(2% + 7% * var(--colour)), transparent), transparent 50%), var(--bg-card); }
-.node-card-head strong:not(.node-card-meta strong), .modules-node-header strong { font: 400 23px/1.1 var(--font-display) !important; letter-spacing: 0.035em; text-transform: uppercase; }
+.node-card-head strong:not(.node-card-meta strong), .modules-node-header strong:not(.modules-updates-found) { font: 400 23px/1.1 var(--font-display) !important; letter-spacing: 0.035em; text-transform: uppercase; }
 .acct-callout { margin-bottom: 12px; border-radius: var(--radius-md); }
 .lim-table th, .lim-table td { padding-left: 9px; padding-right: 9px; }
 .lim-table td:nth-child(3) { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lim-table .form-control { padding-left: 9px; padding-right: 9px; }
 
 /* Light themes: icon colours go darker, so they stay readable on white. */
-html:is([data-theme="daylight-crisp"], [data-theme="paper-espresso"], [data-theme="soft-linen"]) :is(.tone-icon, .tile, .app-card, .ws-hero, .more-item) {
+html:is([data-theme="daylight-crisp"], [data-theme="paper-espresso"], [data-theme="soft-linen"]) :is(.tone-icon, .tile, .app-card, .modules-tile, .module-versions-window, .ws-hero, .more-item) {
   --tone-soft: color-mix(in oklab, color-mix(in oklab, var(--tone) var(--keep), var(--full-grey)) 68%, #000);
 }
 html:is([data-theme="daylight-crisp"], [data-theme="paper-espresso"], [data-theme="soft-linen"]) .tone-icon :is(.devicon, img) { filter: none; }

@@ -8,7 +8,7 @@ import { gameForType } from './games.js';
 import { isGameServer } from './state.js';
 import { appStack } from './app_stack.js';
 
-const LOGO = {
+export const LOGO = {
   python: '#5b9bff', nodejs: '#5fbf4a', java: '#ff7a59', go: '#35d3ee', rust: '#d9a07a', ruby: '#ff5c5c', dotnet: '#a778ff',
   postgres: '#6fa8dc', mariadb: '#35b5c9', mysql: '#4aa3c7', redis: '#ff6b5c', nextjs: '#c9d1dc', vitejs: '#b06bff', php: '#8b93ff',
   javascript: '#f0db4f', typescript: '#4a9fd8', react: '#5fd4f4', vuejs: '#4fc08d', svelte: '#ff6a3d', nuxt: '#3ddc97', angular: '#e5484d',

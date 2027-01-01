@@ -22,6 +22,7 @@ import {
   showPromptDialog,
 } from './state.js';
 import { api, toast } from './api.js';
+import { appCell, emptyRow } from './admin_pages.js';
 import { nodeNetChartHtml, syncNodeNetCharts, stopNodeNetCharts } from './node_net_charts.js';
 
 function formatBytesHuman(bytes) {
@@ -145,8 +146,8 @@ export function renderNodesView(enrollTokens = null) {
   if (statStorage) statStorage.textContent = totalDisk > 0 ? formatBytesHuman(totalDisk) : '--';
   if (statStorageMeta) {
     statStorageMeta.textContent = totalDisk > 0
-      ? `${formatBytesHuman(Math.max(0, totalDisk - usedDisk))} free`
-      : 'Total disk across nodes';
+      ? `${formatBytesHuman(Math.max(0, totalDisk - usedDisk))} of it free`
+      : 'Storage';
   }
 
   const addBtn = document.getElementById('add-node-header-btn');
@@ -1102,7 +1103,6 @@ const ipsUi = {
   selected: new Set(),
   selectMode: false,
   stateFilter: 'all',
-  settingsOpen: false,
 };
 
 async function loadNodePool(nodeId) {
@@ -1126,16 +1126,16 @@ function projectById(id) {
 
 function renderIpAddresses(nid) {
   const list = ipsAddrs.get(nid) || [];
-  return `<div class="ipx-addrs">
-    <div class="ipx-section-title">IP addresses <span class="acct-muted">${list.length}</span></div>
-    <p class="acct-muted" style="margin:0 0 8px">Add the public IPs this VPS has, then choose one per website or service below. Apps without a choice are served on every IP.</p>
+  return `<div class="card pad">
+    <h2 class="card-heading">IP addresses</h2>
+    <p class="page-note">For a server with several public IPs: add them, then choose one per app in the list below. Apps without a choice use every IP.</p>
     <div class="ipx-addr-list">${list.map((a) => `<div class="ipx-addr">
         <span class="ipx-addr-ip">${escapeHtml(a.ip)}</span>
         ${a.label ? `<span class="acct-muted">${escapeHtml(a.label)}</span>` : ''}
         <span class="badge ${a.apps.length ? 'badge-info' : 'badge-neutral'}" title="${escapeHtml(a.apps.map((x) => x.name).join(', '))}">${a.apps.length} app${a.apps.length === 1 ? '' : 's'}</span>
         <button type="button" class="btn btn-secondary btn-sm btn-icon" data-ipx-act="ip-remove" data-ip-id="${a.id}" title="Remove ${escapeHtml(a.ip)}" ${a.apps.length ? 'disabled' : ''}>&times;</button>
-      </div>`).join('') || '<span class="acct-muted">None added yet.</span>'}</div>
-    <div class="ipx-inline" style="margin-top:8px">
+      </div>`).join('') || ''}</div>
+    <div class="ipx-inline">
       <input type="text" class="form-control" id="ip-add-${nid}" placeholder="IP address" autocomplete="off" aria-label="IP address to add">
       <input type="text" class="form-control" id="ip-label-${nid}" placeholder="Label (optional)" autocomplete="off" aria-label="Label for the IP address">
       <button class="btn btn-secondary btn-sm" data-ipx-act="ip-add">Add IP</button>
@@ -1215,7 +1215,7 @@ function renderPortMap(ports) {
   const q = (document.getElementById('ips-search')?.value || '').trim().toLowerCase();
   const f = ipsUi.stateFilter;
   if (!ports.length) {
-    return '<div class="ipx-empty">No ports yet. Open <strong>Port settings</strong> to set a range for this server.</div>';
+    return '<div class="empty-state"><h3>No ports yet</h3><p>Set a port range below. Apps then get their port from it.</p></div>';
   }
   return `<div class="ipx-grid" role="grid" aria-label="Ports">${ports.map((p) => {
     const st = portState(p);
@@ -1316,12 +1316,12 @@ function renderAppsTable(ports, others) {
     .filter((a) => !q || a.name.toLowerCase().includes(q) || String(a.main).includes(q))
     .sort((a, b) => (a.main || 0) - (b.main || 0));
   if (!list.length) return '';
-  return `<div class="ipx-apps">
-    <div class="ipx-section-title">Apps on this server <span class="acct-muted">${list.length}</span></div>
+  return `<div class="card">
+    <div class="card-header"><h2 class="card-heading">Apps on this server</h2></div>
     <div class="table-responsive"><table class="table acct-table">
       <thead><tr><th>App</th><th>Port</th><th>IP</th><th>Extra ports</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
       <tbody>${list.map((a) => `<tr>
-        <td><div class="acct-person-name">${escapeHtml(a.name)}</div><div class="acct-person-sub">${kindLabel(a.kind)}</div></td>
+        <td>${appCell(a.kind, a.id, a.name, kindLabel(a.kind))}</td>
         <td>${a.main ? `<button type="button" class="ipx-port-link" data-ipx-jump="${a.main}">${a.main}</button>` : '-'}</td>
         <td>${a.kind !== 'database' ? appIpSelect(a.id, Number(ipsUi.nodeId)) : '<span class="acct-muted">-</span>'}</td>
         <td>${a.extra.length ? a.extra.map((x) => `<button type="button" class="ipx-port-link" data-ipx-jump="${x}">${x}</button>`).join(' ') : '<span class="acct-muted">None</span>'}</td>
@@ -1346,34 +1346,22 @@ function renderFirewallBanner(pool, data) {
 }
 
 function renderPortSettings(nid, pool, data) {
-  return `<details class="ipx-settings" ${ipsUi.settingsOpen ? 'open' : ''} data-ipx-settings>
-    <summary>Port settings</summary>
-    <div class="ipx-settings-body">
-      <div class="ipx-field">
-        <label class="form-label">Port range</label>
-        <div class="ipx-inline">
-          <input type="number" class="form-control" id="pool-min-${nid}" min="1024" max="65535" value="${pool.portMin ?? ''}" placeholder="Lowest port">
-          <span class="acct-muted">to</span>
-          <input type="number" class="form-control" id="pool-max-${nid}" min="1024" max="65535" value="${pool.portMax ?? ''}" placeholder="Highest port">
-          <button class="btn btn-primary btn-sm" data-ipx-act="range">Save range</button>
-        </div>
-        <p class="acct-muted">New ports are handed to apps lowest first and stay private (only Caddy and your other servers reach them) until you make them public. Ports dropped from the range are removed unless an app uses them.</p>
-      </div>
-      <div class="ipx-field">
-        <label class="form-label">Add ports outside the range</label>
-        <div class="ipx-inline">
-          <input type="text" class="form-control" id="pool-add-${nid}" placeholder="Ports or ranges to add">
-          <button class="btn btn-secondary btn-sm" data-ipx-act="add">Add ports</button>
-        </div>
-      </div>
-      <div class="ipx-field">
-        <label class="form-label">Firewall</label>
-        <div class="ipx-inline">${data.firewallManaged
-          ? '<button class="btn btn-secondary btn-sm" data-ipx-act="sync">Sync firewall</button><span class="acct-muted">Apply open and closed ports to this VPS again.</span>'
-          : '<span class="acct-muted">Firewall changes are turned off on this panel (WEBDEP_MANAGE_FIREWALL).</span>'}</div>
-      </div>
+  return `<div class="card pad">
+    <h2 class="card-heading">Port range</h2>
+    <p class="page-note">Apps get the lowest free port. New ports stay private until you make them public.</p>
+    <div class="ipx-inline">
+      <input type="number" class="form-control" id="pool-min-${nid}" min="1024" max="65535" value="${pool.portMin ?? ''}" placeholder="From" aria-label="Lowest port">
+      <span class="acct-muted">to</span>
+      <input type="number" class="form-control" id="pool-max-${nid}" min="1024" max="65535" value="${pool.portMax ?? ''}" placeholder="To" aria-label="Highest port">
+      <button class="btn btn-primary" data-ipx-act="range">Save range</button>
     </div>
-  </details>`;
+    <label class="form-label" for="pool-add-${nid}">Ports outside the range</label>
+    <div class="ipx-inline">
+      <input type="text" class="form-control" id="pool-add-${nid}" placeholder="25565, 27015-27020">
+      <button class="btn btn-secondary" data-ipx-act="add">Add ports</button>
+    </div>
+    <div class="kv ipx-firewall"><span>${data.firewallManaged ? 'Firewall: apply open and closed ports again' : 'Firewall changes are turned off on this panel (WEBDEP_MANAGE_FIREWALL)'}</span>${data.firewallManaged ? '<button class="btn btn-secondary btn-sm" data-ipx-act="sync">Sync firewall</button>' : ''}</div>
+  </div>`;
 }
 
 export async function loadIpsView(reloadPools = true) {
@@ -1398,40 +1386,34 @@ export async function loadIpsView(reloadPools = true) {
   ipsUi.selected = new Set([...ipsUi.selected].filter((p) => ports.some((x) => x.port === p)));
   const pill = (key, label, count) => `<button type="button" class="pill ${ipsUi.stateFilter === key ? 'active' : ''}" data-ipx-filter="${key}">${label} <span class="ipx-pill-count">${count}</span></button>`;
 
+  const count = (state, value, label) => `<div><strong>${value}</strong><span class="ipx-key is-${state}"></span>${label}</div>`;
+  const online = n.status === 'online';
+
   body.innerHTML = `
     ${nodes.length > 1 ? renderNodeChips(nodes) : ''}
-    ${data.error ? `<p class="acct-muted">${escapeHtml(data.error)}</p>` : `
-    <div class="project-card ipx-node">
-      <div class="ipx-head">
-        <div>
-          <div class="ipx-node-name">${escapeHtml(nodeLabel(n))}${n.isLocal ? ' <span class="acct-muted">(Core)</span>' : ''}
-            <span class="badge ${n.status === 'online' ? 'badge-success' : 'badge-danger'}">${n.status === 'online' ? 'Online' : escapeHtml(n.status || 'Offline')}</span></div>
-          <div class="acct-muted">IP ${escapeHtml(nodeIpLabel(n))}${pool.portMin ? ` &middot; Range ${pool.portMin}&ndash;${pool.portMax}` : ' &middot; No port range'}</div>
-        </div>
-        <div class="ipx-stats">
-          <div><strong>${c.used}</strong><span>In use</span></div>
-          <div><strong>${c.extra}</strong><span>Extra</span></div>
-          <div><strong>${c.free}</strong><span>Free</span></div>
-          <div><strong>${c.closed}</strong><span>Closed</span></div>
-        </div>
+    ${data.error ? `<p class="card pad page-note">${escapeHtml(data.error)}</p>` : `
+    <div class="card hero-card">
+      <div class="hero-card-main">
+        <div class="card-heading-row"><h2 class="ipx-server">${escapeHtml(nodeLabel(n))}</h2><span class="badge ${online ? 'badge-success' : 'badge-danger'}">${online ? 'Online' : escapeHtml(n.status || 'Offline')}</span></div>
+        <p class="page-note">IP ${escapeHtml(nodeIpLabel(n))} &middot; ${pool.portMin ? `Ports ${pool.portMin} to ${pool.portMax}` : 'No port range yet'}</p>
+        ${renderFirewallBanner(pool, data)}
+      </div>
+    </div>
+    <div class="strip">${count('used', c.used, 'In use')}${count('extra', c.extra, 'Extra')}${count('free', c.free, 'Free')}${count('closed', c.closed, 'Closed')}</div>
+    <div class="card pad ipx-node">
+      <div class="ipx-toolbar">
+        <h2 class="card-heading">Ports</h2>
+        <div class="filter-pills">${pill('all', 'All', c.total)}${pill('used', 'In use', c.used + c.extra)}${pill('free', 'Free', c.free)}${pill('closed', 'Closed', c.closed)}</div>
+        <button type="button" class="btn ${ipsUi.selectMode ? 'btn-primary' : 'btn-secondary'}" data-ipx-act="toggle-select" aria-pressed="${ipsUi.selectMode}">${ipsUi.selectMode ? 'Selecting' : 'Select several'}</button>
       </div>
       ${renderUsageBar(c)}
-      ${renderFirewallBanner(pool, data)}
-      ${renderPortSettings(nid, pool, data)}
-      ${renderIpAddresses(nid)}
-      <div class="ipx-toolbar">
-        <div class="filter-pills">${pill('all', 'All', c.total)}${pill('used', 'In use', c.used + c.extra)}${pill('free', 'Free', c.free)}${pill('closed', 'Closed', c.closed)}</div>
-        <div class="ipx-toolbar-right">
-          <div class="ipx-legend" aria-hidden="true"><span class="is-used"></span>In use<span class="is-extra"></span>Extra<span class="is-free"></span>Free<span class="is-closed"></span>Closed<i class="ipx-globe">&#9679;</i>Public</div>
-          <button type="button" class="btn btn-sm ${ipsUi.selectMode ? 'btn-primary' : 'btn-secondary'}" data-ipx-act="toggle-select" aria-pressed="${ipsUi.selectMode}">${ipsUi.selectMode ? 'Selecting' : 'Select'}</button>
-        </div>
-      </div>
-      <div class="ipx-main">
+      ${ports.length ? `<div class="ipx-main">
         <div class="ipx-map">${renderPortMap(ports)}</div>
         <aside class="ipx-detail" aria-live="polite">${renderDetail(ports, others)}</aside>
-      </div>
-      ${renderAppsTable(ports, others)}
-    </div>`}`;
+      </div>` : renderPortMap(ports)}
+    </div>
+    <div class="grid-2 ipx-setup">${renderPortSettings(nid, pool, data)}${renderIpAddresses(nid)}</div>
+    ${renderAppsTable(ports, others)}`}`;
 }
 
 async function portRequest(nodeId, method, path, body) {
@@ -1600,10 +1582,6 @@ document.getElementById('ips-view-body')?.addEventListener('keydown', (e) => {
   e.target.closest('.ipx-detail-actions')?.querySelector('[data-ipx-act="app-port"]')?.click();
 });
 
-document.getElementById('ips-view-body')?.addEventListener('toggle', (e) => {
-  if (e.target.matches?.('[data-ipx-settings]')) ipsUi.settingsOpen = e.target.open;
-}, true);
-
 document.getElementById('ips-view-body')?.addEventListener('change', (e) => {
   const sel = e.target.closest('.ipx-move');
   if (!sel || !sel.value) return;
@@ -1633,8 +1611,8 @@ export async function loadMovesView() {
     const node = nodesById.get(appNodeId(p));
     const running = p.app_status === 'running';
     return `<tr>
-      <td><div class="acct-person-name">${escapeHtml(p.name)}</div><div class="acct-person-sub">${escapeHtml(p.slug || '')}</div></td>
-      <td><span class="badge badge-neutral">${p.project_kind === 'service' ? 'Service' : 'Website'}</span></td>
+      <td>${appCell('project', p.id, p.name)}</td>
+      <td>${p.project_kind === 'service' ? 'Service' : 'Website'}</td>
       <td>${node ? escapeHtml(nodeLabel(node)) : '<span class="acct-muted">Unknown</span>'}</td>
       <td><code>${escapeHtml(String(p.assigned_port || p.port || '-'))}</code></td>
       <td>${running ? '<span class="badge badge-success">Running</span>' : '<span class="badge badge-neutral">Stopped</span>'}</td>
@@ -1648,8 +1626,8 @@ export async function loadMovesView() {
     const targets = (state.nodes || []).filter((n) => n.status === 'online' && Number(n.id) !== appNodeId(d));
     const busy = dbMoves.has(Number(d.id));
     return `<tr>
-      <td><div class="acct-person-name">${escapeHtml(d.name)}</div><div class="acct-person-sub">${escapeHtml(d.dbName || '')}</div></td>
-      <td><span class="badge badge-neutral">Database</span></td>
+      <td>${appCell('database', d.id, d.name)}</td>
+      <td>Database</td>
       <td>${node ? escapeHtml(nodeLabel(node)) : '<span class="acct-muted">Unknown</span>'}</td>
       <td><code>${escapeHtml(String(d.port || '-'))}</code></td>
       <td>${d.status === 'running' ? '<span class="badge badge-success">Running</span>' : '<span class="badge badge-neutral">Stopped</span>'}</td>
@@ -1661,7 +1639,9 @@ export async function loadMovesView() {
     </tr>`;
   });
   const rows = appRows.concat(dbRows);
-  tbody.innerHTML = rows.length ? rows.join('') : `<tr><td colspan="6" class="acct-empty">${q ? 'Nothing matches your search.' : 'No websites, services or databases yet.'}</td></tr>`;
+  tbody.innerHTML = rows.length ? rows.join('') : (q
+    ? emptyRow(6, 'search', 'Nothing found', 'Try another name, server or address.')
+    : emptyRow(6, 'box', 'Nothing to move yet', 'Your websites, services and databases are listed here.'));
 }
 
 /** databaseId -> what the move is doing right now. */

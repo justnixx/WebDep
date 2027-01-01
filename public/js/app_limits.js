@@ -2,6 +2,7 @@
 
 import { state, escapeHtml, nodeLabel } from './state.js';
 import { api, toast } from './api.js';
+import { appCell, emptyRow } from './admin_pages.js';
 import { diskToMb, mbToDisk, positiveInt } from './limits_fields.js';
 
 let rows = [];
@@ -26,7 +27,7 @@ function numberCell(r, field, placeholder, step = 1) {
 function renderRow(r) {
   const disk = mbToDisk(r.diskMb);
   return `<tr data-lim-row="${escapeHtml(rowKey(r))}">
-    <td><div class="acct-person-name">${escapeHtml(r.name)}</div></td>
+    <td>${appCell(r.kind, r.id, r.name)}</td>
     <td>${KIND_TEXT[r.kind] || escapeHtml(r.kind)}</td>
     <td>${escapeHtml(nodeName(r.nodeId))}</td>
     <td><input type="number" class="form-control lim-input lim-port" min="1" max="65535" value="${r.port || ''}" placeholder="Next free" data-lim-field="port" aria-label="Port"></td>
@@ -50,7 +51,10 @@ function render() {
     || [r.name, KIND_TEXT[r.kind], nodeName(r.nodeId)].some((v) => String(v || '').toLowerCase().includes(q)));
   body.innerHTML = list.length
     ? list.map(renderRow).join('')
-    : `<tr><td colspan="10" class="acct-empty">${loaded ? 'No apps match.' : (loadError ? `Could not load the apps: ${escapeHtml(loadError)}` : 'Loading...')}</td></tr>`;
+    : !loaded
+      ? `<tr><td colspan="10" class="acct-empty">${loadError ? `Could not load the apps: ${escapeHtml(loadError)}` : 'Loading'}</td></tr>`
+      : q ? emptyRow(10, 'search', 'Nothing found', 'Try another name, type or server.')
+        : emptyRow(10, 'gauge', 'No apps yet', 'Create a website, service or database. Its ports and limits are set here.');
 }
 
 export async function loadLimitsView() {

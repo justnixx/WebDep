@@ -2,6 +2,7 @@
 
 import { escapeHtml, formatDate, formatRelativeTime } from './state.js';
 import { api, toast } from './api.js';
+import { emptyRow } from './admin_pages.js';
 
 const WHY = { daily: 'Every day', manual: 'Made by hand', 'pre-upgrade': 'Before a change of the panel database' };
 const byId = (id) => document.getElementById(id);
@@ -28,7 +29,7 @@ export async function loadPanelBackups() {
         <td class="mono">${size(b.size)}</td>
         <td title="${escapeHtml(formatDate(b.createdAt))}">${escapeHtml(formatRelativeTime(b.createdAt))}</td>
         <td style="text-align: right;"><a class="btn btn-secondary btn-sm" href="/api/system/backups/${encodeURIComponent(b.name)}" download>Download</a></td>
-      </tr>`).join('') : '<tr><td colspan="5">No backups yet. The panel makes one every day.</td></tr>';
+      </tr>`).join('') : emptyRow(5, 'package', 'No backups yet', 'The panel makes one every day.');
   } catch (err) {
     body.innerHTML = `<tr><td colspan="5">${escapeHtml(err.message)}</td></tr>`;
   }

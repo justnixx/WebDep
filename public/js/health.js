@@ -5,11 +5,7 @@
 
 import { state, setHtmlIfChanged, escapeHtml, formatDuration, getSelectedProject, isProjectOnline, isProjectMaintenance, nodeLabel } from './state.js';
 import { formatBytesShort } from './app_usage.js';
-import { icon } from './icons.js';
-import { appStack } from './app_stack.js';
-import { isGameServer } from './state.js';
-import { gameForType, gameMarkHtml } from './games.js';
-import { cardTones } from './tones.js';
+import { appCell, emptyRow } from './admin_pages.js';
 
 const tone = (pct) => (pct >= 85 ? 'rose' : pct >= 65 ? 'amber' : 'green');
 const nodes = () => (state.overview?.nodes?.length ? state.overview.nodes : []);
@@ -85,7 +81,6 @@ export function renderServerHealth() {
   const body = document.getElementById('server-health-body');
   if (!body) return;
   const list = nodes();
-  const tones = cardTones(state.projects);
   const extra = (n) => (state.nodes || []).find((x) => Number(x.id) === Number(n.id)) || {};
   setHtmlIfChanged(body, `
     ${list.map((n) => {
@@ -103,9 +98,8 @@ export function renderServerHealth() {
         <thead><tr><th>App</th><th>Status</th><th>Running for</th><th>Live commit</th><th>Disk</th></tr></thead>
         <tbody>${(state.projects || []).map((p) => {
     const s = appState(p);
-    const mark = isGameServer(p) ? gameMarkHtml(gameForType(p.project_type), 20) : icon(appStack(p).icon, { size: 20 });
-    return `<tr class="is-link" onclick="openWebsiteWorkspace(${p.id}, 'monitor')"><td><span class="table-app"><span class="tone-icon" style="--tone:${tones[p.id]}">${mark}</span><strong>${escapeHtml(p.name)}</strong></span></td><td>${s.badge}</td><td>${s.since}</td><td>${s.sha}</td><td class="mono">${escapeHtml(s.disk)}</td></tr>`;
-  }).join('') || '<tr><td colspan="5">No apps yet.</td></tr>'}</tbody>
+    return `<tr class="is-link" onclick="openWebsiteWorkspace(${p.id}, 'monitor')"><td>${appCell('project', p.id, p.name)}</td><td>${s.badge}</td><td>${s.since}</td><td>${s.sha}</td><td class="mono">${escapeHtml(s.disk)}</td></tr>`;
+  }).join('') || emptyRow(5, 'box', 'No apps yet', 'Everything that runs on your servers is listed here.')}</tbody>
       </table></div>
     </div>`);
 }

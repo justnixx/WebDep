@@ -28,7 +28,7 @@ const SELECT_NODE_COLUMNS: &str = "
     n.public_ip, n.mesh_ip, n.wg_pubkey, n.wg_endpoint, n.node_version,
     n.capabilities_json, n.metrics_json, n.last_seen_at, n.created_at, n.updated_at,
     (SELECT COUNT(*) FROM projects p WHERE p.node_id = n.id) AS project_count,
-    (SELECT COUNT(*) FROM databases d WHERE d.node_id = n.id) AS database_count,
+    (SELECT COUNT(*) FROM databases d WHERE d.node_id = n.id OR (n.is_local AND d.node_id IS NULL)) AS database_count,
     n.display_name,
     (SELECT COUNT(*) FROM projects p WHERE p.node_id = n.id
         AND (p.project_type = 'game' OR p.project_type LIKE 'game:%')) AS game_count

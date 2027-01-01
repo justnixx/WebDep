@@ -22,6 +22,8 @@
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; height: var(--header-h); max-width: calc(var(--page-w) + 48px); margin: 0 auto; padding: 0 24px; }
 .brand { display: flex; align-items: center; gap: 12px; flex: none; padding: 4px; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-main); cursor: pointer; text-align: left; }
 .brand img { width: 38px; height: 38px; }
+/* The logo follows the colour strength too: its own blues are very bright on a dark bar. */
+.brand img, .brand-icon img { filter: saturate(calc(0.35 + 0.5 * var(--colour))) brightness(calc(0.65 + 0.3 * var(--colour))); }
 .brand-text { display: grid; font-family: var(--font-menu); text-transform: uppercase; letter-spacing: 0.06em; }
 .brand-text strong { font-size: 20px; font-weight: 700; line-height: 1.1; }
 .brand-text small { font-size: 11px; line-height: 1.5; color: var(--text-muted); }

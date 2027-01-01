@@ -23,7 +23,7 @@
   </style>
   <meta name="color-scheme" content="dark light">
   <script src="/js/boot.js"></script>
-  <link rel="stylesheet" href="/style.css?v=4.0.8">
+  <link rel="stylesheet" href="/style.css?v=4.1.15">
   <link rel="modulepreload" href="/vendor/framer-motion/dom.js">
   <link rel="modulepreload" href="/js/login_motion.js">
   <link rel="modulepreload" href="/js/motion_ui.js">
@@ -1084,7 +1084,7 @@
                   </svg>
                 </div>
                 <div>
-                  <h1 style="font-size: 20px; font-weight: 600; margin: 0;" id="files-view-title">Files &amp; Storage
+                  <h1 style="font-size: 24px; margin: 0;" id="files-view-title">Files &amp; Storage
                   </h1>
                   <p style="font-size: 12.5px; color: var(--text-muted); margin: 2px 0 0 0;">Inspect, edit, upload, and
                     manage application files and configuration</p>
@@ -1669,38 +1669,32 @@
             </div>
             <div class="view-actions"><button type="button" class="btn btn-secondary" onclick="navigateTo('requests')">Open requests</button></div>
           </div>
-          <div class="settings-card settings-card-accounts" id="settings-accounts-card">
-              <div class="grid-2">
-                <div class="card pad settings-accounts-col">
-                  <label class="acct-switch-row">
-                    <span>
-                      <strong>Allow self-registration</strong>
-                      <small>Shows "Create account" on the sign-in page. Requests wait in Admin &rsaquo; Requests.</small>
-                    </span>
-                    <input type="checkbox" id="setting-allow-registration" class="acct-switch">
-                  </label>
-                  <div class="form-group" style="margin-bottom: 0;">
-                    <label class="form-label" for="setting-registration-domains">Allowed email domains for requests</label>
-                    <input type="text" id="setting-registration-domains" class="form-control" placeholder="Email domains, comma separated (empty: any)">
-                    <span class="form-hint">Only these domains can request an account. Leave empty to allow any.</span>
-                  </div>
-                </div>
-                <div class="card pad settings-accounts-col">
-                  <div class="form-group" style="margin-bottom: 0;">
-                    <label class="form-label" for="setting-require-2fa">Require two-factor authentication</label>
-                    <select id="setting-require-2fa" class="form-control">
-                      <option value="off">Off</option>
-                      <option value="admins">For admins</option>
-                      <option value="everyone">For everyone</option>
-                    </select>
-                    <span class="form-hint">People without it are asked to set it up before they can use the panel.</span>
-                  </div>
-                  <div class="settings-accounts-actions">
-                    <button type="button" class="btn btn-primary btn-sm" id="setting-accounts-save">Save account rules</button>
-                  </div>
-                </div>
-              </div>
+          <div class="grid-2" id="settings-accounts-card">
+            <div class="card pad">
+              <h2 class="card-heading">Joining</h2>
+              <label class="switch-row">
+                <span>
+                  <strong>Allow self-registration</strong>
+                  <small>Shows "Create account" on the sign-in page. You approve each request.</small>
+                </span>
+                <input type="checkbox" id="setting-allow-registration" class="acct-switch">
+              </label>
+              <label class="form-label" for="setting-registration-domains">Allowed email domains</label>
+              <input type="text" id="setting-registration-domains" class="form-control" placeholder="example.com, example.org">
+              <span class="form-hint">Only these can ask for an account. Leave empty to allow any.</span>
             </div>
+            <div class="card pad">
+              <h2 class="card-heading">Two-factor sign-in</h2>
+              <label class="form-label" for="setting-require-2fa">Who must use it</label>
+              <select id="setting-require-2fa" class="form-control">
+                <option value="off">Nobody has to</option>
+                <option value="admins">Admins</option>
+                <option value="everyone">Everyone</option>
+              </select>
+              <span class="form-hint">People without it are asked to set it up before they can use the panel.</span>
+              <div class="card-actions"><button type="button" class="btn btn-primary" id="setting-accounts-save">Save</button></div>
+            </div>
+          </div>
         </section>
 
         <section id="view-deploy-defaults" class="view-section">
@@ -1714,36 +1708,35 @@
           </div>
           <div id="settings-global-config-card">
           <form id="settings-form" autocomplete="off">
-                <div class="setting-cards">
-                  <div class="card setting-card">
-                    <label class="form-label" for="setting-min-free-mb">Min free disk (MB)</label>
-                    <input type="number" id="setting-min-free-mb" class="form-control" required min="100" max="10000000">
-                    <small>Deploys stop below this</small>
+                <div class="grid-2">
+                  <div class="card pad">
+                    <h2 class="card-heading">Space and speed</h2>
+                    <label class="setting-row" for="setting-min-free-mb">
+                      <span><strong>Keep free on the disk</strong><small>A deploy does not start below this</small></span>
+                      <span class="setting-value"><input type="number" id="setting-min-free-mb" class="form-control" required min="100" max="10000000"><em>MB</em></span>
+                    </label>
+                    <label class="setting-row" for="setting-default-retention">
+                      <span><strong>Releases to keep</strong><small>Older ones are removed</small></span>
+                      <span class="setting-value"><input type="number" id="setting-default-retention" class="form-control" required min="2" max="50"><em>releases</em></span>
+                    </label>
+                    <label class="setting-row" for="setting-deploy-concurrency">
+                      <span><strong>Deploys at the same time</strong><small>0 means no limit. Builds share CPU and memory</small></span>
+                      <span class="setting-value"><input type="number" id="setting-deploy-concurrency" class="form-control" required min="0" max="1000"><em>deploys</em></span>
+                    </label>
                   </div>
-                  <div class="card setting-card">
-                    <label class="form-label" for="setting-default-retention">Releases to keep</label>
-                    <input type="number" id="setting-default-retention" class="form-control" required min="2"
-                      max="50">
-                    <small>Older ones are removed</small>
-                  </div>
-                  <div class="card setting-card">
-                    <label class="form-label" for="setting-step-timeout">Step timeout (s)</label>
-                    <input type="number" id="setting-step-timeout" class="form-control" required min="30" max="86400">
-                    <small>Per install or build step</small>
-                  </div>
-                  <div class="card setting-card">
-                    <label class="form-label" for="setting-deploy-timeout">Deploy timeout (s)</label>
-                    <input type="number" id="setting-deploy-timeout" class="form-control" required min="60" max="172800">
-                    <small>Whole deploy</small>
-                  </div>
-                  <div class="card setting-card">
-                    <label class="form-label" for="setting-deploy-concurrency">Deploys at the same time</label>
-                    <input type="number" id="setting-deploy-concurrency" class="form-control" required min="0" max="1000">
-                    <small>0 = no limit. Builds share CPU and memory</small>
+                  <div class="card pad">
+                    <h2 class="card-heading">Time limits</h2>
+                    <label class="setting-row" for="setting-step-timeout">
+                      <span><strong>One step</strong><small>Each install or build command</small></span>
+                      <span class="setting-value"><input type="number" id="setting-step-timeout" class="form-control" required min="30" max="86400"><em>seconds</em></span>
+                    </label>
+                    <label class="setting-row" for="setting-deploy-timeout">
+                      <span><strong>Whole deploy</strong><small>All steps together</small></span>
+                      <span class="setting-value"><input type="number" id="setting-deploy-timeout" class="form-control" required min="60" max="172800"><em>seconds</em></span>
+                    </label>
+                    <div class="card-actions"><button type="submit" class="btn btn-primary">Save</button></div>
                   </div>
                 </div>
-
-                <div class="page-actions"><button type="submit" class="btn btn-primary">Save</button></div>
           </form>
           </div>
         </section>
@@ -1823,8 +1816,8 @@
             <div class="view-actions"></div>
           </div>
           <div class="grid-2" id="settings-panel-card">
-            <div class="card pad"><h2 class="card-heading">Restart</h2><p class="page-note">The panel is away for a few seconds and this page reconnects by itself.</p><button type="button" class="btn btn-primary" id="restart-panel-btn">Restart panel</button></div>
-            <div class="card pad"><h2 class="card-heading">Clear cache</h2><p class="page-note">Use this when a page shows old values.</p><button type="button" class="btn btn-secondary" id="clear-cache-btn">Clear cache</button></div>
+            <div class="card hero-card"><span class="tone-icon tone-icon-lg"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"></path><path d="M21 3v5h-5"></path></svg></span><div class="hero-card-main"><h2 class="card-heading">Restart</h2><p class="page-note">The panel is away for a few seconds and this page reconnects by itself.</p></div><button type="button" class="btn btn-primary" id="restart-panel-btn">Restart panel</button></div>
+            <div class="card hero-card" style="--tone:#5b9bff"><span class="tone-icon tone-icon-lg"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"></path></svg></span><div class="hero-card-main"><h2 class="card-heading">Clear cache</h2><p class="page-note">Use this when a page shows old values.</p></div><button type="button" class="btn btn-secondary" id="clear-cache-btn">Clear cache</button></div>
           </div>
         </section>
 
@@ -2137,7 +2130,7 @@
               <tbody id="limits-list-body"></tbody>
             </table>
           </div>
-          <p class="acct-muted" style="margin-top:10px">CPU and memory are enforced when WebDep runs as root. Limits are checked shortly after an app starts or restarts and then every 2 minutes. An app that grows past its disk limit is stopped and can't be started until it is under the limit; an app at its memory or CPU limit keeps running but is slowed down. In each case the people who can see the app get a pop-up explaining it. Backups is the most an app can hold at a time.</p>
+          <p class="page-note table-note">CPU and memory are enforced when WebDep runs as root. Limits are checked shortly after an app starts or restarts and then every 2 minutes. An app that grows past its disk limit is stopped and can't be started until it is under the limit; an app at its memory or CPU limit keeps running but is slowed down. In each case the people who can see the app get a pop-up explaining it. Backups is the most an app can hold at a time.</p>
         </section>
 
         <section id="view-moves" class="view-section">
@@ -2199,37 +2192,13 @@
             </div>
           </div>
 
-          <div class="stats-grid nodes-stats-grid" style="margin-bottom: 16px;">
-            <div class="stat-card">
-              <div class="stat-label">Servers</div>
-              <div class="stat-value" id="nodes-stat-total">0</div>
-              <div class="stat-meta">Panel and workers</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-label">Online</div>
-              <div class="stat-value" id="nodes-stat-online">0</div>
-              <div class="stat-meta">Answering now</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-label">Apps</div>
-              <div class="stat-value" id="nodes-stat-workloads">0</div>
-              <div class="stat-meta">With databases</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-label">CPU</div>
-              <div class="stat-value" id="nodes-stat-cores">--</div>
-              <div class="stat-meta">On all servers</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-label">Memory</div>
-              <div class="stat-value" id="nodes-stat-ram">--</div>
-              <div class="stat-meta">On all servers</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-label">Storage</div>
-              <div class="stat-value" id="nodes-stat-storage">--</div>
-              <div class="stat-meta" id="nodes-stat-storage-meta">On all servers</div>
-            </div>
+          <div class="strip strip-six">
+            <div><strong id="nodes-stat-total">0</strong>Servers</div>
+            <div><strong id="nodes-stat-online">0</strong>Online</div>
+            <div><strong id="nodes-stat-workloads">0</strong>Apps and databases</div>
+            <div><strong id="nodes-stat-cores">--</strong>Processor</div>
+            <div><strong id="nodes-stat-ram">--</strong>Memory</div>
+            <div><strong id="nodes-stat-storage">--</strong><span id="nodes-stat-storage-meta">Storage</span></div>
           </div>
 
           <div class="nodes-grid" id="nodes-cards-container"></div>
@@ -2681,18 +2650,18 @@
 
   <!-- CUSTOM MODULE EDITOR (Admin > Modules) -->
   <div class="modal-overlay" id="modal-module-versions">
-    <div class="modal-container" style="max-width: 620px;">
+    <div class="modal-container module-versions-window">
       <div class="modal-header">
-        <h3 class="modal-title" id="module-versions-title">Versions</h3>
+        <div class="module-versions-title"><span id="module-versions-mark"></span><div><h3 class="modal-title" id="module-versions-title">Versions</h3><p class="modal-sub" id="module-versions-sub"></p></div></div>
         <button class="modal-close" data-close-modal aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
         <div id="module-versions-body"></div>
         <form class="module-version-other" onsubmit="event.preventDefault(); window.installOtherVersion();">
-          <label for="module-version-input">Install another version</label>
+          <label class="module-versions-heading" for="module-version-input">Another version</label>
           <div class="module-version-other-row">
             <input type="text" class="form-control" id="module-version-input" maxlength="24" autocomplete="off" spellcheck="false" inputmode="decimal" aria-describedby="module-version-hint">
-            <button type="submit" class="btn btn-secondary btn-sm" id="module-version-install">Install</button>
+            <button type="submit" class="btn btn-secondary" id="module-version-install">Install</button>
           </div>
           <p class="module-versions-empty" id="module-version-hint">Use this to go back to an older version. Enter its full number.</p>
         </form>
@@ -3635,7 +3604,7 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Client Script -->
-  <script type="module" src="/app.js?v=4.0.7"></script>
+  <script type="module" src="/app.js?v=4.1.9"></script>
 </body>
 
 </html>
