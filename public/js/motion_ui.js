@@ -546,39 +546,6 @@ export function animateProgressBar(barTarget, pct) {
 }
 
 /**
- * Staggers Overview resource breakdown table rows smoothly on enter/filter.
- */
-export function animateTableRowsStagger(tbodyTarget) {
-  const tbody = resolveElement(tbodyTarget);
-  if (!tbody) return;
-  const rows = Array.from(tbody.querySelectorAll('tr')).filter((el) => el instanceof HTMLElement);
-  if (!rows.length) return;
-
-  const step = Math.min(0.024, 0.16 / Math.max(rows.length, 1));
-  for (const row of rows) {
-    stopTrackedAnims(row);
-  }
-
-  const ctrl = animate(
-    rows,
-    { opacity: [0, 1], y: [8, 0] },
-    {
-      duration: 0.24,
-      ease: EASE_OUT,
-      delay: stagger(step, { startDelay: 0.015 }),
-      reduceMotion: false,
-    },
-  );
-
-  for (const row of rows) {
-    trackAnim(row, ctrl);
-  }
-  void afterFinished(ctrl)
-    .then(() => clearInlineStyles(rows, ['opacity', 'transform']))
-    .catch(() => {});
-}
-
-/**
  * Subtle reveal when a conditional card (like Active Deployment) appears.
  */
 export function animateSectionShow(target) {

@@ -6,6 +6,9 @@
 import { state, setHtmlIfChanged, escapeHtml, formatRelativeTime, isGameServer, isProjectOnline, nodeLabel } from './state.js';
 import { api } from './api.js';
 import { icon } from './icons.js';
+import { appStack } from './app_stack.js';
+import { gameForType, gameMarkHtml } from './games.js';
+import { refreshPanelLogs } from './home_logs.js';
 import { hasPanelPower, hasAnyPower, isAdmin } from './permissions.js';
 
 const byId = (id) => document.getElementById(id);
@@ -39,7 +42,12 @@ function renderNode() {
   setHtmlIfChanged(byId('home-node-pick'), several
     ? `<select class="form-control" id="home-node-select" aria-label="Server to show">${list.map((x) => `<option value="${Number(x.id)}" ${Number(x.id) === Number(n.id) ? 'selected' : ''}>${escapeHtml(nodeLabel(x))}</option>`).join('')}</select>` : '');
   const up = Number(full.metrics?.uptimeS || 0);
-  setHtmlIfChanged(byId('home-node-state'), `<span class="state ${online ? 'is-ok' : 'is-bad'}">${online ? 'Online' : n.status === 'draining' ? 'Frozen' : 'Offline'}</span>${up ? ` up ${window.formatDuration(up)}` : ''}`);
+  const words = online ? 'Online' : n.status === 'draining' ? 'Frozen' : 'Offline';
+  const dot = byId('home-node-dot');
+  dot.className = `status-dot ${online ? 'online' : n.status === 'draining' ? 'maintenance' : 'offline'}`;
+  dot.title = words;
+  dot.setAttribute('aria-label', words);
+  byId('home-node-state').textContent = online ? (up ? `Up ${window.formatDuration(up)}` : '') : words;
 }
 
 /** What an admin or owner should look at: [tone, title, detail, click]. */
@@ -75,10 +83,16 @@ function attention(projects, recent) {
   return out;
 }
 
-const line = ([tone, title, detail, click, right = '', id = '']) => `<button type="button" ${id ? `id="${escapeHtml(id)}"` : ''} class="home-line is-${tone}" onclick="${click}"><i></i><span><b>${escapeHtml(title)}</b><small>${escapeHtml(detail)}</small></span>${right ? `<em>${escapeHtml(right)}</em>` : ''}</button>`;
+/** The logo of an app, without a box. */
+function appMark(p) {
+  if (!p) return icon('box', { size: 24 });
+  return isGameServer(p) ? gameMarkHtml(gameForType(p.project_type), 24) : icon(appStack(p).icon, { size: 24 });
+}
 
-function panel(title, id, lines, empty) {
-  return `<section class="home-panel" id="${id}"><h2>${title}</h2>${lines.length ? lines.map(line).join('') : `<p class="home-empty">${empty}</p>`}</section>`;
+const line = ([tone, title, detail, click, right = '', id = '', mark = '']) => `<button type="button" ${id ? `id="${escapeHtml(id)}"` : ''} class="home-line is-${tone}" onclick="${click}">${mark ? `<span class="home-line-mark">${mark}</span>` : ''}<span><b><i></i>${escapeHtml(title)}</b><small>${escapeHtml(detail)}</small></span>${right ? `<em>${escapeHtml(right)}</em>` : ''}</button>`;
+
+function panel(title, id, mark, tone, lines, empty) {
+  return `<section class="home-panel" id="${id}" style="--tone:${tone}"><span class="corner-mark" aria-hidden="true">${icon(mark, { stroke: 1.2 })}</span><h2>${title}</h2>${lines.length ? lines.map(line).join('') : `<p class="home-empty">${empty}</p>`}</section>`;
 }
 
 export function renderHome() {
@@ -96,31 +110,40 @@ export function renderHome() {
   byId('home-eyebrow').textContent = nodes.length > 1 ? `${onlineNodes} of ${nodes.length} servers online` : 'Your server is online';
   byId('home-name').textContent = state.user?.displayName || state.user?.username || '';
   renderNode();
+  void refreshPanelLogs();
 
   const byRes = new Map(resources.filter((r) => r.projectId != null).map((r) => [Number(r.projectId), r]));
   const running = (p) => isProjectOnline(p, byRes.get(p.id));
   const building = new Set((data.projects || []).filter((x) => x.active).map((x) => x.project.id));
   const kinds = [
-    ['projects', 'Websites', '#5b9bff', projects.filter((p) => p.project_kind !== 'service')],
-    ['services', 'Services', '#a778ff', projects.filter((p) => p.project_kind === 'service' && !isGameServer(p))],
-    ['games', 'Games', '#3fce72', projects.filter(isGameServer)],
+    ['projects', 'Websites', '#4d8dff', projects.filter((p) => p.project_kind !== 'service')],
+    ['services', 'Services', '#8b5cff', projects.filter((p) => p.project_kind === 'service' && !isGameServer(p))],
+    ['games', 'Games', '#2fd072', projects.filter(isGameServer)],
   ];
-  const tile = (view, name, tone, total, text, warn) => `<button type="button" class="tile" style="--tone:${tone}" onclick="navigateTo('${view}')"><span class="tone-icon">${document.querySelector(`#nav-group-main [data-view="${view}"] svg`)?.outerHTML || ''}</span><b>${name}</b><span class="tile-sub ${warn ? 'is-warn' : ''}">${text}</span></button>`;
-  const words = (total, on, busy) => (!total ? 'None yet' : busy ? `${on} running, ${busy} deploying` : on === total ? `${on} running` : `${on} running, ${total - on} stopped`);
+  const kind = (view, name, tone, total, on, busy) => {
+    const off = total - on;
+    const dot = !total ? '' : busy ? 'building' : off ? 'maintenance' : 'online';
+    const text = !total ? 'None yet' : busy ? `running, ${busy} deploying` : off ? `running, ${off} stopped` : 'running';
+    return `<button type="button" class="home-kind" style="--tone:${tone}" onclick="navigateTo('${view}')">
+      <span class="corner-mark" aria-hidden="true">${document.querySelector(`#nav-group-main [data-view="${view}"] svg`)?.outerHTML || ''}</span>
+      <span class="home-kind-name">${name}</span>
+      <span class="home-kind-count">${total ? `<strong>${on}</strong>` : ''}<span>${dot ? `<i class="status-dot ${dot}"></i>` : ''}${text}</span></span>
+    </button>`;
+  };
   const dbOn = databases.filter((d) => d.status === 'running').length;
   const canDb = hasAnyPower(['databases', 'databases_manage']) || databases.length;
-  setHtmlIfChanged(byId('home-tiles'), kinds.map(([view, name, tone, list]) => tile(view, name, tone, list.length, words(list.length, list.filter(running).length, list.filter((p) => building.has(p.id)).length))).join('')
-    + (canDb ? tile('databases', 'Databases', '#f4d03f', databases.length, words(databases.length, dbOn, 0)) : ''));
+  setHtmlIfChanged(byId('home-tiles'), kinds.map(([view, name, tone, list]) => kind(view, name, tone, list.length, list.filter(running).length, list.filter((p) => building.has(p.id)).length)).join('')
+    + (canDb ? kind('databases', 'Databases', '#f2d21b', databases.length, dbOn, 0) : ''));
 
   const needs = attention(projects, recent);
   const name = (id) => projects.find((p) => p.id === id)?.name || `App ${id}`;
   // "Needs you" is only there when something does.
   setHtmlIfChanged(byId('home-panels'), [
-    needs.length ? panel('Needs you', 'home-needs', needs.slice(0, 4), '') : '',
-    panel('Last deployments', 'home-deploys', recent.slice(0, needs.length ? 3 : 5).map((d) => {
+    needs.length ? panel('Needs you', 'home-needs', 'alert-triangle', '#ff5340', needs.slice(0, 4), '') : '',
+    panel('Last deployments', 'home-deploys', 'rocket', '#ff5cc8', recent.slice(0, needs.length ? 3 : 5).map((d) => {
       const pid = d.project_id ?? d.projectId;
       const bad = FAILED.has(String(d.status));
-      return [bad ? 'bad' : 'ok', name(pid), `${d.kind === 'rollback' ? 'Rollback' : bad ? 'Failed deploy' : 'Deploy'} by ${d.actor || 'the panel'}`, `openWebsiteWorkspace(${pid}, 'deployments')`, time(d) ? formatRelativeTime(time(d)) : '', `home-dep-${d.id}`];
+      return [bad ? 'bad' : 'ok', name(pid), `${d.kind === 'rollback' ? 'Rollback' : bad ? 'Failed deploy' : 'Deploy'} by ${d.actor || 'the panel'}`, `openWebsiteWorkspace(${pid}, 'deployments')`, time(d) ? formatRelativeTime(time(d)) : '', `home-dep-${d.id}`, appMark(projects.find((p) => p.id === pid))];
     }), 'No deployments yet.'),
   ].join(''));
 

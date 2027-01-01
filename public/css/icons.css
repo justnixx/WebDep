@@ -31,12 +31,3 @@
   margin: 0 auto 12px;
   color: var(--text-dim);
 }
-
-/* Resource table kind icons (monochrome neutral; semantic dots carry status) */
-.res-icon-website,
-.res-icon-service,
-.res-icon-database,
-.res-icon-panel {
-  color: var(--text-muted);
-}
-

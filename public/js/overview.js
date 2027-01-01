@@ -13,7 +13,7 @@ import {
   setHtmlIfChanged,
   escapeHtml,
   matchesNodeFilter,
-  appNodeBadgeHtml,
+  getAppNodeLabel,
   nodeLabel,
   getNodeEffectivePublicIp,
   renderPublicIpPill,
@@ -25,7 +25,7 @@ import {
   consumePendingViewStagger,
   animateNumberValue,
   animateProgressBar,
-  animateTableRowsStagger,
+  staggerElements,
   animateSectionShow,
 } from './motion_ui.js';
 import { renderPipelineStages, waterPipelines } from './deployments.js';
@@ -314,7 +314,7 @@ function rowEngine(r) {
 function getWorkloadIconInfo(r) {
   if (r.kind === 'database') {
     const meta = rowEngine(r);
-    return { name: meta.icon, color: 'var(--text-main)', typeName: meta.instance };
+    return { name: meta.icon, color: 'var(--text-main)', typeName: meta.label };
   }
   if (r.kind === 'panel') {
     return { name: 'zap', color: 'var(--text-main)', typeName: 'The panel itself' };
@@ -368,7 +368,6 @@ function getOverviewDomEls() {
     resSystemUsage: document.getElementById('res-system-usage'),
     resFreeMem: document.getElementById('res-free-memory'),
     resCountBadge: document.getElementById('res-workloads-count-badge'),
-    resTable: document.getElementById('resource-breakdown-table'),
     actBox: document.getElementById('overview-active-deployment-box'),
     actName: document.getElementById('active-dep-project-name'),
     actKind: document.getElementById('active-dep-kind'),
@@ -410,10 +409,8 @@ function renderHostedPillsInnerHtml(node) {
 
 function renderInspectNodeTopbar(nodes) {
   const topbar = document.getElementById('overview-inspect-topbar');
-  const resCard = document.querySelector('#view-overview .resource-breakdown-card');
   const inspectId = getEffectiveOverviewNodeId();
 
-  if (resCard) resCard.style.display = '';
   if (!inspectId) {
     if (topbar) {
       topbar.style.display = 'none';
@@ -454,8 +451,8 @@ function renderInspectNodeTopbar(nodes) {
 }
 
 function renderResourceBreakdown(resources) {
-  const tbody = getOverviewDomEls().resTable || document.getElementById('resource-breakdown-table');
-  if (!tbody) return;
+  const box = document.getElementById('home-usage-list');
+  if (!box) return;
   const list = resources || state.overview?.resources || [];
   const filter = state.resourceFilter || 'all';
   const inspectId = getEffectiveOverviewNodeId();
@@ -490,7 +487,7 @@ function renderResourceBreakdown(resources) {
       ].filter(Boolean).join('');
       emptyAction = btns ? `<div style="margin-top: 12px; display: flex; gap: 8px; justify-content: center;">${btns}</div>` : '';
     }
-    setHtmlIfChanged(tbody, `<tr><td colspan="8" style="text-align: center; padding: 32px 16px; color: var(--text-dim);"><div style="font-size: 13.5px;">${emptyMsg}</div>${emptyAction}</td></tr>`);
+    setHtmlIfChanged(box, `<div class="empty-state"><p>${emptyMsg}</p>${emptyAction}</div>`);
     return;
   }
 
@@ -504,124 +501,39 @@ function renderResourceBreakdown(resources) {
 
   const tones = cardTones(state.projects);
   const dbTones = cardTones(state.databases, 'database');
-  setHtmlIfChanged(tbody, filtered.map((r) => {
-    const isRunning = r.status === 'running';
-    const isMaintenance = r.status === 'maintenance';
-    const iconInfo = getWorkloadIconInfo(r);
-    const kindLabel = iconInfo.isGame ? 'Game' : (r.kind ? r.kind.charAt(0).toUpperCase() + r.kind.slice(1).toLowerCase() : 'Workload');
-    const kindBadgeClass = `badge-res-${r.kind}`;
-    // Game servers show their real logo, the same as on the Games page and in the create dialog.
-    const kindIconSvg = iconInfo.isGame ? gameMarkHtml(iconInfo.game, 22) : icon(iconInfo.name, { size: 20, cls: `res-icon-${r.kind}` });
-
-    const nodeTag = appNodeBadgeHtml(r.nodeId ?? r.node_id);
-
-    let subtitle = '';
-    if (r.kind === 'panel') {
-      subtitle = `<span style="color:var(--text-dim)">The panel itself</span>${nodeTag}`;
-    } else if (r.kind === 'database') {
-      subtitle = `<span style="color:var(--text-dim)">${rowEngine(r).instance}</span>${nodeTag}`;
-    } else if (r.kind === 'service') {
-      const sha = r.commitSha ? `<span class="sha-pill" style="font-size:10px; margin-left:4px;">${shortSha(r.commitSha)}</span>` : '';
-      subtitle = `<span style="color:var(--text-dim)">${iconInfo.isGame ? 'Game Server' : iconInfo.typeName}</span>${sha}${nodeTag}`;
-    } else {
-      const dom = r.domain ? `<a href="http://${escapeHtml(r.domain)}" target="_blank" class="domain-badge" style="font-size:11px;" onclick="event.stopPropagation()">${escapeHtml(r.domain)}</a>` : `<span style="color:var(--text-dim)">${iconInfo.typeName}</span>`;
-      const sha = r.commitSha ? `<span class="sha-pill" style="font-size:10px; margin-left:4px;">${shortSha(r.commitSha)}</span>` : '';
-      subtitle = `${dom}${sha}${nodeTag}`;
-    }
-
+  const meter = (label, value, pct, warm, hot) => `<div class="usage-meter"><small>${label}</small><b>${escapeHtml(value)}</b><i class="${pct > hot ? 'is-hot' : pct > warm ? 'is-warm' : ''}" style="--p:${Math.min(100, Math.max(0, pct)).toFixed(1)}%"></i></div>`;
+  setHtmlIfChanged(box, filtered.map((r) => {
+    const live = r.status === 'running';
+    const pausing = r.status === 'maintenance';
+    const info = getWorkloadIconInfo(r);
     const pId = r.projectId ?? r.project_id;
     const p = (pId != null && projById.get(pId)) || {};
-    const effectivePid = r.pid || p.app_pid || p.status?.pid;
-
-    const portPid = [
-      r.port ? `${r.port}` : null,
-      effectivePid ? `<span class="res-pid-chip">PID ${effectivePid}</span>` : null,
-    ].filter(Boolean).join(' ') || '<span style="color:var(--text-dim)">--</span>';
-
-    const cpuVal = (r.cpuPct || 0).toFixed(1);
-    const cpuWarm = r.cpuPct > 40 ? 'hot' : r.cpuPct > 15 ? 'warm' : '';
-    const memVal = r.memoryFormatted || '0 MB';
-    const memPctVal = (r.memoryPct || 0).toFixed(1);
-    const memWarm = r.memoryPct > 30 ? 'hot' : r.memoryPct > 15 ? 'warm' : '';
-    const diskVal = r.diskFormatted || '0 MB';
-    const diskPctVal = (r.diskPct || 0).toFixed(1);
-    const diskWarm = (r.diskPct || 0) > 20 ? 'hot' : (r.diskPct || 0) > 5 ? 'warm' : '';
-
     const dbId = r.databaseId ?? r.database_id;
-    let actionBtn = '';
-    if (r.kind === 'panel') {
-      actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'admin\')">Admin &rarr;</button>';
-    } else if (r.kind === 'database') {
-      actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'databases\')">Databases &rarr;</button>';
-    } else if (r.kind === 'service' && iconInfo.isGame) {
-      actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'games\')">Games &rarr;</button>';
-    } else if (r.kind === 'service') {
-      actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'services\')">Services &rarr;</button>';
-    } else {
-      actionBtn = '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); navigateTo(\'projects\')">Websites &rarr;</button>';
-    }
-
-    const navClick = pId
-      ? `style="cursor: pointer;" onclick="openWebsiteWorkspace(${pId})"`
-      : (r.kind === 'database'
-        ? (dbId ? `style="cursor: pointer;" onclick="openDatabaseWorkspace(${dbId}, 'deployments')"` : 'style="cursor: pointer;" onclick="navigateTo(\'databases\')"')
-        : 'style="cursor: pointer;" onclick="navigateTo(\'admin\')"');
-
+    const pid = r.pid || p.app_pid || p.status?.pid;
+    const status = live ? 'Running' : pausing ? 'Maintenance' : 'Stopped';
+    const about = [
+      r.kind === 'panel' ? 'The panel itself' : '',
+      r.domain ? `<a href="http://${escapeHtml(r.domain)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(r.domain)}</a>` : '',
+      /^[0-9a-f]{7,}$/.test(r.commitSha || '') ? shortSha(r.commitSha) : '',
+      escapeHtml(getAppNodeLabel(r.nodeId ?? r.node_id)),
+    ].filter(Boolean).join(' · ');
+    const open = pId
+      ? `openWebsiteWorkspace(${pId})`
+      : r.kind === 'database'
+        ? (dbId ? `openDatabaseWorkspace(${dbId}, 'deployments')` : "navigateTo('databases')")
+        : "navigateTo('admin')";
     return `
-      <tr class="res-row" id="res-row-${escapeHtml(String(r.id))}" ${navClick}>
-        <td class="res-col-name">
-          <div class="res-workload-title">
-            <div class="res-workload-icon tone-icon" style="--tone:${(r.kind === 'database' ? dbTones[r.databaseId] : tones[r.projectId]) || 'var(--accent)'}">${kindIconSvg}</div>
-            <div>
-              <div class="res-workload-name">${escapeHtml(r.name)}</div>
-              <div class="res-workload-sub">${subtitle}</div>
-            </div>
-          </div>
-        </td>
-        <td class="res-col-kind"><span class="${kindBadgeClass}">${kindLabel}</span></td>
-        <td class="res-col-port${r.port ? '' : ' no-port'}">${portPid}</td>
-        <td class="res-col-status">
-          <span class="status-dot ${isRunning ? 'online' : isMaintenance ? 'maintenance' : 'offline'}"></span>
-          <span style="font-size: 12px; font-weight: 500; margin-left: 6px; color: ${isRunning ? 'var(--success)' : isMaintenance ? 'var(--warning)' : 'var(--text-muted)'};">${isRunning ? 'Running' : isMaintenance ? 'Maintenance' : 'Stopped'}</span>
-        </td>
-        <td class="res-col-metric res-col-cpu">
-          <div class="res-metric-cell">
-            <div class="res-metric-head">
-              <span style="color: ${isRunning ? 'var(--text-main)' : 'var(--text-dim)'}; font-weight: 600;">${isRunning ? `${cpuVal}%` : '0%'}</span>
-              <span style="color: var(--text-dim); font-size: 11px;">CPU</span>
-            </div>
-            <div class="res-mini-bar">
-              <div class="res-mini-fill res-cpu-fill ${cpuWarm}" style="width: ${isRunning ? Math.min(100, Math.max(2, r.cpuPct * 2)) : 0}%;"></div>
-            </div>
-          </div>
-        </td>
-        <td class="res-col-metric res-col-mem">
-          <div class="res-metric-cell">
-            <div class="res-metric-head">
-              <span style="color: ${isRunning ? 'var(--text-main)' : 'var(--text-dim)'}; font-weight: 600;">${isRunning ? memVal : '0 MB'}</span>
-              <span style="color: var(--text-dim); font-size: 11px;">${isRunning ? `${memPctVal}% VPS` : '--'}</span>
-            </div>
-            <div class="res-mini-bar">
-              <div class="res-mini-fill res-mem-fill ${memWarm}" style="width: ${isRunning ? Math.min(100, Math.max(2, r.memoryPct)) : 0}%;"></div>
-            </div>
-          </div>
-        </td>
-        <td class="res-col-metric res-col-disk">
-          <div class="res-metric-cell">
-            <div class="res-metric-head">
-              <span style="color: var(--text-main); font-weight: 600;">${diskVal}</span>
-              <span style="color: var(--text-dim); font-size: 11px;">${diskPctVal}% Disk</span>
-            </div>
-            <div class="res-mini-bar">
-              <div class="res-mini-fill res-disk-fill ${diskWarm}" style="width: ${(r.diskPct || 0) > 0 ? Math.min(100, Math.max(2, (r.diskPct || 0) * 2)) : 0}%;"></div>
-            </div>
-          </div>
-        </td>
-        <td class="res-col-action" style="text-align: right;">
-          ${actionBtn}
-        </td>
-      </tr>
-    `;
+      <div class="usage-row" id="res-row-${escapeHtml(String(r.id))}" style="--tone:${(r.kind === 'database' ? dbTones[dbId] : tones[pId]) || 'var(--accent)'}" onclick="${open}">
+        <span class="usage-mark" role="img" aria-label="${escapeHtml(info.typeName)}" title="${escapeHtml(info.typeName)}">${info.isGame ? gameMarkHtml(info.game, 30) : icon(info.name, { size: 30 })}</span>
+        <div class="usage-name">
+          <button type="button" onclick="event.stopPropagation();${open}"><span class="status-dot ${live ? 'online' : pausing ? 'maintenance' : 'offline'}" role="img" aria-label="${status}" title="${status}"></span>${escapeHtml(r.name)}</button>
+          <p>${about}</p>
+        </div>
+        <p class="usage-port">${r.port ? `<span>Port ${r.port}</span>` : ''}${pid ? `<span>PID ${pid}</span>` : ''}</p>
+        ${meter('CPU', live ? `${(r.cpuPct || 0).toFixed(1)}%` : '–', live ? r.cpuPct || 0 : 0, 15, 40)}
+        ${meter('Memory', live ? r.memoryFormatted || '0 MB' : '–', live ? r.memoryPct || 0 : 0, 15, 30)}
+        ${meter('Disk', r.diskFormatted || '0 MB', r.diskPct || 0, 5, 20)}
+      </div>`;
   }).join(''));
 }
 
@@ -631,8 +543,8 @@ function filterResourceBreakdown(filter) {
     btn.classList.toggle('active', btn.getAttribute('data-res-filter') === filter);
   });
   renderResourceBreakdown();
-  animateTableRowsStagger(document.getElementById('resource-breakdown-table'));
-};
+  staggerElements(document.querySelectorAll('#home-usage-list .usage-row'), { y: 8 });
+}
 
 /**
  * The server sorts by memory. Apps that use about the same would swap places every few seconds, so
@@ -762,9 +674,9 @@ async function loadOverview() {
 
     // Active resource summary bar
     const sum = data.summary || {};
-    setElText(els.resPanelUsage, `${sum.panelMemoryFormatted || '--'} • ${(sum.panelCpu || 0).toFixed(1)}% CPU`);
-    setElText(els.resWorkloadsUsage, `${sum.totalManagedMemoryFormatted || '--'} • ${(sum.totalManagedCpu || 0).toFixed(1)}% CPU`);
-    setElText(els.resSystemUsage, `${sum.systemOverheadMemoryFormatted || '--'} • ${(sum.systemOverheadCpu || 0).toFixed(1)}% CPU`);
+    setElText(els.resPanelUsage, `${sum.panelMemoryFormatted || '--'} · ${(sum.panelCpu || 0).toFixed(1)}% CPU`);
+    setElText(els.resWorkloadsUsage, `${sum.totalManagedMemoryFormatted || '--'} · ${(sum.totalManagedCpu || 0).toFixed(1)}% CPU`);
+    setElText(els.resSystemUsage, `${sum.systemOverheadMemoryFormatted || '--'} · ${(sum.systemOverheadCpu || 0).toFixed(1)}% CPU`);
     if (els.resFreeMem) {
       const totalMbInt = Math.round((m.memory?.total || 0) / 1048576);
       const usedMbInt = Math.round((m.memory?.used || 0) / 1048576);
@@ -779,11 +691,10 @@ async function loadOverview() {
     // The view itself fades in on navigation (animateViewEnter). Only rows that appear for the
     // first time (table still showing its placeholder) get their own entrance; re-animating rows
     // that are already on screen made the Overview look like it loaded twice.
-    const resTbody = document.getElementById('resource-breakdown-table');
-    const hadRows = Boolean(resTbody?.querySelector('tr:not(:has(td[colspan]))'));
+    const hadRows = Boolean(document.querySelector('#home-usage-list .usage-row'));
     renderResourceBreakdown(data.resources);
     if (consumePendingViewStagger('overview') && !hadRows) {
-      animateTableRowsStagger(resTbody);
+      staggerElements(document.querySelectorAll('#home-usage-list .usage-row'), { y: 8 });
     }
 
     // Keep service pipelines synchronized with live telemetry & deployments

@@ -217,7 +217,7 @@ export async function initAuth() {
 }
 
 const LOGOUT_CLEAR_CONTAINERS = [
-  'resource-breakdown-table',
+  'home-usage-list',
   'overview-deployments-list',
   'projects-cards-container',
   'services-cards-container',

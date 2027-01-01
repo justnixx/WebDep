@@ -192,6 +192,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/deployments/:id/logs", get(get_deployment_logs_handler))
         // Live Logs SSE, History & Download
         .route("/api/logs", get(list_logs_handler))
+        .route("/api/panel/logs", get(panel_logs_handler))
         .route("/api/logs/stream", get(logs_sse_handler))
         .route("/api/logs/download", get(logs_download_handler))
         // GitHub Webhooks

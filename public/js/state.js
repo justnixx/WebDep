@@ -923,13 +923,6 @@ function getAppNodeLabel(nodeId) {
   return local ? nodeLabel(local) : '';
 }
 
-// Badge naming the node an app or database runs on; empty until the node list has loaded.
-function appNodeBadgeHtml(nodeId) {
-  const label = getAppNodeLabel(nodeId);
-  if (!label) return '';
-  return `<span class="badge badge-neutral app-node-tag" title="Runs on ${escapeHtml(label)}">${icon('server', { size: 10 })} ${escapeHtml(label)}</span>`;
-}
-
 function isPrivateOrLocalIp(ip) {
   const s = String(ip || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
   if (!s || s === 'localhost' || s === '::1') return true;
@@ -1008,7 +1001,6 @@ export {
   getNodeDisplayName,
   nodeLabel,
   getAppNodeLabel,
-  appNodeBadgeHtml,
   isPrivateOrLocalIp,
   isPublicIp,
   getNodeEffectivePublicIp,

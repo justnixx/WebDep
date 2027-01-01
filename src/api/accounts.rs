@@ -846,6 +846,11 @@ mod tests {
         assert!(!priya.has_project_power(shop_id, &["env"]));
         assert!(!priya.can_access_project(blog_id));
 
+        let (st, _) = call(&router, Method::GET, "/api/panel/logs", lead_s, json!({})).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "the panel's log is for people who manage the system");
+        let (st, _) = call(&router, Method::GET, "/api/panel/logs", admin_s, json!({})).await;
+        assert_eq!(st, StatusCode::OK);
+
         // Temporary passwords block everything but the password change.
         let (_, temp) = call(&router, Method::POST, "/api/users", admin_s, json!({"username": "newbie", "password": "TempPass123"})).await;
         let temp_sess = state.auth.create_session(temp["id"].as_i64().unwrap()).await.unwrap();

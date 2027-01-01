@@ -23,7 +23,7 @@
   </style>
   <meta name="color-scheme" content="dark light">
   <script src="/js/boot.js"></script>
-  <link rel="stylesheet" href="/style.css?v=4.2.23">
+  <link rel="stylesheet" href="/style.css?v=4.2.31">
   <link rel="modulepreload" href="/vendor/framer-motion/dom.js">
   <link rel="modulepreload" href="/js/login_motion.js">
   <link rel="modulepreload" href="/js/motion_ui.js">
@@ -277,9 +277,9 @@
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg><span>Websites</span>
           </button>
           <div class="ws-hero" id="ws-hero">
-            <span class="tone-icon tone-icon-lg" id="ws-project-icon" aria-hidden="true"></span>
             <div class="ws-banner-identity">
               <div class="ws-title-row">
+                <span class="tone-icon tone-icon-lg" id="ws-project-icon" aria-hidden="true"></span>
                 <h1 id="ws-project-title" class="ws-title">Website</h1>
                 <span class="status-dot offline" id="ws-status-dot" hidden></span>
                 <span class="badge badge-neutral" id="ws-status-badge">Stopped</span>
@@ -305,12 +305,13 @@
             </div>
           </div>
 
-          <div class="tiles" id="home-tiles"></div>
+          <div class="home-kinds" id="home-tiles"></div>
 
           <div class="home-cols">
             <!-- The server: numbers and network of one VPS -->
-            <section class="home-server" id="overview-single-stats-grid" aria-label="Server">
+            <section class="home-server" id="overview-single-stats-grid" aria-label="Server" style="--tone:#22d3ee">
               <div class="home-server-head">
+                <span class="status-dot online" id="home-node-dot" role="img"></span>
                 <h2 id="home-node-name">This server</h2>
                 <div class="home-node-pick" id="home-node-pick"></div>
                 <p class="home-node-state" id="home-node-state"></p>
@@ -371,15 +372,30 @@
           </div>
 
           <!-- Live Resource Consumption & Telemetry Breakdown -->
-          <div class="card resource-breakdown-card" id="home-usage">
-            <div class="card-header"
-              style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+          <!-- What the panel itself writes down -->
+          <section class="card" id="home-logs" hidden>
+            <div class="card-header">
+              <span class="card-title">Panel logs</span>
+              <div>
+                <div class="filter-pills" id="home-logs-level">
+                  <button type="button" class="pill active" data-level="">All</button>
+                  <button type="button" class="pill" data-level="warn">Warnings</button>
+                  <button type="button" class="pill" data-level="error">Errors</button>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="home-logs-copy">Copy</button>
+              </div>
+            </div>
+            <div class="home-logs-body" id="home-logs-body" tabindex="0" role="log" aria-label="Panel logs"></div>
+          </section>
+
+          <div class="card" id="home-usage">
+            <div class="card-header">
               <button type="button" class="home-usage-toggle" id="home-usage-toggle" aria-expanded="false" aria-controls="home-usage-body">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"></path></svg>
                 <span class="card-title">What uses the server</span>
                 <span class="badge badge-neutral" id="res-workloads-count-badge">0 apps</span>
               </button>
-              <div style="display: flex; align-items: center; gap: 8px;">
+              <div>
                 <div class="filter-pills" id="resource-filter-pills">
                   <button class="pill active" data-res-filter="all" onclick="filterResourceBreakdown('all')">All</button>
                   <button class="pill" data-res-filter="website"
@@ -395,52 +411,13 @@
             </div>
 
             <div id="home-usage-body">
-            <!-- Resource Usage Strip -->
-            <div class="resource-summary-bar">
-              <div class="res-summary-item">
-                <span class="res-summary-label">WebDep itself</span>
-                <span class="res-summary-val" id="res-panel-usage">-- MB &bull; 0% CPU</span>
+              <div class="strip usage-sum">
+                <div><strong id="res-panel-usage">--</strong>WebDep itself</div>
+                <div><strong id="res-workloads-usage">--</strong>Your apps and databases</div>
+                <div><strong id="res-system-usage">--</strong>System</div>
+                <div><strong id="res-free-memory">--</strong>Free memory</div>
               </div>
-              <div class="res-summary-item">
-                <span class="res-summary-label">Your apps and databases</span>
-                <span class="res-summary-val" id="res-workloads-usage">-- MB &bull;
-                  0% CPU</span>
-              </div>
-              <div class="res-summary-item">
-                <span class="res-summary-label">System</span>
-                <span class="res-summary-val" id="res-system-usage">-- MB</span>
-              </div>
-              <div class="res-summary-item">
-                <span class="res-summary-label">Free memory</span>
-                <span class="res-summary-val" id="res-free-memory">-- MB free</span>
-              </div>
-            </div>
-
-            <div class="card-body" style="padding: 0;">
-              <div class="table-responsive">
-                <table class="table tbl-resource-breakdown">
-                  <thead>
-                    <tr>
-                      <th>App</th>
-                      <th>Type</th>
-                      <th>Port / PID</th>
-                      <th>Status</th>
-                      <th style="min-width: 130px;">CPU</th>
-                      <th style="min-width: 170px;">Memory</th>
-                      <th style="min-width: 160px;">Disk</th>
-                      <th style="text-align: right;">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody id="resource-breakdown-table">
-                    <tr>
-                      <td colspan="8" style="text-align: center; padding: 24px; color: var(--text-dim);">
-                        Loading
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
+              <div id="home-usage-list"><p class="home-empty">Loading</p></div>
             </div>
           </div>
         </section>
@@ -3373,7 +3350,7 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Client Script -->
-  <script type="module" src="/app.js?v=4.2.23"></script>
+  <script type="module" src="/app.js?v=4.2.28"></script>
 </body>
 
 </html>

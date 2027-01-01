@@ -18,6 +18,7 @@ mod db_backups;
 mod maintenance;
 mod monitor;
 mod monitor_net;
+mod panel_log;
 mod pg_control;
 mod pg_upgrade;
 mod projects;
@@ -150,6 +151,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .unwrap_or_else(|_| "webdep=info,tower_http=info".into()),
         )
         .with(tracing_subscriber::fmt::layer())
+        .with(crate::panel_log::PanelLog)
         .init();
 
     // Isolated apps share the network: keep them (and database engines) away from Caddy's admin

@@ -46,6 +46,7 @@
 .ws-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 18px 22px; border: 1px solid var(--border-subtle); border-radius: var(--radius-xl); background: linear-gradient(110deg, var(--tone-wash), transparent 52%), var(--bg-card); }
 .ws-banner-identity { flex: 1; min-width: 200px; }
 .ws-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.ws-title-row .tone-icon { --icon: 30px; translate: 0 -2px; }
 .ws-title { margin: 0; font: 400 36px/1 var(--font-display); letter-spacing: 0.035em; text-transform: uppercase; overflow-wrap: anywhere; color: var(--text-main); }
 .ws-meta-line { display: flex; flex-wrap: wrap; gap: 3px 18px; margin-top: 7px; font-size: 13.5px; color: var(--text-muted); }
 .ws-meta-link { color: var(--accent-light); text-decoration: none; overflow-wrap: anywhere; }
@@ -68,15 +69,20 @@
 .ws-subtabs[hidden] { display: none; }
 
 /* A page's buttons sit in the line of the small tabs. The tabs already say which page it is. */
-.ws-banner:has(.ws-subtabs:not([hidden])) ~ .view-section > .view-header { justify-content: flex-end; margin-bottom: 14px; }
-.ws-banner:has(.ws-subtabs:not([hidden])) ~ .view-section > .view-header > .view-title-group { display: none; }
+.ws-banner:not([style*="none"]):has(.ws-subtabs:not([hidden])) ~ .view-section > .view-header { justify-content: flex-end; margin-bottom: 14px; }
+.ws-banner:not([style*="none"]):has(.ws-subtabs:not([hidden])) ~ .view-section > .view-header > .view-title-group { display: none; }
 @media (min-width: 1000px) {
-  .ws-banner:has(.ws-subtabs:not([hidden])) ~ .view-section > .view-header { position: relative; min-height: 46px; align-items: center; margin-top: -61px; margin-bottom: 15px; pointer-events: none; }
-  .ws-banner:has(.ws-subtabs:not([hidden])) ~ .view-section > .view-header > * { pointer-events: auto; }
+  .ws-banner:not([style*="none"]):has(.ws-subtabs:not([hidden])) ~ .view-section > .view-header { position: relative; min-height: 46px; align-items: center; margin-top: -61px; margin-bottom: 15px; pointer-events: none; }
+  .ws-banner:not([style*="none"]):has(.ws-subtabs:not([hidden])) ~ .view-section > .view-header > * { pointer-events: auto; }
 }
 
-.deps-head { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; }
-.deps-head > div { flex: 1; min-width: 0; }
+/* A card's head: icon and name in one line, the text below, the button at the right. */
+.setting-card header:has(> .tone-icon), .deps-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3px 10px; }
+:is(.setting-card header, .deps-head) > .tone-icon { translate: 0 -1px; }
+:is(.setting-card header, .deps-head) > .tone-icon + div { display: contents; }
+:is(.setting-card header, .deps-head) > .tone-icon + div > p { grid-column: 1 / 3; grid-row: 2; }
+:is(.setting-card header, .deps-head) > .tone-icon ~ :is(.btn, .badge) { grid-column: 3; grid-row: 1 / 3; }
+.deps-head .card-heading { margin: 0; }
 .deps-head p { font-size: 12.5px; color: var(--text-muted); }
 .deps-note { padding: 14px 20px; }
 
@@ -182,7 +188,7 @@ fieldset.access-pick { display: grid; gap: 8px; margin: 0 0 14px; padding: 0; bo
 @media (max-width: 760px) {
   .view-header { align-items: stretch; }
   .ws-hero { padding: 16px; gap: 12px; }
-  .ws-hero .tone-icon-lg { width: 48px; height: 48px; }
+  .ws-hero .tone-icon-lg { --icon: 26px; }
   .ws-title { font-size: 29px; }
   .ws-banner-identity { min-width: 0; }
   .ws-actions { width: 100%; justify-content: space-between; }

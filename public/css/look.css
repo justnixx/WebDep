@@ -4,17 +4,20 @@
  */
 
 /* ---------- Colour tiles: an element with --tone gets its tints from here ---------- */
-.tone-icon, .tile, .app-card, .setting-card, .modules-tile, .module-versions-window, .ws-hero, .ws-tabs-bar, .hero-card, .more-item, #website-workspace-banner {
+.tone-icon, .tile, .app-card, .setting-card, .modules-tile, .module-versions-window, .ws-hero, .ws-tabs-bar, .hero-card, .more-item, .home-kind, .home-server, .home-panel, .usage-row, #website-workspace-banner {
   --tone-soft: color-mix(in oklab, var(--tone) var(--keep), var(--full-grey));
   --tone-wash: color-mix(in srgb, var(--tone) calc(3% + 11% * var(--colour)), transparent);
   --tone-fill: color-mix(in srgb, var(--tone) calc(7% + 9% * var(--colour)), transparent);
   --tone-line: color-mix(in srgb, var(--tone) calc(16% + 24% * var(--colour)), transparent);
 }
-.tone-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border: 1px solid var(--tone-line); border-radius: var(--radius-md); background: var(--tone-fill); color: var(--tone-soft); }
-.tone-icon svg { width: 21px; height: 21px; stroke-width: 1.7; }
-.tone-icon-lg { width: 56px; height: 56px; border-radius: 16px; }
-.tone-icon-lg svg { width: 29px; height: 29px; }
-.tone-icon .devicon, .tone-icon img, .preset-chip svg, .res-workload-icon svg { filter: saturate(calc(0.45 + 0.55 * var(--colour))); }
+/* An icon stands on its own, in the line of the name it belongs to. Capitals sit a little above the middle
+   of their line, so the icon goes up with them. --icon is its size. */
+.tone-icon { --icon: 22px; display: grid; place-items: center; flex: none; color: var(--tone-soft); }
+.tone-icon :is(svg, img, .icon, .devicon) { display: block; width: var(--icon) !important; height: var(--icon) !important; }
+.tone-icon svg { stroke-width: 1.7; }
+.tone-icon-lg { --icon: 34px; }
+.tone-icon-lg svg { stroke-width: 1.5; }
+.tone-icon .devicon, .tone-icon img, .preset-chip svg { filter: saturate(calc(0.45 + 0.55 * var(--colour))); }
 
 /* The heading font has one weight. Without this, a bold heading is smeared into a fake bold that looks like a glow. */
 html { font-synthesis-weight: none; }
@@ -96,14 +99,6 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
 .empty-card h2 { font: 400 26px/1.1 var(--font-display); letter-spacing: 0.035em; text-transform: uppercase; }
 .empty-card p { color: var(--text-muted); margin-bottom: 8px; }
 .log-console-wrapper, .app-usage-net-chart { border-radius: var(--radius-md); background: var(--bg-terminal); }
-.resource-summary-bar { background: none; }
-.res-summary-label { font-size: 12.5px; }
-.res-summary-val { font: 400 21px/1.1 var(--font-display); letter-spacing: 0.02em; }
-.res-workload-icon { width: 38px; height: 38px; background: var(--tone-fill); }
-.res-workload-name { font-size: 14px; }
-.res-workload-sub { font-size: 12px; }
-.res-cpu-fill, .res-mem-fill, .res-disk-fill { background: var(--success); }
-[class^="badge-res-"] { border-radius: 99px !important; font-size: 12px !important; }
 
 /* ---------- App cards ---------- */
 
@@ -125,6 +120,11 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
 /* ---------- Settings, one page per topic ---------- */
 .hero-card { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 20px 22px; background: linear-gradient(110deg, var(--tone-wash), transparent 52%), var(--bg-card); }
 .hero-card-main { flex: 1 1 260px; min-width: 0; }
+.hero-card:has(> .tone-icon) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; align-content: center; gap: 4px 11px; }
+.hero-card > .tone-icon { --icon: 26px; translate: 0 -1px; }
+.hero-card > .tone-icon + .hero-card-main { display: contents; }
+.hero-card > .tone-icon + .hero-card-main > :nth-child(n + 2) { grid-column: 1 / 3; margin: 0; }
+.hero-card > .tone-icon ~ :is(.btn, .hero-card-actions) { grid-column: 3; grid-row: 1 / 3; margin-left: 12px; }
 .hero-card-main .page-note { margin-top: 6px; overflow-wrap: anywhere; }
 .hero-card .big-number { margin-top: 4px; font-size: 38px; }
 .hero-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -141,7 +141,7 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
 .colour-ends strong { color: var(--text-main); font-variant-numeric: tabular-nums; }
 .colour-control input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
 .colour-samples { display: flex; gap: 8px; }
-.colour-samples .tone-icon { flex: 1; width: auto; height: 30px; border-radius: 9px; }
+.colour-samples .tone-icon { flex: 1; height: 30px; border: 1px solid var(--tone-line); border-radius: 9px; background: var(--tone-fill); }
 .colour-samples .tone-icon::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--tone-soft); }
 .colour-control .btn { justify-self: start; }
 .theme-picker-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
@@ -230,8 +230,9 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
   .modal-container .form-row, .modal-container .acct-grid-2, .modal-container .limits-grid { grid-template-columns: 1fr 1fr !important; gap: 0 10px; }
 }
 @media (max-width: 760px) {
-  .admin-page .view-title-group { column-gap: 12px; }
-  .admin-page .page-mark { width: 48px; height: 48px; border-radius: 14px; }
+  .hero-card > .tone-icon ~ :is(.btn, .hero-card-actions) { grid-column: 1 / -1; grid-row: auto; margin: 10px 0 0; }
+  .admin-page .view-title-group { column-gap: 10px; }
+  .page-mark { --icon: 26px; }
   .setting-row { gap: 10px; }
   .setting-value { grid-template-columns: 92px 58px; gap: 8px; }
 }
@@ -240,9 +241,9 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
 }
 
 /* ---------- Pages behind the Admin tiles (js/admin_pages.js) ---------- */
-.admin-page .view-title-group { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 16px; align-items: end; }
-.page-mark { grid-row: span 2; align-self: center; }
-.admin-page .view-title-group h1 { align-self: start; }
+.admin-page .view-title-group { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 13px; }
+.admin-page .view-title-group .eyebrow { grid-column: 1 / -1; grid-row: 1; }
+.page-mark { --icon: 31px; grid-row: 2; translate: 0 1px; }
 .admin-page > .strip, #ips-view-body > .strip { margin-bottom: 14px; }
 .strip-six strong { width: 100%; font-size: 27px; }
 .card-actions { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 16px; }
@@ -261,7 +262,7 @@ input[type="checkbox"].acct-switch:disabled { opacity: 0.5; cursor: not-allowed;
 .table-app-name { min-width: 0; }
 .table-app-name strong, .table-app-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .table-app-name small { font-size: 12.5px; color: var(--text-muted); }
-.table-app .tone-icon { width: 36px; height: 36px; border-radius: 11px; }
+.table-app .tone-icon { --icon: 24px; }
 
 /* A list with nothing in it */
 .table:has(.empty-row) thead { display: none; }
@@ -309,10 +310,3 @@ select.form-control[aria-expanded="true"] { border-color: var(--accent); }
 .select-menu button[aria-selected="true"].is-active { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .select-menu button[aria-selected="true"]::after { content: ""; position: absolute; top: calc(50% - 7px); right: 15px; width: 5px; height: 10px; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .select-menu button:disabled { opacity: 0.45; cursor: not-allowed; }
-
-/* ---------- Table of everything that runs: one line per fact ---------- */
-@media (min-width: 901px) {
-  .tbl-resource-breakdown .res-col-status { white-space: nowrap; }
-  .tbl-resource-breakdown .res-workload-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
-  .tbl-resource-breakdown .res-workload-sub > * { margin-left: 0 !important; }
-}
