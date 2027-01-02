@@ -18,7 +18,7 @@ export const LOGO = {
 const GAME = { minecraft: '#74c044', palworld: '#4fc3f7', valheim: '#c08a5a', cs2: '#e0a030', rust: '#d9734a', ark: '#5fb0a0', zomboid: '#c25a5a', satisfactory: '#f09a3a', factorio: '#d98a24', '7dtd': '#d4583a', squad: '#9aa86a' };
 
 function hueOf(hex) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const d = max - min;

@@ -20,7 +20,7 @@ function when(ts) {
   return d.toDateString() === new Date().toDateString() ? clock : `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${clock}`;
 }
 
-const shown = () => lines.filter(SHOWS[level]);
+const shown = () => lines.filter((l) => SHOWS[level](l));
 
 function draw() {
   const box = byId('home-logs-body');
@@ -28,6 +28,7 @@ function draw() {
   const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
   box.innerHTML = shown().map((l) => `<div class="log-line"><span class="log-ts">${when(l.ts)}</span><span class="log-chan" title="${escapeHtml(l.part)}">${escapeHtml(l.part)}</span><span class="log-lvl-${l.level}">${escapeHtml(l.message)}</span></div>`).join('')
     || `<p>${level === 'error' ? 'No errors since the panel started.' : level ? 'No warnings since the panel started.' : 'Nothing written yet.'}</p>`;
+  box.tabIndex = 0; // So the keyboard can scroll it.
   if (atEnd) box.scrollTop = box.scrollHeight;
 }
 

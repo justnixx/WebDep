@@ -522,15 +522,14 @@ async fn write_out(control: &Path, old: &PgBinaries, cfg: &ControlPgConfig) -> R
         return Err(format!("The panel's PostgreSQL also holds other databases ({}), which can't be moved to an older version.", others.join(", ")));
     }
 
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true).mode(0o600);
     // Opened here and handed over: the tools run as another user when the panel runs as root.
-    let file = options.open(control.join(DUMP_FILE)).map_err(|e| format!("Can't write the data out: {e}"))?;
+    let file = options.open(control.join(DUMP_FILE)).await.map_err(|e| format!("Can't write the data out: {e}"))?.into_std().await;
     let port = cfg.port.to_string();
     let args = ["-h", "127.0.0.1", "-p", &port, "-U", &cfg.user, "-d", &cfg.database, "--no-owner", "--no-privileges"];
     run_with(&tool(old, "pg_dump"), &args, cfg, control, Duration::from_secs(4 * 3600), Stdio::null(), file.into()).await?;
-    match std::fs::metadata(control.join(DUMP_FILE)) {
+    match tokio::fs::metadata(control.join(DUMP_FILE)).await {
         Ok(m) if m.len() > 0 => Ok(()),
         _ => Err("The data couldn't be written out.".to_string()),
     }
@@ -549,7 +548,7 @@ async fn read_in(control: &Path, old: &PgBinaries, new: &PgBinaries, cfg: &Contr
         start_in(new, cfg, control, &fresh).await?;
         pg_control::ensure_app_database(cfg).await.map_err(|e| e.to_string())?;
         skip_unknown_settings(&control.join(DUMP_FILE), cfg).await?;
-        let file = std::fs::File::open(control.join(DUMP_FILE)).map_err(|e| format!("Can't read the data: {e}"))?;
+        let file = tokio::fs::File::open(control.join(DUMP_FILE)).await.map_err(|e| format!("Can't read the data: {e}"))?.into_std().await;
         let port = cfg.port.to_string();
         let login = ["-X", "-q", "-h", "127.0.0.1", "-p", &port, "-U", &cfg.user, "-d", &cfg.database, "-v", "ON_ERROR_STOP=1"];
         // The psql of the version that wrote the file knows every command in it. All or nothing.
@@ -569,11 +568,11 @@ async fn read_in(control: &Path, old: &PgBinaries, new: &PgBinaries, cfg: &Contr
 /// `SET transaction_timeout = 0;`. They only matter while reading it in, so unknown ones are turned
 /// into comments of the same length. Nothing after the first lines is touched.
 async fn skip_unknown_settings(dump: &Path, cfg: &ControlPgConfig) -> Result<(), String> {
-    use std::io::{Read, Seek, SeekFrom, Write};
+    use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom};
     let fail = |e: std::io::Error| format!("Can't prepare the data: {e}");
-    let mut file = std::fs::OpenOptions::new().read(true).write(true).open(dump).map_err(fail)?;
+    let mut file = tokio::fs::OpenOptions::new().read(true).write(true).open(dump).await.map_err(fail)?;
     let mut head = Vec::new();
-    Read::by_ref(&mut file).take(4096).read_to_end(&mut head).map_err(fail)?;
+    (&mut file).take(4096).read_to_end(&mut head).await.map_err(fail)?;
     let pool = pg_control::connect(cfg).await.map_err(|e| format!("Couldn't open the new database: {e}"))?;
     let mut result = Ok(());
     for (at, name, len) in leading_settings(&head) {
@@ -582,7 +581,14 @@ async fn skip_unknown_settings(dump: &Path, cfg: &ControlPgConfig) -> Result<(),
             Ok(Some(_)) => {}
             Ok(None) => {
                 let blank = format!("--{}", " ".repeat(len - 2));
-                result = file.seek(SeekFrom::Start(at as u64)).and_then(|_| file.write_all(blank.as_bytes())).map_err(fail);
+                // Flushed each time: psql reads the file next, and a late write error would be lost.
+                result = async {
+                    file.seek(SeekFrom::Start(at as u64)).await?;
+                    file.write_all(blank.as_bytes()).await?;
+                    file.flush().await
+                }
+                .await
+                .map_err(fail);
             }
             Err(e) => result = Err(format!("Couldn't read the new database's settings: {e}")),
         }
@@ -769,6 +775,19 @@ mod tests {
         assert_eq!(found.iter().map(|f| f.1.as_str()).collect::<Vec<_>>(), ["statement_timeout", "transaction_timeout"]);
         let (at, _, len) = &found[1];
         assert_eq!(&dump[*at..at + len], "SET transaction_timeout = 0;");
+    }
+
+    #[tokio::test]
+    async fn settings_the_server_does_not_know_become_comments() {
+        let p = panel("unknown").await;
+        let dump = p.root.join("unknown.sql");
+        let rest = format!("CREATE TABLE a (b int);\nSET made_up_a = 1;\n{}", "x".repeat(9000));
+        std::fs::write(&dump, format!("SET made_up_a = 0;\nSET statement_timeout = 0;\nSET made_up_b = 0;\n{rest}")).unwrap();
+        skip_unknown_settings(&dump, &p.cfg).await.unwrap();
+        let blank = format!("--{}", " ".repeat("SET made_up_a = 0;".len() - 2));
+        assert_eq!(std::fs::read_to_string(&dump).unwrap(), format!("{blank}\nSET statement_timeout = 0;\n{blank}\n{rest}"));
+        let old = p.old.clone();
+        p.end(&old).await;
     }
 
     #[test]

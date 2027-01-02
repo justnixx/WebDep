@@ -203,7 +203,7 @@ fn outside_addresses() -> Vec<IpAddr> {
 pub async fn open_door(spec: &EngineSpec) -> Result<(), String> {
     let door = Door { port: spec.port, access_mode: spec.access_mode.clone(), allowed_ips: spec.allowed_ips.clone() };
     let text = serde_json::to_string(&door).map_err(|e| e.to_string())?;
-    std::fs::write(folder(&spec.db_dir).join("door.json"), text).map_err(|e| format!("Could not save the access rules: {e}"))?;
+    tokio::fs::write(folder(&spec.db_dir).join("door.json"), text).await.map_err(|e| format!("Could not save the access rules: {e}"))?;
     stand_at(&spec.db_dir, door).await
 }
 
@@ -216,9 +216,10 @@ pub fn close_door(db_dir: &Path) {
 
 /// After WebDep starts: opens the doors of the databases that kept running.
 pub async fn reopen_doors(databases_dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(databases_dir) else { return };
-    for db_dir in entries.flatten().map(|e| e.path()) {
-        let Ok(text) = std::fs::read_to_string(folder(&db_dir).join("door.json")) else { continue };
+    let Ok(mut entries) = tokio::fs::read_dir(databases_dir).await else { return };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let db_dir = entry.path();
+        let Ok(text) = tokio::fs::read_to_string(folder(&db_dir).join("door.json")).await else { continue };
         let Ok(door) = serde_json::from_str::<Door>(&text) else { continue };
         if let Err(e) = stand_at(&db_dir, door).await {
             tracing::warn!("{}: {e}", db_dir.display());
