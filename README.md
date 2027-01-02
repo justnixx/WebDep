@@ -14,7 +14,6 @@ The public site for WebDep: what it is, how to install it, and a clickable demo 
 | `docs/sketchbook-design.md` | Why the page looks and moves the way it does |
 | `public/demo-panel/` | A copy of the panel's web interface with fake data, so visitors can try it |
 | `public/` | Images, icons and other static files |
-| `.github/workflows/pages.yml` | Publishes the site to GitHub Pages, only when started by hand |
 
 ## Run it on your computer
 
@@ -47,7 +46,7 @@ The site runs on a WebDep panel. Create a website there from this repository wit
 | Build | `npm run build` |
 | Start | `npx vite preview --port {{PORT}} --host 127.0.0.1` |
 
-Turn on "Deploy on every push" in the app's settings to publish each push. To use GitHub Pages instead, start the workflow by hand under Actions.
+Turn on "Deploy on every push" in the app's settings to publish each push.
 
 ## License
 
