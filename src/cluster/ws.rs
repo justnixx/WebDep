@@ -344,6 +344,7 @@ pub async fn http_post_json(
     body_json: &str,
 ) -> Result<(u16, String), String> {
     let endpoint = parse_endpoint_url(url)?;
+    super::private_link::require_private(&endpoint)?;
     let mut stream = connect_transport(&endpoint).await?;
 
     let mut req = format!(
@@ -543,6 +544,7 @@ pub fn compute_ws_accept(key: &str) -> String {
 
 pub async fn connect_ws(ws_url: &str, bearer_token: Option<&str>) -> Result<WsStream, String> {
     let endpoint = parse_endpoint_url(ws_url)?;
+    super::private_link::require_private(&endpoint)?;
     let mut stream = connect_transport(&endpoint).await?;
 
     let mut key_bytes = [0u8; 16];
@@ -685,7 +687,9 @@ pub fn normalize_core_http_url(raw: &str) -> Result<String, String> {
     if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         Ok(trimmed.to_string())
     } else if !trimmed.contains("://") {
-        Ok(format!("http://{trimmed}"))
+        // Plain http only ever makes sense for a panel on this same server.
+        let local = format!("http://{trimmed}");
+        Ok(if super::private_link::is_private_panel_url(&local) { local } else { format!("https://{trimmed}") })
     } else {
         Err(format!("Invalid Core URL '{raw}'"))
     }

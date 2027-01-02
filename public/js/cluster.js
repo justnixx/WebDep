@@ -359,7 +359,7 @@ export async function openAddNodeModal() {
   if (labelEl) labelEl.value = `VPS-${nextNum}`;
   if (regionEl && !regionEl.value.trim()) regionEl.value = 'mumbai-IND';
   if (targetIpEl) targetIpEl.value = '';
-  if (coreUrlEl) coreUrlEl.value = window.location.origin;
+  if (coreUrlEl) coreUrlEl.value = window.location.protocol === 'https:' ? window.location.origin : '';
   if (sugEl) sugEl.innerHTML = '';
   showAddNodeStep('form');
   openModal('modal-add-node');
@@ -371,7 +371,7 @@ export async function openAddNodeModal() {
     const host = window.location.hostname;
     const openedViaDomain = host !== 'localhost' && !/^[\d.]+$/.test(host) && !host.includes(':');
     if (coreUrlEl) {
-      coreUrlEl.value = openedViaDomain ? window.location.origin : (info.suggestedPanelUrl || window.location.origin);
+      coreUrlEl.value = openedViaDomain && window.location.protocol === 'https:' ? window.location.origin : (info.suggestedPanelUrl || '');
     }
     if (sugEl) {
       sugEl.innerHTML = '';
@@ -388,11 +388,7 @@ export async function openAddNodeModal() {
         sugEl.appendChild(btn);
       };
 
-      const portSuffix = info.port ? `:${info.port}` : '';
-      const proto = info.requestUrl && info.requestUrl.startsWith('https://') ? 'https' : 'http';
-      if (info.publicIp) addChip(`Public IP (${escapeHtml(info.publicIp)})`, `${proto}://${info.publicIp}${portSuffix}`);
-      if (info.lanIp && info.lanIp !== info.publicIp) addChip(`LAN IP (${escapeHtml(info.lanIp)})`, `${proto}://${info.lanIp}${portSuffix}`);
-      if (info.requestUrl) addChip(`This browser (${escapeHtml(info.requestUrl)})`, info.requestUrl);
+      if (info.requestUrl?.startsWith('https://')) addChip(`This browser (${escapeHtml(info.requestUrl)})`, info.requestUrl);
     }
   } catch (_) {
     if (sugEl) sugEl.innerHTML = '';
@@ -452,6 +448,12 @@ export async function generateNodeEnrollToken() {
   if (!label) {
     toast('Enter a name for the server.', 'warning');
     document.getElementById('add-node-label')?.focus();
+    return;
+  }
+  // Everything between the servers would be readable on the way; the panel refuses it too.
+  if (!/^https:\/\/[^/\s]+/i.test(coreUrl) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?$/i.test(coreUrl)) {
+    toast("Enter this panel's https:// address, like https://panel.yourdomain.com.", 'warning');
+    document.getElementById('add-node-core-url')?.focus();
     return;
   }
   const portMinRaw = (document.getElementById('add-node-port-min')?.value || '').trim();

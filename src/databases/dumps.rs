@@ -84,6 +84,9 @@ fn maria_base(program: &Path, conn: &DbConn) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
     cmd.arg("--no-defaults")
         .args(["--protocol=tcp", "-h", &conn.host, "-P", &conn.port.to_string(), "-u", &conn.user])
+        // Only ever this server or the WireGuard network. Newer clients would insist on checking a
+        // certificate the database may not have.
+        .arg("--skip-ssl")
         .env("MYSQL_PWD", &conn.password)
         .stdin(Stdio::null())
         .kill_on_drop(true);

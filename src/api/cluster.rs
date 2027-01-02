@@ -45,31 +45,8 @@ fn infer_core_urls(headers: &HeaderMap, state: &AppState) -> (String, String) {
 }
 
 fn extract_remote_ip(req: &Request) -> String {
-    if let Some(xff) = req
-        .headers()
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-    {
-        if let Some(first) = xff.split(',').next().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            return first.to_string();
-        }
-    }
-    if let Some(real_ip) = req
-        .headers()
-        .get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-    {
-        return real_ip.to_string();
-    }
-    if let Some(info) = req
-        .extensions()
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-    {
-        return info.0.ip().to_string();
-    }
-    "127.0.0.1".to_string()
+    // Worked out in `security_middleware`, which believes only a proxy on this machine.
+    client_ip(req.headers())
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
@@ -278,27 +255,13 @@ pub(crate) async fn cluster_panel_info_handler(
     let _admin = verify_admin(&state, &headers).await?;
     let (request_url, _) = infer_core_urls(&headers, &state);
     let (_, req_host, port) = extract_host_and_port(&headers);
-    let proto = if is_https_request(&headers, state.auth.force_secure_cookies) {
-        "https"
-    } else {
-        "http"
-    };
-
     let lan_ip = detect_lan_ip().unwrap_or_default();
     let mut public_ip = detect_public_ip_cached().await.unwrap_or_default();
     if public_ip.is_empty() && !is_loopback_host(&req_host) {
         public_ip = req_host.clone();
     }
-
-    let suggested_panel_url = if !is_loopback_host(&req_host) {
-        request_url.clone()
-    } else if !public_ip.is_empty() {
-        format!("{proto}://{public_ip}:{port}")
-    } else if !lan_ip.is_empty() {
-        format!("{proto}://{lan_ip}:{port}")
-    } else {
-        request_url.clone()
-    };
+    // Other servers join only over https, so without it there is no address to suggest.
+    let suggested_panel_url = if request_url.starts_with("https://") { request_url.clone() } else { String::new() };
 
     let (repo_slug, _) = state.updater.get_repo_and_token().await;
 
@@ -326,6 +289,12 @@ pub(crate) async fn create_enroll_token_handler(
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
         .map(|s| s.to_string())
         .unwrap_or(inferred_http_url);
+    if !crate::cluster::private_link::is_private_panel_url(&core_http_url) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("{core_http_url} is not encrypted: the new server's key and every command could be read on the way. Use the panel's https:// address."),
+        ));
+    }
 
     if input.repo_slug.as_deref().map(|s| s.trim()).unwrap_or("").is_empty() {
         let (slug, _) = state.updater.get_repo_and_token().await;
@@ -1662,6 +1631,7 @@ mod tests {
                     .header(header::COOKIE, format!("nd_session={admin_sid}"))
                     .header("x-csrf-token", &admin_csrf)
                     .header(header::HOST, "panel.test:8080")
+                    .header("x-forwarded-proto", "https")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"label":"us-west-1","region":"us-west"}"#))
                     .unwrap(),
@@ -1673,7 +1643,7 @@ mod tests {
             .await
             .unwrap();
         let tok_json: CreateEnrollTokenResponse = serde_json::from_slice(&tok_body).unwrap();
-        assert!(tok_json.join_command.contains("--node --join http://panel.test:8080"));
+        assert!(tok_json.join_command.contains("--node --join https://panel.test:8080"));
         assert!(tok_json.fresh_vps_command.starts_with("curl -fsSL https://raw.githubusercontent.com/"));
         assert!(tok_json.fresh_vps_command.contains("/install.sh | sudo bash -s -- --node --join "));
         assert!(tok_json.service_command.contains("sudo bash start.sh --service --node"));
@@ -1695,7 +1665,24 @@ mod tests {
         assert_eq!(info_res.status(), StatusCode::OK);
         let info_body = axum::body::to_bytes(info_res.into_body(), 1024 * 64).await.unwrap();
         let info_json: serde_json::Value = serde_json::from_slice(&info_body).unwrap();
-        assert_eq!(info_json["suggestedPanelUrl"], "http://203.0.113.10:4600");
+        assert_eq!(info_json["suggestedPanelUrl"], "", "no unencrypted address is suggested");
+
+        // An unencrypted address is refused, whoever asks.
+        let plain = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/cluster/enroll-tokens")
+                    .header("Cookie", format!("nd_session={admin_sid}"))
+                    .header("X-CSRF-Token", &admin_csrf)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"label":"vps-3","coreUrl":"http://203.0.113.10:4600"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(plain.status(), StatusCode::BAD_REQUEST);
 
         let full_tok_res = router
             .clone()
@@ -1710,7 +1697,7 @@ mod tests {
                         serde_json::json!({
                             "label": "vps-2",
                             "region": "mumbai-IND",
-                            "coreUrl": "http://203.0.113.10:4600",
+                            "coreUrl": "https://panel.example.com",
                             "targetPublicIp": "198.51.100.77"
                         })
                         .to_string(),
@@ -1724,7 +1711,7 @@ mod tests {
             &axum::body::to_bytes(full_tok_res.into_body(), 64 * 1024).await.unwrap(),
         )
         .unwrap();
-        assert!(full_tok.fresh_vps_command.contains("--join http://203.0.113.10:4600"));
+        assert!(full_tok.fresh_vps_command.contains("--join https://panel.example.com"));
         assert!(full_tok.fresh_vps_command.contains("--public-ip \"198.51.100.77\""));
         assert!(full_tok.fresh_vps_command.contains("--name \"vps-2\""));
         assert!(full_tok.fresh_vps_command.contains("--region \"mumbai-IND\""));
@@ -1856,6 +1843,7 @@ mod tests {
                     .header(header::COOKIE, format!("nd_session={admin_sid}"))
                     .header("x-csrf-token", &admin_csrf)
                     .header(header::HOST, "panel.test:8080")
+                    .header("x-forwarded-proto", "https")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"label":"phase4-worker","region":"eu-central"}"#))
                     .unwrap(),

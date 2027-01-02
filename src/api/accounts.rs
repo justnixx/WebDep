@@ -15,7 +15,7 @@ use sqlx::Row;
 
 use super::common::*;
 use super::users::{insert_account, validate_display_name, validate_email, validate_username, NewAccount, MIN_PASSWORD_LEN};
-use crate::auth::hash_password;
+use crate::auth::hash_password_apart;
 
 type ApiError = (StatusCode, String);
 
@@ -124,6 +124,49 @@ async fn allowed_email_domains(state: &AppState) -> Vec<String> {
         .collect()
 }
 
+#[derive(Deserialize)]
+pub(crate) struct BlocksQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    page: i64,
+}
+
+/// Blocked addresses (Admin › Sign-in Rules).
+pub(crate) async fn login_blocks_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<BlocksQuery>,
+) -> Result<Json<crate::auth::blocks::LoginBlocks>, ApiError> {
+    verify_admin(&state, &headers).await?;
+    Ok(Json(state.auth.login_blocks(&q.q, &q.kind, q.page).await.map_err(db_error)?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct UnblockPayload {
+    #[serde(default)]
+    addresses: Vec<String>,
+    #[serde(default)]
+    all: bool,
+}
+
+pub(crate) async fn unblock_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(p): Json<UnblockPayload>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let actor = verify_admin(&state, &headers).await?;
+    if !p.all && (p.addresses.is_empty() || p.addresses.len() > 200) {
+        return Err((StatusCode::BAD_REQUEST, "Choose 1 to 200 addresses.".into()));
+    }
+    let count = state.auth.unblock((!p.all).then_some(p.addresses.as_slice())).await.map_err(db_error)?;
+    let detail = if p.all { "Unblocked every address".to_string() } else { format!("Unblocked {}", p.addresses.join(", ").chars().take(500).collect::<String>()) };
+    log_audit(&state, &actor.username, "auth.unblock", None, Some(&detail)).await;
+    Ok(Json(serde_json::json!({ "ok": true, "count": count })))
+}
+
 pub(crate) async fn registration_status_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "enabled": registration_enabled(&state).await }))
 }
@@ -200,7 +243,7 @@ pub(crate) async fn register_handler(
         return Ok(Json(serde_json::json!({ "ok": true, "message": REGISTER_ACK })));
     }
 
-    let hash = hash_password(&payload.password).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let hash = hash_password_apart(&payload.password).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let inserted = sqlx::query(
         "INSERT INTO registration_requests(email, username, display_name, password_hash, ip, created_at)
          VALUES($1, $2, $3, $4, $5, $6)",
@@ -242,10 +285,13 @@ pub(crate) async fn request_status_for_login(state: &AppState, login: &str, pass
     .fetch_all(&state.db)
     .await
     .ok()?;
-    rows.into_iter().find_map(|r| {
+    for r in rows {
         let hash: String = r.try_get(1).ok()?;
-        crate::auth::verify_password(password, &hash).then(|| r.try_get::<String, _>(0).ok()).flatten()
-    })
+        if crate::auth::verify_password_apart(password, Some(&hash)).await {
+            return r.try_get::<String, _>(0).ok();
+        }
+    }
+    None
 }
 
 #[derive(Serialize)]
@@ -484,7 +530,7 @@ pub(crate) async fn reset_password_handler(
     .await
     .map_err(db_error)?;
     let user_id = user_id.ok_or_else(invalid)?;
-    let hash = hash_password(&p.password).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let hash = hash_password_apart(&p.password).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let (username, email): (String, String) = sqlx::query_as(
         "UPDATE users SET password_hash = $1, must_change_password = FALSE WHERE id = $2 RETURNING username, COALESCE(email, '')",
     )
@@ -494,7 +540,7 @@ pub(crate) async fn reset_password_handler(
     .await
     .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
-    state.auth.clear_password_lockouts(&[&username, &email]);
+    state.auth.lift_blocks_of(&[&username, &email]).await;
     state.auth.revoke_all_user_sessions(user_id, "Password reset with a reset link").await;
     log_audit(&state, &username, "user.password_reset", Some(&username), Some("Set a new password with a reset link")).await;
     Ok(Json(serde_json::json!({ "ok": true, "username": username })))
@@ -749,6 +795,52 @@ mod tests {
             assert_eq!(st, StatusCode::OK);
             crate::auth::policy::set_for_test("off");
         }
+    }
+
+    /// Wrong passwords block the address, and an admin can lift the block.
+    #[tokio::test]
+    async fn wrong_passwords_block_the_address_until_an_admin_lifts_it() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        for name in ["blockme", "helper"] {
+            call(&router, Method::POST, "/api/users", admin_s, json!({"username": name, "email": format!("{name}@x.io"), "password": "RightPass123", "mustChangePassword": false})).await;
+        }
+        let login = |u: &str, p: &str| call(&router, Method::POST, "/api/auth/login", None, json!({"username": u, "password": p}));
+        for i in 0..5 {
+            // Signing in to an own account in between wins no tries back.
+            assert_eq!(login("helper", "RightPass123").await.0, StatusCode::OK);
+            let want = if i < 4 { StatusCode::UNAUTHORIZED } else { StatusCode::TOO_MANY_REQUESTS };
+            assert_eq!(login("blockme", "WrongPass123").await.0, want, "try {i}");
+        }
+        let (st, body) = login("blockme", "RightPass123").await;
+        assert_eq!(st, StatusCode::TOO_MANY_REQUESTS, "{body}");
+        let helper = sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE username = 'helper'").fetch_one(&state.db).await.unwrap();
+        let helper = state.auth.create_session(helper).await.unwrap();
+        let helper_s = Some((helper.id.as_str(), helper.csrf_token.as_str()));
+        assert_eq!(call(&router, Method::GET, "/api/login-blocks", helper_s, json!({})).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&router, Method::POST, "/api/login-blocks/unblock", helper_s, json!({"all": true})).await.0, StatusCode::FORBIDDEN);
+        // Requests without a connection, as here, come from "unknown".
+        let (_, list) = call(&router, Method::GET, "/api/login-blocks", admin_s, json!({})).await;
+        let first = &list["items"][0];
+        assert_eq!((&first["address"], &first["level"], &first["name"]), (&json!("unknown"), &json!(1), &json!("blockme")));
+        assert_eq!(call(&router, Method::POST, "/api/login-blocks/unblock", admin_s, json!({"addresses": ["unknown"]})).await.0, StatusCode::OK);
+        assert_eq!(login("blockme", "RightPass123").await.0, StatusCode::OK);
+        // Blocked completely: nothing answers any more, except for people who are signed in.
+        while !state.auth.note_refused("203.0.113.5").await {}
+        sqlx::query("UPDATE login_blocks SET address = 'unknown'").execute(&state.db).await.unwrap();
+        state.auth.load_gate().await;
+        for path in ["/", "/api/theme", "/api/auth/me"] {
+            assert_eq!(call(&router, Method::GET, path, None, json!({})).await.0, StatusCode::FORBIDDEN, "{path}");
+        }
+        assert_eq!(login("blockme", "RightPass123").await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&router, Method::GET, "/api/projects", helper_s, json!({})).await.0, StatusCode::OK);
+        assert_eq!(call(&router, Method::POST, "/api/login-blocks/unblock", admin_s, json!({"all": true})).await.0, StatusCode::OK);
+        assert_eq!(login("blockme", "RightPass123").await.0, StatusCode::OK);
+        let ip: String = sqlx::query_scalar("SELECT ip FROM audit WHERE action = 'auth.login' AND target = 'blockme' LIMIT 1").fetch_one(&state.db).await.unwrap();
+        assert_eq!(ip, "unknown", "the audit log has the visitor's address");
+        assert_eq!(login(&"a".repeat(5000), "x").await.0, StatusCode::BAD_REQUEST);
     }
 
     /// Setting a password is a way to sign in as that person.

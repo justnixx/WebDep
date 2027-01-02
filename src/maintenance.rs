@@ -51,13 +51,13 @@ pub fn validate_setting(key: &str, value: &str) -> Result<(), String> {
             _ => Err("Keep 1 to 60 backups made by hand.".into()),
         },
         WEBHOOK_SETTING if v.is_empty() || is_valid_webhook(v) => Ok(()),
-        WEBHOOK_SETTING => Err("The webhook must be an http(s) URL.".into()),
+        WEBHOOK_SETTING => Err("The webhook must be an https:// address.".into()),
         _ => Ok(()),
     }
 }
 
 pub fn is_valid_webhook(url: &str) -> bool {
-    (url.starts_with("https://") || url.starts_with("http://"))
+    url.starts_with("https://")
         && url.len() <= 500
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
@@ -226,9 +226,13 @@ fn last_sent() -> &'static Mutex<HashMap<String, i64>> {
 /// Sends `text` to the configured webhook (fire and forget). Uses `curl`, which ships with
 /// Linux servers, so the panel needs no HTTP client of its own.
 pub async fn notify(db: &DbPool, event: &str, text: String) {
-    let Some(url) = setting(db, WEBHOOK_SETTING).await.filter(|u| is_valid_webhook(u)) else {
+    let Some(url) = setting(db, WEBHOOK_SETTING).await.filter(|u| !u.trim().is_empty()) else {
         return;
     };
+    if !is_valid_webhook(&url) {
+        tracing::warn!("Notification not sent: the webhook address must start with https://");
+        return;
+    }
     send_webhook(url, event.to_string(), text);
 }
 
@@ -249,7 +253,7 @@ pub fn send_webhook(url: String, event: String, text: String) {
     tokio::spawn(async move {
         let body = serde_json::json!({ "content": text, "text": text, "event": event }).to_string();
         let child = tokio::process::Command::new("curl")
-            .args(["-sS", "--max-time", "10", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", "--url"])
+            .args(["-sS", "--proto", "=https", "--max-time", "10", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", "--url"])
             .arg(&url)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
@@ -308,6 +312,7 @@ mod tests {
         assert!(validate_setting(MANUAL_BACKUP_KEEP_SETTING, "0").is_err());
         assert!(validate_setting(WEBHOOK_SETTING, "").is_ok());
         assert!(validate_setting(WEBHOOK_SETTING, "https://hooks.example.test/x").is_ok());
+        assert!(validate_setting(WEBHOOK_SETTING, "http://hooks.example.test/x").is_err());
         assert!(validate_setting(WEBHOOK_SETTING, "-o /etc/passwd").is_err());
         assert!(validate_setting(WEBHOOK_SETTING, "https://a b").is_err());
     }

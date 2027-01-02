@@ -91,19 +91,25 @@ pub fn redis_index(db_name: &str) -> u8 {
     db_name.trim().parse::<u8>().ok().filter(|n| *n < 16).unwrap_or(0)
 }
 
-/// Connection URL of a database.
-pub fn build_url(engine: Engine, user: &str, pass: &str, host: &str, port: u16, db_name: &str, external: bool) -> String {
+/// Connection URL of a database. `encrypted` for one from outside, which is refused without TLS.
+pub fn build_url(engine: Engine, user: &str, pass: &str, host: &str, port: u16, db_name: &str, encrypted: bool) -> String {
     let (u, p) = (super::encode_uri_userinfo_component(user), super::encode_uri_userinfo_component(pass));
     match engine {
-        Engine::Postgres => super::build_postgres_url(user, pass, host, port, db_name, external),
-        Engine::MariaDb => format!("mysql://{u}:{p}@{host}:{port}/{}", super::encode_uri_userinfo_component(db_name)),
-        Engine::Redis => format!("redis://{u}:{p}@{host}:{port}/{}", redis_index(db_name)),
+        Engine::Postgres => super::build_postgres_url(user, pass, host, port, db_name, encrypted),
+        Engine::MariaDb => {
+            let tls = if encrypted { "?ssl-mode=REQUIRED" } else { "" };
+            format!("mysql://{u}:{p}@{host}:{port}/{}{tls}", super::encode_uri_userinfo_component(db_name))
+        }
+        Engine::Redis => format!("{}://{u}:{p}@{host}:{port}/{}", if encrypted { "rediss" } else { "redis" }, redis_index(db_name)),
     }
 }
 
 /// The command line a person would type to open this database (never contains the password).
-pub fn client_command(engine: Engine, host: &str, port: u16, user: &str, db_name: &str) -> String {
+pub fn client_command(engine: Engine, host: &str, port: u16, user: &str, db_name: &str, encrypted: bool) -> String {
     match engine {
+        Engine::Postgres if encrypted => format!("psql \"host={host} port={port} user={user} dbname={db_name} sslmode=require\""),
+        Engine::MariaDb if encrypted => format!("mariadb --ssl -h {host} -P {port} -u {user} -p {db_name}"),
+        Engine::Redis if encrypted => format!("redis-cli --tls --cacert certificate.crt --sni localhost -h {host} -p {port} --user {user} -n {}", redis_index(db_name)),
         Engine::Postgres => format!("psql -h {host} -p {port} -U {user} -d {db_name}"),
         Engine::MariaDb => format!("mariadb -h {host} -P {port} -u {user} -p {db_name}"),
         Engine::Redis => format!("redis-cli -h {host} -p {port} --user {user} -n {}", redis_index(db_name)),
@@ -272,7 +278,7 @@ async fn rotate_log(log_file: &Path) {
     }
 }
 
-fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+pub(super) fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
@@ -422,9 +428,11 @@ fn mariadb_host_pattern(cidr: &str) -> Option<String> {
     }
 }
 
+const INSIDE_HOSTS: [&str; 4] = ["localhost", "127.0.0.1", "::1", MESH_NET];
+
 /// Client hosts the database user may connect from, by access mode (like PostgreSQL's pg_hba).
 pub fn mariadb_hosts(access_mode: &str, allowed_ips: &str) -> Vec<String> {
-    let mut hosts: Vec<String> = ["localhost", "127.0.0.1", "::1", MESH_NET].iter().map(|s| s.to_string()).collect();
+    let mut hosts: Vec<String> = INSIDE_HOSTS.iter().map(|s| s.to_string()).collect();
     if access_mode == "public" {
         hosts.push("%".to_string());
     } else if access_mode == "allowlist" {
@@ -465,7 +473,9 @@ pub fn mariadb_init_sql(spec: &EngineSpec, hosts: &[String], previous_hosts: &[S
     }
     for h in hosts {
         let host = sql_str(h);
-        sql.push_str(&format!("CREATE USER {user}@{host} IDENTIFIED BY PASSWORD {hash};\n"));
+        // From outside only with encryption; this server and the private network are left out.
+        let tls = if INSIDE_HOSTS.contains(&h.as_str()) { "" } else { " REQUIRE SSL" };
+        sql.push_str(&format!("CREATE USER {user}@{host} IDENTIFIED BY PASSWORD {hash}{tls};\n"));
         if spec.is_superuser {
             sql.push_str(&format!("GRANT ALL PRIVILEGES ON *.* TO {user}@{host} WITH GRANT OPTION;\n"));
         } else {
@@ -548,6 +558,7 @@ pub async fn start_mariadb(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send +
     // anything file-related (and the accounts have no FILE privilege anyway).
     let secure_dir = db_dir.join("secure-files");
     let _ = tokio::fs::create_dir_all(&secure_dir).await;
+    let certificate = super::encryption::prepare(spec)?;
     super::binaries::ensure_pg_permissions(db_dir, Some(&data_dir));
     let socket = mariadb_socket(db_dir, id);
     let mut args: Vec<String> = vec![
@@ -570,6 +581,11 @@ pub async fn start_mariadb(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send +
     ];
     if let Some(base) = &bins.basedir {
         args.push(format!("--plugin-dir={}", to_clean_path_str(&base.join("lib/mysql/plugin"))));
+    }
+    if let Some(files) = &certificate {
+        args.push(format!("--ssl-cert={}", to_clean_path_str(&files.cert)));
+        args.push(format!("--ssl-key={}", to_clean_path_str(&files.key)));
+        args.push("--tls-version=TLSv1.2,TLSv1.3".into());
     }
     args.extend(basedir);
     if let Some(u) = root_user_arg() {
@@ -596,6 +612,9 @@ pub async fn start_mariadb(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send +
         return Err(format!("{reason} Log: {tail}"));
     };
     versions::remember(Engine::MariaDb, db_dir, &copy);
+    if certificate.is_some() {
+        super::encryption::mark_running(db_dir);
+    }
     log("info", &format!("[DB #{id}] MariaDB engine running (PID: {pid}) on port {port}. Ready for connections."));
     Ok(format!("pid-{pid}"))
 }
@@ -613,13 +632,11 @@ fn sha256_hex(text: &str) -> String {
 /// it doesn't know. Passwords appear only as SHA-256 hashes.
 pub fn redis_config(spec: &EngineSpec, data_dir: &Path, db_dir: &Path, mesh_ip: Option<&str>, version: &str) -> String {
     let at_least = |v: &str| version.is_empty() || compare(version, v).is_ge();
-    let bind = match spec.access_mode.as_str() {
-        "public" | "allowlist" => "* -::*".to_string(),
-        _ => match mesh_ip {
-            // "-": start without this address while the private network is not up (Redis 6.2 and newer).
-            Some(ip) => format!("127.0.0.1 -::1 {}{ip}", if at_least("6.2") { "-" } else { "" }),
-            None => "127.0.0.1 -::1".to_string(),
-        },
+    // Never an outside address: connections from there are encrypted, see `encryption::open_door`.
+    let bind = match mesh_ip {
+        // "-": start without this address while the private network is not up (Redis 6.2 and newer).
+        Some(ip) => format!("127.0.0.1 -::1 {}{ip}", if at_least("6.2") { "-" } else { "" }),
+        None => "127.0.0.1 -::1".to_string(),
     };
     let user = if spec.db_user.trim().is_empty() { "default" } else { spec.db_user.trim() };
     let hash = sha256_hex(&spec.db_password);
@@ -664,6 +681,8 @@ pub async fn start_redis(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + S
     let _ = tokio::fs::create_dir_all(&data_dir).await;
     let conf_path = db_dir.join("redis.conf");
     write_private(&conf_path, &redis_config(spec, &data_dir, db_dir, mesh_address().as_deref(), &copy.version)).map_err(|e| format!("Couldn't write redis.conf: {e}"))?;
+    super::encryption::close_door(db_dir);
+    let certificate = super::encryption::prepare(spec)?;
     super::binaries::ensure_pg_permissions(db_dir, Some(&data_dir));
     rotate_log(&log_file).await;
 
@@ -688,6 +707,13 @@ pub async fn start_redis(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + S
         return Err(format!("{reason} Log: {tail}"));
     };
     versions::remember(Engine::Redis, db_dir, &copy);
+    if certificate.is_some() {
+        if let Err(e) = super::encryption::open_door(spec).await {
+            stop_server(Engine::Redis, db_dir, port).await;
+            return Err(format!("Redis could not be opened to others: {e}"));
+        }
+        super::encryption::mark_running(db_dir);
+    }
     log("info", &format!("[DB #{id}] Redis engine running (PID: {pid}) on port {port}. Ready for connections."));
     Ok(format!("pid-{pid}"))
 }
@@ -707,6 +733,9 @@ pub async fn start_other(engine: Engine, spec: &EngineSpec, log: &(dyn Fn(&str, 
 
 /// Stops a MariaDB or Redis server gracefully (SIGTERM flushes data), then kills leftovers.
 pub async fn stop_server(engine: Engine, db_dir: &Path, port: u16) {
+    if engine == Engine::Redis {
+        super::encryption::close_door(db_dir);
+    }
     let data_dir = db_dir.join("data");
     let pid = read_pg_pid(&data_dir);
     if let Some(pid) = pid.filter(|p| super::security::is_process_alive(*p)) {
@@ -761,6 +790,7 @@ mod tests {
             db_dir: PathBuf::from("/tmp/db-7"),
             cpu: 0,
             memory_mb: 0,
+            tls: None,
         }
     }
 
@@ -785,7 +815,11 @@ mod tests {
         let r = build_url(Engine::Redis, "u", "pw", "h", 6379, "3", false);
         assert_eq!(r, "redis://u:pw@h:6379/3");
         assert_eq!(build_url(Engine::Redis, "u", "pw", "h", 6379, "99", false), "redis://u:pw@h:6379/0");
-        assert!(!client_command(Engine::MariaDb, "h", 3306, "u", "shop").contains("pass"));
+        assert!(!client_command(Engine::MariaDb, "h", 3306, "u", "shop", false).contains("pass"));
+        // From outside every address asks for encryption.
+        assert!(build_url(Engine::Redis, "u", "pw", "h", 6379, "3", true).starts_with("rediss://"));
+        assert!(build_url(Engine::MariaDb, "u", "pw", "h", 3306, "shop", true).ends_with("/shop?ssl-mode=REQUIRED"));
+        assert!(build_url(Engine::Postgres, "u", "pw", "h", 5432, "shop", true).ends_with("/shop?sslmode=require"));
     }
 
     #[test]
@@ -802,6 +836,9 @@ mod tests {
         assert!(sql.contains("DROP USER IF EXISTS 'shop_user'@'10.9.9.9'"));
         assert!(sql.contains("GRANT ALL PRIVILEGES ON `shop`.* TO 'shop_user'@'localhost'"));
         assert!(!sql.contains("*.*"));
+        let account = |h: &str| sql.lines().find(|l| l.starts_with("CREATE USER") && l.contains(&format!("@'{h}'"))).unwrap().to_string();
+        assert!(account("203.0.113.9").ends_with("REQUIRE SSL;") && account("192.168.1.0/255.255.255.0").ends_with("REQUIRE SSL;"));
+        assert!(!account("127.0.0.1").contains("SSL") && !account(MESH_NET).contains("SSL"));
         let mut su = spec();
         su.is_superuser = true;
         assert!(mariadb_init_sql(&su, &hosts, &[], "x").contains("ON *.* TO"));
@@ -826,7 +863,7 @@ mod tests {
         s.memory_mb = 100;
         let conf = redis_config(&s, Path::new("/d/data"), Path::new("/d"), None, "6.0.16");
         assert!(!conf.contains("enable-debug-command") && !conf.contains("&*"), "Redis 6.0 knows neither");
-        assert!(conf.contains("bind * -::*"));
+        assert!(conf.contains("bind 127.0.0.1 -::1\n"), "never listens outside by itself");
         assert!(conf.contains("maxmemory 80mb"));
         assert!(!conf.contains("-@admin"));
     }
@@ -865,6 +902,7 @@ mod live_tests {
             db_dir: dir.to_path_buf(),
             cpu: 0,
             memory_mb: 0,
+            tls: None,
         }
     }
 

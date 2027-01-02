@@ -127,6 +127,9 @@ impl PairCodes {
     }
 }
 
+/// Names and addresses with wrong sign-ins that are remembered at a time.
+const MAX_FAILURE_KEYS: usize = 20_000;
+
 pub struct Auth {
     pub(crate) db: DbPool,
     pub session_ttl_s: u64,
@@ -135,6 +138,8 @@ pub struct Auth {
     pub(crate) mfa_challenges: Mutex<HashMap<String, (i64, u64)>>,
     pub(crate) passkey_challenges: Mutex<HashMap<String, (Option<i64>, String, u64)>>,
     pub(crate) failures: Mutex<HashMap<String, FailureRecord>>,
+    pub(crate) login_tries: super::blocks::Counter,
+    pub(crate) gate: super::blocks::Gate,
     /// One-time codes that let the iOS app collect a device token after a web sign-in.
     pub(crate) pair_codes: PairCodes,
     pub(crate) session_cache: RwLock<HashMap<String, (Session, User, u64)>>,
@@ -161,6 +166,8 @@ impl Auth {
             mfa_challenges: Mutex::new(HashMap::new()),
             passkey_challenges: Mutex::new(HashMap::new()),
             failures: Mutex::new(HashMap::new()),
+            login_tries: Default::default(),
+            gate: Default::default(),
             pair_codes: PairCodes::default(),
             session_cache: RwLock::new(HashMap::new()),
             session_presence: Mutex::new(HashMap::new()),
@@ -273,6 +280,16 @@ impl Auth {
     pub fn record_failure_limit(&self, key: &str, max_attempts: u32, lock_s: u64) -> Option<u64> {
         let now = Self::now_secs();
         let mut map = self.failures.lock().unwrap();
+        if map.len() >= MAX_FAILURE_KEYS {
+            map.retain(|_, rec| rec.locked_until_s > now || now.saturating_sub(rec.first_at_s) <= 600);
+            // Still full of fresh ones: forget those that don't pause anybody yet.
+            if map.len() >= MAX_FAILURE_KEYS {
+                map.retain(|_, rec| rec.locked_until_s > now);
+            }
+            if map.len() >= MAX_FAILURE_KEYS * 2 {
+                map.clear();
+            }
+        }
         let entry = map.entry(key.to_string()).or_insert(FailureRecord {
             count: 0,
             first_at_s: now,
@@ -291,28 +308,9 @@ impl Auth {
         None
     }
 
-    /// Failures counted under `key` in its current 10-minute window (0 when none).
-    pub fn failure_count(&self, key: &str) -> u32 {
-        let now = Self::now_secs();
-        let map = self.failures.lock().unwrap();
-        map.get(key)
-            .filter(|rec| now.saturating_sub(rec.first_at_s) <= 600)
-            .map_or(0, |rec| rec.count)
-    }
-
     pub fn clear_failures(&self, key: &str) {
         let mut map = self.failures.lock().unwrap();
         map.remove(key);
-    }
-
-    /// Lifts the pause after wrong passwords for an account that just got a new one. Sign-in counts
-    /// under whatever was typed, so `names` holds the username and the email.
-    pub fn clear_password_lockouts(&self, names: &[&str]) {
-        let mut map = self.failures.lock().unwrap();
-        for name in names.iter().map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()) {
-            let (per_address, per_name) = (format!("login:{name}|"), format!("loginuser:{name}"));
-            map.retain(|key, _| !key.starts_with(&per_address) && *key != per_name);
-        }
     }
 
     pub fn create_mfa_challenge(&self, user_id: i64) -> String {
@@ -1199,25 +1197,14 @@ mod tests {
     async fn failures_lock_only_the_key_they_were_counted_under() {
         let db = crate::pg_control::test_db::isolated_pool().await;
         let auth = Auth::with_timeouts(db, 3600, 0);
-        // The attacker's own (user, address) pair locks after 5 failures...
         for _ in 0..4 {
-            assert_eq!(auth.record_failure_limit("login:admin|203.0.113.9", 5, 600), None);
+            assert_eq!(auth.record_failure_limit("2fa_user:1", 5, 600), None);
         }
-        assert_eq!(auth.record_failure_limit("login:admin|203.0.113.9", 5, 600), Some(600));
-        assert!(auth.check_lockout("login:admin|203.0.113.9").is_some());
-        // ...while the real admin on another address is unaffected.
-        assert!(auth.check_lockout("login:admin|198.51.100.4").is_none());
-        // The per-address key trips on guessing across usernames; a per-username key only slows down.
-        for _ in 0..29 {
-            auth.record_failure_limit("loginip:203.0.113.9", 30, 600);
-        }
-        assert_eq!(auth.record_failure_limit("loginip:203.0.113.9", 30, 600), Some(600));
-        for _ in 0..99 {
-            auth.record_failure_limit("loginuser:admin", 100, 60);
-        }
-        assert_eq!(auth.record_failure_limit("loginuser:admin", 100, 60), Some(60));
-        auth.clear_failures("login:admin|203.0.113.9");
-        assert!(auth.check_lockout("login:admin|203.0.113.9").is_none());
+        assert_eq!(auth.record_failure_limit("2fa_user:1", 5, 600), Some(600));
+        assert!(auth.check_lockout("2fa_user:1").is_some());
+        assert!(auth.check_lockout("other").is_none());
+        auth.clear_failures("2fa_user:1");
+        assert!(auth.check_lockout("2fa_user:1").is_none());
     }
 }
 

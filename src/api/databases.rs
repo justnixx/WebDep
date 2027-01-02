@@ -315,6 +315,21 @@ pub(crate) async fn update_database_access_handler(
     Ok(Json(serde_json::json!({ "ok": true, "restarted": restarted, "firewallNote": firewall_note })))
 }
 
+/// `GET /api/databases/:id/certificate`: lets a program outside check that it talks to this database.
+pub(crate) async fn database_certificate_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxPath(id): AxPath<i64>,
+) -> Result<axum::response::Response, (StatusCode, String)> {
+    get_authorized_database(&state, &headers, &["databases_manage", "env"], id).await?;
+    let pem = state.databases.public_certificate(id).await.ok_or((
+        StatusCode::NOT_FOUND,
+        "This database has no certificate yet. It gets one when others may reach it and it is started.".to_string(),
+    ))?;
+    let name = format!("attachment; filename=\"database-{id}.crt\"");
+    Ok(([("content-type", "application/x-pem-file".to_string()), ("content-disposition", name)], pem).into_response())
+}
+
 pub(crate) async fn delete_database_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -814,7 +829,7 @@ mod tests {
         let redacted = redact_db_if_unprivileged(sample_db(), false);
         assert!(redacted.db_password.is_none());
         assert_eq!(redacted.internal_url, "postgresql://webdep:****@127.0.0.1:5432/app");
-        assert_eq!(redacted.external_url, "postgresql://webdep:****@db.example.com:5432/app?sslmode=prefer");
+        assert_eq!(redacted.external_url, "postgresql://webdep:****@db.example.com:5432/app?sslmode=require");
         assert_eq!(redacted.psql_command, "psql -h db.example.com -p 5432 -U webdep -d app");
 
         let full = redact_db_if_unprivileged(sample_db(), true);
@@ -890,11 +905,11 @@ mod tests {
         );
         assert_eq!(
             ext,
-            format!("postgresql://app_user:{special_enc}@db.example.com:5433/app%2B1?sslmode=prefer")
+            format!("postgresql://app_user:{special_enc}@db.example.com:5433/app%2B1?sslmode=require")
         );
         assert_eq!(
             redact_pg_url(&ext),
-            "postgresql://app_user:****@db.example.com:5433/app%2B1?sslmode=prefer"
+            "postgresql://app_user:****@db.example.com:5433/app%2B1?sslmode=require"
         );
     }
 

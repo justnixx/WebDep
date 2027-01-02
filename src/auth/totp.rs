@@ -237,35 +237,26 @@ fn parse_http_date_secs(line: &str) -> Option<u64> {
     Some((days as u64) * 86400 + (hour as u64) * 3600 + (min as u64) * 60 + (sec as u64))
 }
 
-fn query_http_date_unix_secs(host: &str) -> Option<u64> {
-    use std::io::{Read, Write};
-    use std::net::{TcpStream, ToSocketAddrs};
-    let addr = (host, 80).to_socket_addrs().ok()?.next()?;
-    let timeout = std::time::Duration::from_millis(750);
-    let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
-    stream.set_read_timeout(Some(timeout)).ok()?;
-    stream.set_write_timeout(Some(timeout)).ok()?;
-    let req = format!("HEAD / HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", host);
-    stream.write_all(req.as_bytes()).ok()?;
-    let mut buf = [0u8; 1024];
-    let n = stream.read(&mut buf).ok()?;
-    let text = String::from_utf8_lossy(&buf[..n]);
-    for line in text.lines() {
-        if line.len() > 6 && line[..5].eq_ignore_ascii_case("date:") {
-            if let Some(ts) = parse_http_date_secs(line) {
-                return Some(ts);
-            }
-        }
-    }
-    None
+/// The time from an HTTPS answer: over plain http anyone on the way could move the clock that
+/// decides which two-factor codes are valid.
+fn query_https_date_unix_secs(host: &str) -> Option<u64> {
+    let out = std::process::Command::new("curl")
+        .args(["-sI", "--proto", "=https", "--max-time", "2", "--url", &format!("https://{host}/")])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| line.get(..5).is_some_and(|name| name.eq_ignore_ascii_case("date:")))
+        .find_map(parse_http_date_secs)
 }
 
 pub fn sync_real_utc_offset() {
     use std::sync::atomic::Ordering;
     let real_opt = query_ntp_unix_secs("time.google.com")
         .or_else(|| query_ntp_unix_secs("time.cloudflare.com"))
-        .or_else(|| query_http_date_unix_secs("1.1.1.1"))
-        .or_else(|| query_http_date_unix_secs("www.google.com"));
+        .or_else(|| query_https_date_unix_secs("1.1.1.1"))
+        .or_else(|| query_https_date_unix_secs("www.google.com"));
 
     if let Some(real_s) = real_opt {
         let local_s = SystemTime::now()

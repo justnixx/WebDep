@@ -212,6 +212,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         config.session_idle_timeout_s,
     );
     auth_mgr.force_secure_cookies = config.force_secure_cookies;
+    auth_mgr.load_gate().await;
     let auth = Arc::new(auth_mgr);
     auth.ensure_admin().await;
     auth.migrate_2fa_storage().await;
@@ -582,7 +583,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
     };
-    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
+    crate::api::serve::serve(listener, app).await;
     if let Some(h) = control_pg_handle {
         h.stop().await;
     }

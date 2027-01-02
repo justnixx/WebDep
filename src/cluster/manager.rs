@@ -1610,27 +1610,21 @@ impl ClusterManager {
         Ok(true)
     }
 
+    /// Where an app that moves is sent: only through the WireGuard network (or to this server
+    /// itself), never to a public address. Empty when the server has no address in it.
     pub fn build_p2p_target_urls(node: &ClusterNode, port_override: Option<u16>) -> Vec<String> {
         let port = port_override
             .filter(|&p| p > 0)
             .or(node.capabilities.p2p_port)
             .unwrap_or(4601);
         let mut urls = Vec::new();
-        let mesh = node.mesh_ip.trim();
-        let pub_ip = node.public_ip.trim();
-        if !pub_ip.is_empty() && (pub_ip == "127.0.0.1" || pub_ip == "::1") {
-            urls.push(format!("http://{pub_ip}:{port}"));
+        let (mesh, pub_ip) = (node.mesh_ip.trim(), node.public_ip.trim());
+        if pub_ip == "127.0.0.1" || pub_ip == "::1" {
+            urls.push(format!("http://{}:{port}", if pub_ip == "::1" { "[::1]" } else { pub_ip }));
         }
         if !mesh.is_empty() {
             urls.push(format!("http://{mesh}:{port}"));
         }
-        if !pub_ip.is_empty() && pub_ip != "127.0.0.1" && pub_ip != "::1" {
-            urls.push(format!("http://{pub_ip}:{port}"));
-        }
-        if urls.is_empty() {
-            urls.push(format!("http://127.0.0.1:{port}"));
-        }
-        urls.dedup();
         urls
     }
 }

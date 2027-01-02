@@ -320,6 +320,8 @@ export function showDatabaseDetails(id) {
   if (extWrap) {
     const isLocalOnly = accessMode === 'local' && !db.domain;
     extWrap.style.display = isLocalOnly ? 'none' : 'block';
+    const certificate = document.getElementById('db-detail-certificate');
+    if (certificate) certificate.href = `/api/databases/${Number(db.id)}/certificate`;
   }
 
   modal.classList.add('active');

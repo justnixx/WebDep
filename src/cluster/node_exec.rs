@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Path as AxPath, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path as AxPath, State},
     http::StatusCode,
     routing::{get, put},
     Json, Router,
@@ -2443,8 +2443,12 @@ pub async fn execute_rpc(
                 return err_resp(req_id, 500, format!("Could not create the database folder: {e}"));
             }
             crate::databases::Databases::sync_firewall_rules(spec.port, &spec.access_mode, &spec.allowed_ips).await;
+            let open = crate::databases::encryption::is_open(&spec.access_mode);
             if let Some(pid) = crate::databases::engine_pid(&spec.engine, &spec.db_dir, spec.port).await {
-                return ok_resp(req_id, json!({ "ok": true, "containerId": format!("pid-{pid}") }));
+                if !open || crate::databases::encryption::is_running_encrypted(&spec.db_dir) {
+                    return ok_resp(req_id, json!({ "ok": true, "containerId": format!("pid-{pid}"), "encrypted": open }));
+                }
+                crate::databases::stop_engine(&spec.engine, &spec.db_dir, spec.port).await;
             }
             // Bringing a database back without its data would create an empty one in its place, for
             // example while the disk that holds it isn't mounted.
@@ -2459,7 +2463,7 @@ pub async fn execute_rpc(
                 }
             };
             match crate::databases::start_engine(&spec, &log_fn).await {
-                Ok(cid) => ok_resp(req_id, json!({ "ok": true, "containerId": cid })),
+                Ok(cid) => ok_resp(req_id, json!({ "ok": true, "containerId": cid, "encrypted": open })),
                 Err(e) => err_resp(req_id, 500, e),
             }
         }
@@ -2489,8 +2493,10 @@ pub async fn execute_rpc(
             let (Some(id), Some(port)) = (params["id"].as_i64(), params["port"].as_u64().and_then(|p| u16::try_from(p).ok())) else {
                 return err_resp(req_id, 400, "Missing database id or port");
             };
-            let pid = crate::databases::engine_pid(params["engine"].as_str().unwrap_or("postgres"), &node_db_dir(&exec.data_dir, id), port).await;
-            ok_resp(req_id, json!({ "ok": true, "running": pid.is_some(), "pid": pid }))
+            let dir = node_db_dir(&exec.data_dir, id);
+            let pid = crate::databases::engine_pid(params["engine"].as_str().unwrap_or("postgres"), &dir, port).await;
+            let encrypted = crate::databases::encryption::is_running_encrypted(&dir);
+            ok_resp(req_id, json!({ "ok": true, "running": pid.is_some(), "pid": pid, "encrypted": encrypted }))
         }
         "db.logs" => {
             let Some(id) = params["id"].as_i64() else {
@@ -3188,7 +3194,7 @@ pub async fn start_p2p_server(
         .with_state(exec);
 
     let handle = tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, router).await {
+        if let Err(e) = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await {
             eprintln!("Web-Node P2P HTTP receiver exited: {e}");
         }
     });
@@ -3198,9 +3204,13 @@ pub async fn start_p2p_server(
 
 async fn p2p_receive_shift_tar(
     State(exec): State<Arc<NodeExecState>>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
     AxPath(token): AxPath<String>,
     body: Body,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    if !super::private_link::is_private_address(from.ip()) {
+        return Err((StatusCode::FORBIDDEN, "Apps are only received through the private network between the servers".to_string()));
+    }
     let token_clean = token.trim().to_string();
     let ticket = exec
         .peek_p2p_ticket(&token_clean)
@@ -3304,6 +3314,13 @@ pub async fn stream_archive_to_target(
         Some((h, p)) => (h, format!("/{p}")),
         None => (host_port, String::new()),
     };
+
+    if !super::ws::parse_endpoint_url(base_url)?.host.parse().is_ok_and(super::private_link::is_private_address) {
+        return Err(format!(
+            "The private network between your servers is down, so {host_hdr} can only be reached unencrypted. \
+             Nothing was sent. Check that WireGuard runs on both servers (sudo wg show webdep0) and that UDP port 51820 is open, then move the app again."
+        ));
+    }
 
     let meta = tokio::fs::metadata(archive_path)
         .await

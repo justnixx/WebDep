@@ -203,7 +203,7 @@ function setLoginNotice(text, kind = 'warning') {
 }
 
 let lockTimer = null;
-const LOCK_BUTTONS = ['login-btn', 'login-2fa-btn', 'login-passkey-btn'];
+const LOCK_BUTTONS = ['login-btn', 'login-2fa-btn'];
 
 /** Ends the countdown and turns the sign-in buttons back on. */
 function clearLoginLock() {
@@ -212,15 +212,7 @@ function clearLoginLock() {
   LOCK_BUTTONS.map(byId).filter(Boolean).forEach((b) => { b.disabled = false; });
 }
 
-// The pause is per username: typing another one may sign in, so unlock the form for it.
-byId('login-username')?.addEventListener('input', () => {
-  if (lockTimer) {
-    clearLoginLock();
-    setLoginNotice('');
-  }
-});
-
-/** Sign-in paused after too many wrong tries: count down, keep the buttons off until it ends. */
+/** This address is blocked after too many wrong tries: count down, keep the buttons off. A passkey still works. */
 function showLoginLock(seconds) {
   clearInterval(lockTimer);
   const buttons = LOCK_BUTTONS.map(byId).filter(Boolean);
@@ -232,10 +224,11 @@ function showLoginLock(seconds) {
       setLoginNotice('You can sign in again now. Check your username and password carefully.', 'success');
       return;
     }
-    const mm = Math.floor(left / 60);
-    const ss = String(left % 60).padStart(2, '0');
+    const two = (n) => String(n).padStart(2, '0');
+    const hours = Math.floor(left / 3600);
+    const clock = `${hours ? `${hours}:${two(Math.floor(left / 60) % 60)}` : Math.floor(left / 60)}:${two(left % 60)}`;
     buttons.forEach((b) => { b.disabled = true; });
-    setLoginNotice(`Too many wrong attempts, so sign-in is paused for your security. Try again in ${mm}:${ss}.`, 'error');
+    setLoginNotice(`Too many wrong attempts from your address. Try again in ${clock}, or sign in with a passkey.`, 'error');
   };
   tick();
   lockTimer = setInterval(tick, 1000);

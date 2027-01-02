@@ -1645,6 +1645,20 @@
               <div class="card-actions"><button type="button" class="btn btn-primary" id="setting-accounts-save">Save</button></div>
             </div>
           </div>
+          <div class="card blocks-card">
+            <div class="card-header">
+              <h3 class="card-title">Blocked addresses</h3>
+              <button type="button" class="btn btn-secondary btn-sm" id="blocks-all" hidden>Unblock all</button>
+            </div>
+            <p class="form-hint blocks-about">Five wrong passwords block an address from signing in for 10 minutes, then for 30 minutes, 1, 6, 12 and 24 hours. If it still goes on, or has 500 requests refused within an hour, it is blocked from the whole panel until an admin unblocks it. Accounts are never blocked.</p>
+            <div class="blocks-bar">
+              <div class="filter-pills" id="blocks-kinds" role="group" aria-label="Which blocks"></div>
+              <input type="search" id="blocks-search" class="form-control" placeholder="Search address or username" aria-label="Search blocked addresses" autocomplete="off">
+            </div>
+            <div class="blocks-picked" id="blocks-picked" hidden><span></span><button type="button" class="btn btn-primary btn-sm" id="blocks-unblock">Unblock</button></div>
+            <div id="blocks-list"></div>
+            <div class="pagination-bar" id="blocks-pages"></div>
+          </div>
         </section>
 
         <section id="view-deploy-defaults" class="view-section">
@@ -3008,7 +3022,7 @@
             <input type="text" id="db-detail-external-url" class="form-control mono" readonly>
             <button class="btn btn-secondary btn-sm" onclick="copyElementValue('db-detail-external-url')">Copy</button>
           </div>
-          <span class="form-hint">Works from the places chosen under Settings › Access.</span>
+          <span class="form-hint">Works from the places chosen under Settings › Address, and only encrypted (TLS). <a id="db-detail-certificate" download>Download the certificate</a> for programs that check it.</span>
         </div><div class="form-group">
           <label class="form-label" for="db-detail-psql" id="db-detail-cli-label">CLI Command</label>
           <div class="input-row">
@@ -3122,7 +3136,8 @@
 
           <div class="form-group" style="margin-bottom: 0;">
             <label class="form-label" for="add-node-core-url">This panel's address <span style="color: var(--text-dim); font-weight: 400;">(the new VPS must reach it)</span></label>
-            <input type="text" class="form-control" id="add-node-core-url" style="font-family: var(--font-mono); font-size: 12px;">
+            <input type="text" class="form-control" id="add-node-core-url" placeholder="https://panel.yourdomain.com" style="font-family: var(--font-mono); font-size: 12px;">
+            <p class="form-hint">It must start with https://, so nobody on the way can read the commands. No domain yet? Give the panel one first.</p>
             <div id="add-node-ip-suggestions" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px;"></div>
           </div>
         </div>

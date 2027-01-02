@@ -22,6 +22,7 @@ pub(crate) mod long_task;
 pub(crate) mod module_log;
 pub mod db_backups;
 pub mod db_move;
+pub mod serve;
 
 pub use common::AppState;
 
@@ -234,6 +235,8 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/users/:id/sessions", get(user_sessions_handler).delete(revoke_user_sessions_handler))
         .route("/api/users/:id/sessions/:ref", delete(revoke_user_session_handler))
         .route("/api/auth/profile", patch(update_profile_handler).put(update_profile_handler))
+        .route("/api/login-blocks", get(login_blocks_handler))
+        .route("/api/login-blocks/unblock", post(unblock_handler))
         .route("/api/requests", get(list_requests_handler))
         .route("/api/requests/:id", delete(delete_request_handler))
         .route("/api/requests/:id/approve", post(approve_request_handler))
@@ -316,6 +319,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/databases/:id/stop", post(stop_database_handler))
         .route("/api/databases/:id/restart", post(restart_database_handler))
         .route("/api/databases/:id/access", put(update_database_access_handler))
+        .route("/api/databases/:id/certificate", get(database_certificate_handler))
         .route("/api/databases/:id/link", post(link_database_handler))
         .route("/api/databases/:id/unlink", post(unlink_database_handler))
         .route("/api/databases/:id/logs", get(get_database_logs_handler))

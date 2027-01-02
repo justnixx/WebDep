@@ -10,6 +10,7 @@ import { cardTones } from './tones.js';
 import { loadAppHealth, renderAppHealth, renderServerHealth } from './health.js';
 import { renderAdminHome } from './home.js';
 import { loadPanelBackups } from './panel_backups.js';
+import { loadLoginBlocks } from './login_blocks.js';
 import { syncPhoneBar } from './nav.js';
 import { renderAppTabs } from './app_tabs.js';
 import { renderGlance } from './app_glance.js';
@@ -575,8 +576,9 @@ function renderCurrentView() {
     case 'admin': renderAdminHome(); void window.loadNodes?.().then(renderAdminHome); break;
     case 'server-health': renderServerHealth(); void Promise.all([loadOverview(), window.loadDatabases?.()]).then(renderServerHealth); break;
     case 'panel-backups': void loadPanelBackups(); break;
+    case 'signin-rules': void loadLoginBlocks();
+    // falls through
     case 'panel-update':
-    case 'signin-rules':
     case 'deploy-defaults':
     case 'theme':
     case 'panel-database':

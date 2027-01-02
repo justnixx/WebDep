@@ -17,7 +17,7 @@ Host websites, backend services and databases on your own servers, from one simp
 
 ## What you get
 
-- **Deploy from Git** with live build stages, health checks and one-click rollback.
+- **Deploy from Git** with live build stages, health checks and one-click rollback, by hand or on every push.
 - **Databases** in a few clicks: PostgreSQL, MySQL / MariaDB and Redis / Valkey, with backups.
 - **Free HTTPS** for every domain, handled for you.
 - **Game servers in one click.** Minecraft, Palworld, Valheim, Counter-Strike 2, Factorio and more, with a live console.
@@ -49,7 +49,7 @@ Then:
 3. Click your round logo at the top right to open **My Account** and turn on two-factor sign-in there.
 
 > [!TIP]
-> Without a domain, the first sign-in is over plain HTTP. To keep it private, open an SSH tunnel from your computer, `ssh -N -L 4600:127.0.0.1:4600 root@YOUR_SERVER_IP`, and use `http://localhost:4600`. Add a domain with HTTPS afterwards.
+> The panel refuses plain `http://` from other computers. Without a domain, open an SSH tunnel from your computer, `ssh -N -L 4600:127.0.0.1:4600 root@YOUR_SERVER_IP`, and use `http://localhost:4600`. To add a domain with HTTPS afterwards, run `sudo bash start.sh --service --domain panel.yourdomain.com` in the WebDep folder.
 
 The installer also sets up [Caddy](https://caddyserver.com), which serves your domains with HTTPS. If another web server already uses port 80 or 443, it skips Caddy and tells you.
 
@@ -137,7 +137,7 @@ The first server runs the panel. Every server, including the first, runs a small
 3. Paste that command on the new server. It shows up as **Online** under **Servers**.
 
 > [!NOTE]
-> If your provider has its own firewall (AWS, Oracle, Hetzner, DigitalOcean and others), open TCP `80`, `443` and UDP `51820` on every server, TCP `4600` on the first one, and the transfer port (`WEBDEP_NODE_P2P_PORT`) between your servers.
+> If your provider has its own firewall (AWS, Oracle, Hetzner, DigitalOcean and others), open TCP `80`, `443` and UDP `51820` on every server. Nothing else is needed: servers join through the panel's `https://` address and send apps to each other only over WireGuard.
 
 ## Screenshots
 
@@ -200,6 +200,19 @@ You see only the tabs you have permission for. Databases and games leave out wha
 </details>
 
 <details>
+<summary><b>Deploy on every push</b></summary>
+
+<br>
+
+1. Open the app's **Settings**. On the **Code** card, turn on **Deploy on every push**.
+2. Press **Webhook for GitHub**, copy the address and create a secret. Open the panel through its HTTPS domain for this: GitHub must be able to reach the address.
+3. On GitHub, open the repository's **Settings › Webhooks › Add webhook**. Paste the address and the secret, and keep "Just the push event".
+
+A green tick on GitHub means it works. Only pushes to the app's own branch are deployed.
+
+</details>
+
+<details>
 <summary><b>Users and permissions</b></summary>
 
 <br>
@@ -240,9 +253,9 @@ Databases move the same way while they keep running. The target server needs tha
 <img src="docs/images/backups.svg" alt="A backup packs the app into a checksummed archive and adds it to the list; a restore puts a backup back in place" width="100%">
 
 - **Update** from **Admin › Servers › Update all**, or run the install line again. Your data and `.env` are kept.
+- **Panel backups** (settings, users, history) are made every day and before every update. Download or delete them, and choose how many to keep, in **Admin › Panel Backups**.
 - **App backups** hold all files and environment variables. A restore replaces the files and keeps the old ones for 24 hours.
 - **Database backups** are taken while the database runs; a failed restore leaves it as it was.
-- The panel's own database is backed up every day and before every update.
 
 > [!CAUTION]
 > Back up `data/master.key` together with `data/control-pg/`. Without the key, saved secrets can't be decrypted.
@@ -284,10 +297,16 @@ Type commands such as `op Steve` or `whitelist add Steve` in the **Logs** tab's 
 
 <img src="docs/images/security.svg" alt="Sandbox per app, apps kept away from the cloud metadata service and Caddy's admin API, brute-force lockout, encrypted two-factor secrets, passkeys locked to the panel's address and an HTTPS-only panel" width="100%">
 
-- **Sign-in:** wrong passwords pause sign-in for 10 minutes after five tries, with a countdown on the page. Two-factor codes, recovery codes and passkeys are supported.
-- **Secrets at rest:** two-factor secrets are encrypted, recovery codes and sessions are stored only as fingerprints, and `.env` keeps the admin password as a hash once you've signed in.
+- **Sign-in:** five wrong passwords block the address they came from: for 10 minutes, then 30 minutes, 1, 6, 12 and 24 hours if it goes on. After that, or when an address never stops sending requests, it is blocked from the whole panel until an admin lifts it. Accounts are never blocked, so nobody can keep you out of yours. Admins see every blocked address in **Admin › Sign-in Rules**. Two-factor codes, recovery codes and passkeys are supported. An answer never tells which accounts exist.
+- **Permissions:** the server checks every action, for every app. People can only give others what they have themselves, and losing access works at once, also for somebody who is signed in.
+- **Floods:** one address can hold only 128 connections, slow ones are closed, and password checks can't slow the rest of the panel down. People who come through your domain keep a share of their own.
+- **GitHub webhooks:** only signed pushes to the app's own branch are deployed, each one once.
+- **Never unencrypted:** the panel refuses plain `http://` from other computers, servers join only through an `https://` address, apps move between servers only over WireGuard, and databases you open to others accept only encrypted (TLS) connections. Repositories and notification addresses must be encrypted too.
+- **Secrets at rest:** environment variables, GitHub tokens, webhook secrets and two-factor secrets are encrypted, recovery codes and sessions are stored only as fingerprints, and `.env` keeps the admin password as a hash once you've signed in.
 - **Apps can't escape:** besides the sandbox, apps can't reach your cloud provider's metadata service or Caddy's admin API.
-- **HTTPS only:** put the panel behind a domain and set `HOST=127.0.0.1`; WebDep then keeps its plain port closed.
+- **Closed port:** with the panel behind a domain, set `HOST=127.0.0.1` and its own port isn't reachable at all.
+
+These limits stop a few computers from taking the panel down. A large attack from thousands of computers fills the server's network line before WebDep sees it, so it has to be stopped in front of the server: use your provider's DDoS protection or a service such as Cloudflare for your domains.
 
 </details>
 

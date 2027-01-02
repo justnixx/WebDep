@@ -514,7 +514,7 @@ function renderResourceBreakdown(resources) {
     const status = restarting ? 'Restarting' : live ? 'Running' : pausing ? 'Maintenance' : 'Stopped';
     const about = [
       r.kind === 'panel' ? 'The panel itself' : '',
-      r.domain ? `<a href="http://${escapeHtml(r.domain)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(r.domain)}</a>` : '',
+      r.domain ? `<a href="https://${escapeHtml(r.domain)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(r.domain)}</a>` : '',
       /^[0-9a-f]{7,}$/.test(r.commitSha || '') ? shortSha(r.commitSha) : '',
       escapeHtml(getAppNodeLabel(r.nodeId ?? r.node_id)),
     ].filter(Boolean).join(' · ');

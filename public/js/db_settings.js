@@ -28,7 +28,7 @@ export function openDatabaseAddress(d) {
         </div>
         <span class="form-hint">For a domain, add an A record that points to ${ip ? `<code>${escapeHtml(ip)}</code>` : "this server's public IP address"}. With Cloudflare, choose "DNS only".</span>
       </div>
-      ${accessFields({ ...saved, note: d.engine === 'redis' ? ' Redis leaves this list to the server\'s firewall (ufw), so the firewall must be on.' : '', warning: 'Anyone can try to sign in. Use a long password, or choose addresses instead.' })}`,
+      ${accessFields({ ...saved, note: ' They can only connect encrypted (TLS).', warning: 'Anyone can try to sign in, but only encrypted (TLS). Use a long password, or choose addresses instead.' })}`,
     ready: watchAccess,
     save: async (form) => {
       const access = readAccess(form, saved);
@@ -43,6 +43,7 @@ export function openDatabaseAddress(d) {
           title: opening ? 'Open the database to everyone' : 'Restart the database',
           message: [
             opening ? `Anyone on the internet will be able to try to sign in to "${d.name}".` : '',
+            access.changed && access.mode !== 'local' ? 'Programs outside this server must connect with encryption (TLS). The address under Show login already asks for it.' : '',
             restarts ? 'The database restarts to use the new address. Apps lose their connection for a few seconds.' : '',
           ].filter(Boolean).join('\n\n'),
           confirmText: restarts ? 'Save and restart' : 'Save',

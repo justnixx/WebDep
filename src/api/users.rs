@@ -18,7 +18,7 @@ use serde::Deserialize;
 use super::access::{ensure_can_grant, parse_scope_id, AppRef};
 use super::common::*;
 use crate::auth::grants::{self, PANEL_ACCOUNT_POWERS, SCOPE_GLOBAL};
-use crate::auth::hash_password;
+use crate::auth::hash_password_apart;
 
 type ApiError = (StatusCode, String);
 
@@ -211,7 +211,7 @@ pub(crate) async fn create_user_handler(
         app_grants.push((app, g.powers.clone()));
     }
 
-    let hashed = hash_password(&payload.password).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let hashed = hash_password_apart(&payload.password).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let mut tx = state.db.begin().await.map_err(db_error)?;
     let id = insert_account(
         &mut tx,
@@ -296,7 +296,7 @@ pub(crate) async fn update_user_handler(
             return Err(forbidden("This user has access you don't have, so only an admin can set their password."));
         }
         validate_password(pwd)?;
-        let hashed = hash_password(pwd).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        let hashed = hash_password_apart(pwd).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
         sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
             .bind(&hashed)
             .bind(id)
@@ -307,7 +307,7 @@ pub(crate) async fn update_user_handler(
             // The hash, not the password: `.env` keeps no plain-text password.
             crate::config::Config::sync_dotenv_admin(Some(&target.username), Some(&hashed));
         }
-        state.auth.clear_password_lockouts(&[&target.username, &target.email]);
+        state.auth.lift_blocks_of(&[&target.username, &target.email]).await;
         changes.push("password");
         if target.id != actor.id {
             revoke_reason = Some("Password reset by an administrator");

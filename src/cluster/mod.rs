@@ -12,6 +12,7 @@ pub mod node_agent;
 pub mod node_exec;
 pub mod node_ips;
 pub mod ports;
+pub mod private_link;
 pub mod shift;
 pub mod ws;
 

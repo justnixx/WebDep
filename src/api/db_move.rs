@@ -155,6 +155,7 @@ async fn run_move(state: &AppState, actor: &crate::auth::User, rec: ManagedDatab
             if target.mesh_ip.trim().is_empty() {
                 return Err(format!("Node '{}' has no mesh address yet, so it can't be reached from here.", target.name));
             }
+            crate::cluster::private_link::require_mesh(&target.mesh_ip, &target.name)?;
             target.mesh_ip.trim().to_string()
         }
         None => "127.0.0.1".to_string(),

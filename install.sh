@@ -9,7 +9,7 @@
 #     curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- core
 #
 #   Node only (extra VPS joining an existing dashboard):
-#     curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- node --join http://<CORE_IP>:4600 --token <TOKEN>
+#     curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- node --join https://<PANEL_DOMAIN> --token <TOKEN>
 #
 # Options:
 #   --dir <path>        Install folder (default: /opt/webdep)
@@ -389,8 +389,9 @@ if [[ -z "$ROLE" ]] && ( : </dev/tty ) 2>/dev/null; then
     esac
     if [[ "$ROLE" != "node" && -z "$DOMAIN" ]]; then
         echo "  Panel address: a domain gives the panel HTTPS. Point its DNS A record at this server."
+        echo "  Without one the panel only opens through an SSH tunnel, never unencrypted."
         while true; do
-            ask reply "Panel address, e.g. panel.yourdomain.com (Enter to use the server's IP)" ""
+            ask reply "Panel address, e.g. panel.yourdomain.com (Enter to add one later)" ""
             [[ -n "$reply" ]] || break
             if [[ "$reply" =~ ^(http://)?(([0-9]{1,3}\.){3}[0-9]{1,3})(:[0-9]+)?/?$ ]]; then
                 PANEL_IP="${BASH_REMATCH[2]}"
@@ -409,8 +410,7 @@ if [[ -z "$ROLE" ]] && ( : </dev/tty ) 2>/dev/null; then
         fi
     else
         echo "  (Get the URL and token from your dashboard: Nodes -> + Add Node)"
-        # Example text only; the panel listens on plain HTTP until a domain with HTTPS is configured.
-        [[ -n "$JOIN_URL" ]]   || ask JOIN_URL "Dashboard URL (e.g. http://1.2.3.4:4600)"  # NOSONAR
+        [[ -n "$JOIN_URL" ]]   || ask JOIN_URL "Dashboard URL (e.g. https://panel.yourdomain.com)"
         [[ -n "$JOIN_TOKEN" ]] || ask JOIN_TOKEN "Join token"
         ask node_name "Name for this server (optional)" "$(hostname)"
         [[ -n "$node_name" ]] && NODE_ARGS+=(--name "$node_name")
@@ -480,11 +480,15 @@ echo ""
 say "Installed in ${INSTALL_DIR}."
 if [[ "$ROLE" != "node" ]]; then
     PORT=$(grep -E '^PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '[:space:]' || true)
-    # Display text only: a fresh panel serves plain HTTP on its port until HTTPS is set up for a domain.
     if [[ -n "$DOMAIN" && -f data/caddy/_panel.caddy ]]; then
         say "Open the dashboard:  https://${DOMAIN}"
     else
-        say "Open the dashboard:  http://${PANEL_IP:-<this-server-ip>}:${PORT:-4600}"  # NOSONAR
+        # The panel refuses connections that are not encrypted. SSH encrypts this one.
+        say "Open the dashboard:"
+        say "  1. On your own computer, run and keep open:"
+        say "     ssh -N -L ${PORT:-4600}:127.0.0.1:${PORT:-4600} ${SUDO_USER:-root}@${PANEL_IP:-<this-server-ip>}"
+        say "  2. Open http://localhost:${PORT:-4600} there."
+        say "To add a domain later: sudo bash ${INSTALL_DIR}/start.sh --service --domain panel.yourdomain.com"
     fi
 if [[ "$PASS_MADE" == "1" ]]; then
         say "Username:  ${ADMIN_USER}"

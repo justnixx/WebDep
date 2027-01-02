@@ -514,6 +514,7 @@ const AUDIT_ACTION_META = {
   'db.backup.schedule': { label: 'Backup Schedule', cls: 'badge-info' },
   'backup.create': { label: 'Snapshot Created', cls: 'badge-info' },
   'backup.restore': { label: 'Backup Restored', cls: 'badge-warning' },
+  'auth.unblock': { label: 'Address Unblocked', cls: 'badge-info' },
   'backup.delete': { label: 'Backup Deleted', cls: 'badge-danger' },
   'website.create': { label: 'Website Created', cls: 'badge-success' },
   'project.create': { label: 'Website Created', cls: 'badge-success' },

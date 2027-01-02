@@ -617,7 +617,9 @@ if [[ "$HAS_PRIVS" == "1" ]]; then
         $SUDO ufw allow 443/tcp >/dev/null 2>&1 || true
         $SUDO ufw allow 51820/udp >/dev/null 2>&1 || true
         $SUDO ufw allow "${PORT}/tcp" >/dev/null 2>&1 || true
-        $SUDO ufw allow "${P2P_PORT}/tcp" >/dev/null 2>&1 || true
+        # Apps move between servers over WireGuard only, which has its own rule. Older versions
+        # opened this port to everyone.
+        $SUDO ufw delete allow "${P2P_PORT}/tcp" >/dev/null 2>&1 || true
         $SUDO ufw --force enable >/dev/null 2>&1 || true
     fi
     if ! command -v wg >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
@@ -625,7 +627,7 @@ if [[ "$HAS_PRIVS" == "1" ]]; then
         apt_get update -y >/dev/null 2>&1 && apt_get install -y wireguard-tools >/dev/null 2>&1 || true
     fi
     if command -v iptables >/dev/null 2>&1; then
-        for p in 80 443 "${PORT}" "${P2P_PORT}"; do
+        for p in 80 443 "${PORT}"; do
             $SUDO iptables -C INPUT -p tcp --dport "$p" -m conntrack --ctstate NEW -j ACCEPT 2>/dev/null || \
                 $SUDO iptables -I INPUT 1 -p tcp --dport "$p" -m conntrack --ctstate NEW -j ACCEPT 2>/dev/null || true
         done
@@ -748,8 +750,7 @@ fi
 echo "[*] Starting WebDep server on ${PUBLIC_IP}:${PORT} (0.0.0.0:${PORT})"
 echo "[*] Localhost: 127.0.0.1:${PORT}"
 if [[ "${PUBLIC_IP}" != "127.0.0.1" ]]; then
-    echo "[!] Security notice: Direct HTTP over public IP is unencrypted."
-    echo "    Recommended for production: route via Caddy/HTTPS domain, or use an SSH tunnel:"
+    echo "[!] From another computer the panel only opens encrypted: through a domain with HTTPS, or an SSH tunnel:"
     echo "    ssh -N -L ${PORT}:127.0.0.1:${PORT} ${LOGIN_USER}@${PUBLIC_IP}"
 fi
 echo "[*] PostgreSQL Control DB: data/control-pg/ (override via DATABASE_URL)"
