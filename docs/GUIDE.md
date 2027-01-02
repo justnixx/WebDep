@@ -20,7 +20,8 @@
 - **Who can use an app** (open the app › **Access**): one card per person. **Edit** opens what the
   person can do, **Add person** shares the app with somebody else.
 - **Deploy on every push**: turn it on in the app's Settings, then add the webhook address and secret
-  shown there to the repository on GitHub.
+  shown there to the repository on GitHub. Only signed pushes to the app's own branch are deployed, and
+  each push once. The secret is stored encrypted.
 - **Accounts**: users sign in with a username or email. People can request an account from the
   sign-in page (turn this off in **Admin › Sign-in Rules**). Requests wait in
   **Admin › Requests**.
