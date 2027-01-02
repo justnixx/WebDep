@@ -1,6 +1,6 @@
 # WebDep website
 
-> **Branch `website`.** This branch holds only the project website and its live demo. The panel is on [`main`](../../tree/main) (stable) and [`develop`](../../tree/develop) (beta), and the iPhone app is on [`ios`](../../tree/ios). A push to this branch deploys the site to GitHub Pages; it never builds or releases the panel.
+> **Branch `website`.** This branch holds only the project website and its live demo. The panel is on [`main`](../../tree/main) (stable) and [`develop`](../../tree/develop) (beta), and the iPhone app is on [`ios`](../../tree/ios). A push to this branch never builds or releases the panel.
 
 The public site for WebDep: what it is, how to install it, and a clickable demo of the panel that runs without a server.
 
@@ -8,10 +8,13 @@ The public site for WebDep: what it is, how to install it, and a clickable demo 
 
 | Path | What it is |
 | :--- | :--- |
-| `src/` | The site: React 19, TypeScript, Tailwind CSS 4 and Vite |
+| `src/` | The site: React 19, TypeScript, Tailwind CSS 4, GSAP (scroll scenes), Motion (buttons, menu) and Vite |
+| `src/sections/` | One file per section of the page |
+| `src/data/installer.ts` | The words the install scene shows. They must match `install.sh` and `start.sh` |
+| `docs/sketchbook-design.md` | Why the page looks and moves the way it does |
 | `public/demo-panel/` | A copy of the panel's web interface with fake data, so visitors can try it |
 | `public/` | Images, icons and other static files |
-| `.github/workflows/pages.yml` | Builds the site and publishes it to GitHub Pages on every push to this branch |
+| `.github/workflows/pages.yml` | Publishes the site to GitHub Pages, only when started by hand |
 
 ## Run it on your computer
 
@@ -36,8 +39,16 @@ npm run dev        # http://localhost:5173
 
 ## Deploying
 
-Push to `website`. The workflow builds the site and publishes it. Nothing else is needed. Pull requests to other branches do not touch the site.
+The site runs on a WebDep panel. Create a website there from this repository with the branch `website`; the panel fills in the rest:
+
+| Setting | Value |
+| :--- | :--- |
+| Install | `npm ci` |
+| Build | `npm run build` |
+| Start | `npx vite preview --port {{PORT}} --host 127.0.0.1` |
+
+Turn on "Deploy on every push" in the app's settings to publish each push. To use GitHub Pages instead, start the workflow by hand under Actions.
 
 ## License
 
-MIT, the same as the panel. See the license on [`main`](../../tree/main).
+MIT, the same as the panel. See [LICENSE](LICENSE).

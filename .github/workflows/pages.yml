@@ -1,9 +1,7 @@
 name: Deploy Website to GitHub Pages
 
+# The site is hosted on a WebDep panel. This only runs when started by hand under Actions.
 on:
-  push:
-    branches:
-      - website
   workflow_dispatch:
 
 permissions:
