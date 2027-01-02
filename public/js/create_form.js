@@ -6,12 +6,20 @@
 
 import { api, toast } from './api.js';
 import { credentialForCreate } from './git_connections.js';
+import { setSuggestions } from './select_menu.js';
 
 const byId = (id) => document.getElementById(id);
 
 // ============================================================================
 // Port
 // ============================================================================
+
+/** "https://A.com/x, b.com" as ["a.com", "b.com"]. */
+export function cleanDomainList(text) {
+  return String(text || '').split(/[\n,;]+/)
+    .map((d) => d.trim().replace(/^https?:\/\//i, '').split('/')[0].trim().toLowerCase())
+    .filter(Boolean);
+}
 
 /**
  * Asks the server for the port a new app or database should use: the node's open ports one by one,
@@ -76,6 +84,12 @@ export function noteChangedPort(asked, saved) {
   }
 }
 
+/** The app was created, but the web server did not take its domain. */
+export function noteDomainProblem(created) {
+  if (!created.caddyError) return;
+  toast(`The domain does not work yet. Caddy says: ${created.caddyError}. Fix it, then save the domain again in Settings > Address.`, 'error', 15000);
+}
+
 // ============================================================================
 // Branch
 // ============================================================================
@@ -95,17 +109,6 @@ function setBranchNote(branchEl, text) {
   note.textContent = text;
 }
 
-function setBranchChoices(branchEl, branches) {
-  let list = byId(`${branchEl.id}-list`);
-  if (!list) {
-    list = document.createElement('datalist');
-    list.id = `${branchEl.id}-list`;
-    branchEl.insertAdjacentElement('afterend', list);
-    branchEl.setAttribute('list', list.id);
-  }
-  list.replaceChildren(...branches.map((name) => new Option(name, name)));
-}
-
 /** Prepares the branch field when a dialog opens. A saved app's branch counts as typed. */
 export function resetBranchField(prefix, savedBranch = null) {
   const branchEl = byId(`${prefix}-branch`);
@@ -113,7 +116,7 @@ export function resetBranchField(prefix, savedBranch = null) {
   branchEl.value = savedBranch || 'main';
   branchEl.dataset.touched = savedBranch ? '1' : '';
   lookups.set(prefix, (lookups.get(prefix) || 0) + 1);
-  setBranchChoices(branchEl, []);
+  setSuggestions(branchEl, []);
   setBranchNote(branchEl, '');
 }
 
@@ -126,7 +129,7 @@ export async function lookUpBranches(prefix) {
   lookups.set(prefix, turn);
   setBranchNote(branchEl, '');
   if (!/^https?:\/\/[^/]+\/[^/]+\/[^/]+/i.test(repoUrl)) {
-    setBranchChoices(branchEl, []);
+    setSuggestions(branchEl, []);
     return;
   }
   let found;
@@ -137,11 +140,11 @@ export async function lookUpBranches(prefix) {
     });
   } catch (_) {
     // Private repository without a token, or a typing mistake: creating the app explains it.
-    if (lookups.get(prefix) === turn) setBranchChoices(branchEl, []);
+    if (lookups.get(prefix) === turn) setSuggestions(branchEl, []);
     return;
   }
   if (lookups.get(prefix) !== turn) return;
-  setBranchChoices(branchEl, found.branches);
+  setSuggestions(branchEl, found.branches);
   if (branchEl.dataset.touched !== '1') {
     if (found.default) branchEl.value = found.default;
   } else if (found.branches.length && !found.branches.includes(branchEl.value.trim())) {
@@ -163,4 +166,3 @@ for (const prefix of ['website', 'service']) {
 }
 
 window.refreshSuggestedPort = refreshSuggestedPort;
-window.fetchSuggestedPort = fetchSuggestedPort;

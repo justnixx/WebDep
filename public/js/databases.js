@@ -3,6 +3,8 @@
  * PostgreSQL, MariaDB and Redis provisioning, connection management, status sync, and lifecycle controls.
  */
 
+import { accessFact, appCard, cardButton, emptyCard, fact, usageNumbers } from './app_cards.js';
+import { cardTones } from './tones.js';
 import { icon } from './icons.js';
 import { engineMeta } from './db_engines.js';
 import {
@@ -13,8 +15,9 @@ import {
   formatRelativeTime,
   setHtmlIfChanged,
   forgetRenderedHtml,
+  setButtonBusy,
   matchesNodeFilter,
-  appNodeBadgeHtml,
+  getAppNodeLabel,
 } from './state.js';
 import { api, toast } from './api.js';
 import { renderPipelineStages } from './deployments.js';
@@ -121,7 +124,7 @@ export async function loadDatabasesView() {
 }
 
 export function renderDatabasesList() {
-  const container = document.getElementById('databases-cards-container') || document.getElementById('databases-list');
+  const container = document.getElementById('databases-cards-container');
   if (!container) return;
 
   const list = state.databases || [];
@@ -134,10 +137,6 @@ export function renderDatabasesList() {
   const badge = document.getElementById('badge-databases-count');
   if (badge) {
     badge.textContent = countAll;
-  }
-  const countBadge = document.getElementById('databases-count-badge');
-  if (countBadge) {
-    countBadge.textContent = `${countAll} instance${countAll === 1 ? '' : 's'}`;
   }
 
   const elAll = document.getElementById('databases-filter-count-all');
@@ -156,7 +155,7 @@ export function renderDatabasesList() {
 
   const filtered = list.filter((d) => {
     if (!matchesNodeFilter(d)) return false;
-    const isOnline = d.status === 'running';
+    const isOnline = d.status === 'running' || d.status === 'restarting';
     if (filter === 'running' && !isOnline) return false;
     if (filter === 'stopped' && isOnline) return false;
     if (!q) return true;
@@ -174,15 +173,12 @@ export function renderDatabasesList() {
   }
 
   if (!filtered.length) {
-    setHtmlIfChanged(container, `
-      <div style="grid-column: 1 / -1; text-align: center; padding: 48px; background: var(--bg-card); border-radius: var(--radius-lg); border: 1px dashed var(--border-medium);">
-        <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">No databases found</p>
-        <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">
-          ${q || filter !== 'all' ? 'No databases match your search or status filter.' : 'Deploy an isolated PostgreSQL, MySQL / MariaDB or Redis / Valkey database directly on your VM.'}
-        </p>
-        ${window.canCreate('database') ? '<button class="btn btn-primary" onclick="openCreateDatabaseModal()">Add New Database</button>' : ''}
-      </div>
-    `);
+    const searching = Boolean(list.length);
+    setHtmlIfChanged(container, emptyCard(
+      searching ? 'Nothing found' : 'No databases yet',
+      searching ? 'No database matches your search or filter.' : 'Create a PostgreSQL, MySQL, MariaDB or Redis database. Each one runs on its own.',
+      !searching && window.canCreate('database') ? '<button class="btn btn-primary" onclick="openCreateDatabaseModal()">New database</button>' : '',
+    ));
     return;
   }
 
@@ -195,113 +191,48 @@ export function renderDatabasesList() {
   // Cards already on screen (return visit, background refresh) must not be faded in again:
   // the view itself fades in on navigation, and re-animating them looked like a second load.
   const hadCards = Boolean(container.querySelector('.project-card'));
+  const tones = cardTones(list, 'database');
+  const STATUS = { running: ['online', 'Online'], starting: ['maintenance', 'Starting'], restarting: ['restarting', 'Restarting'], stopping: ['maintenance', 'Stopping'], error: ['offline', 'Error'] };
   setHtmlIfChanged(container, filtered.map((d) => {
     const isRunning = d.status === 'running';
-    const isStarting = d.status === 'starting';
-    const isStopping = d.status === 'stopping';
-    const isError = d.status === 'error';
-
-    let statusBadgeCls = 'badge-danger';
-    let statusText = 'Stopped';
-    if (isRunning) {
-      statusBadgeCls = 'badge-success';
-      statusText = 'Online';
-    } else if (isStarting) {
-      statusBadgeCls = 'badge-warning';
-      statusText = 'Starting';
-    } else if (isStopping) {
-      statusBadgeCls = 'badge-warning';
-      statusText = 'Stopping';
-    } else if (isError) {
-      statusBadgeCls = 'badge-danger';
-      statusText = 'Error';
-    }
-
-    const accessMode = d.accessMode || d.access_mode || 'local';
-    let accessLabel = 'Localhost only';
-    let accessBadgeCls = 'badge-neutral';
-    let accessIconName = 'lock';
-    if (accessMode === 'public') {
-      accessLabel = 'Public internet';
-      accessBadgeCls = 'badge-warning';
-      accessIconName = 'globe';
-    } else if (accessMode === 'allowlist') {
-      accessLabel = 'IP whitelist';
-      accessBadgeCls = 'badge-info';
-      accessIconName = 'shield';
-    }
-
-    const dbName = d.dbName || d.db_name || 'app';
-    const dbUser = d.dbUser || d.db_user || 'app_user';
-    const hostOrDomain = d.domain ? d.domain : (d.host || '127.0.0.1');
+    const busy = d.status === 'restarting' || d.status === 'starting' || d.status === 'stopping';
+    const [dot, status] = STATUS[d.status] || ['offline', 'Stopped'];
     const engine = engineMeta(d);
-    const psqlCmd = d.psqlCommand || d.psql_command || `${engine.cli} -h ${hostOrDomain} -p ${d.port || engine.port} -U ${dbUser} -d ${dbName}`;
     const resItem = resByDbId.get(d.id);
-    const diskStr = d.diskFormatted || d.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted;
-    const pidFromContainer = (d.containerId || d.container_id || '').startsWith('pid-')
-      ? Number((d.containerId || d.container_id).slice(4))
-      : null;
-    const pidVal = isRunning ? (d.pid || resItem?.pid || pidFromContainer || null) : null;
+    const disk = d.diskFormatted || d.disk_formatted || resItem?.diskFormatted || resItem?.disk_formatted;
+    const linked = d.linkedProjectName || d.linked_project_name;
     const startedAt = d.startedAt || d.started_at;
-    const subTitle = engine.cluster;
-
-    return `
-      <div class="project-card database-card" id="database-card-${d.id}" style="cursor: pointer;" onclick="openDatabaseWorkspace(${d.id}, 'deployments')">
-        <!-- Header -->
-        <div class="project-card-header" style="min-height: 40px; display: flex; justify-content: space-between; align-items: center;">
-          <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-            <div class="project-card-icon">
-              ${icon(engine.icon, { size: 28 })}
-            </div>
-            <div style="min-width: 0;">
-              <div class="project-info-title" style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                <span class="status-dot ${isRunning ? 'online' : (isStarting || isStopping) ? 'maintenance' : 'offline'}" id="db-card-status-dot-${d.id}"></span>
-                <span>${escapeHtml(d.name)}</span>
-              </div>
-              <div style="font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;" title="${escapeHtml(subTitle)}">
-                ${subTitle}
-              </div>
-            </div>
-          </div>
-          <span class="badge ${statusBadgeCls}" id="db-card-status-badge-${d.id}" style="flex-shrink: 0; font-size: 11px; font-weight: 500; padding: 2px 8px;">${statusText}</span>
-        </div>
-
-        <!-- Command / Endpoint Line -->
-        <div style="background: var(--bg-alt); padding: 6px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); font-size: 11.5px; font-family: var(--font-mono); margin: 2px 0 0 0; display: flex; justify-content: space-between; align-items: center; overflow: hidden; height: 34px; box-sizing: border-box;">
-          <span style="color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; overflow: hidden; max-width: 78%;" title="${escapeHtml(psqlCmd)}">
-            $ ${escapeHtml(psqlCmd)}
-          </span>
-          ${pidVal ? `<span class="badge badge-neutral" style="font-size: 9.5px; padding: 1px 6px; flex-shrink: 0;">PID ${pidVal}</span>` : ''}
-        </div>
-
-        <!-- Badges & Telemetry Row -->
-        <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 24px;">
-          ${appNodeBadgeHtml(d.nodeId)}
-          <span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">Port ${d.port || engine.port}</span>
-          <span class="badge ${accessBadgeCls}" style="font-size: 10px; padding: 2px 8px;">${icon(accessIconName, { size: 10 })} ${accessLabel}</span>
-          ${d.domain ? `<span class="badge badge-primary" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);">${escapeHtml(d.domain)}</span>` : ''}
-          ${diskStr ? `<span class="badge badge-neutral" style="font-size: 10px; padding: 2px 8px; font-family: var(--font-mono);" title="On-Disk Storage">${icon('hard-drive', { size: 10 })} ${diskStr}</span>` : ''}
-          ${isRunning && startedAt ? `<span class="badge badge-neutral" style="font-size: 10px; font-family: var(--font-mono);">${icon('clock', { size: 10 })} Started ${formatRelativeTime(startedAt)}</span>` : ''}
-        </div>
-
-        <!-- Actions Footer -->
-        <div class="project-card-actions" onclick="event.stopPropagation()" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; margin-top: 2px;">
-          <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-            ${hasAnyPower(['databases', 'databases_manage'], { databaseId: d.id, linkedProjectId: d.linkedProjectId ?? d.linked_project_id ?? null }) ? `
-              <button class="btn ${isRunning ? 'btn-danger' : 'btn-success'} btn-sm" id="btn-db-toggle-${d.id}" onclick="toggleDatabaseState(${d.id})" ${(isStarting || isStopping) ? 'disabled' : ''} style="padding: 4px 10px; font-size: 11.5px;" title="${isRunning ? 'Stop Database' : 'Start Database'}">
-                <span>${isRunning ? 'Stop' : isStarting ? 'Starting' : isStopping ? 'Stopping' : 'Start'}</span>
-              </button>
-              <button class="btn btn-secondary btn-sm" onclick="openDatabaseWorkspace(${d.id}, 'files')" style="padding: 4px 10px; font-size: 11.5px;" title="Cluster Files (Read-Only)">Files</button>
-              <button class="btn btn-secondary btn-sm" onclick="openDatabaseWorkspace(${d.id}, 'logs')" style="padding: 4px 10px; font-size: 11.5px;" title="Database Logs">Logs</button>
-            ` : ''}
-            ${hasAnyPower(['databases_manage', 'env'], { databaseId: d.id, linkedProjectId: d.linkedProjectId ?? d.linked_project_id ?? null }) ? `<button class="btn btn-secondary btn-sm" onclick="showDatabaseDetails(${d.id})" style="padding: 4px 10px; font-size: 11.5px;" title="Connection Strings &amp; Credentials">Creds</button>` : ''}
-          </div>
-          <button class="btn btn-primary btn-sm" onclick="openDatabaseWorkspace(${d.id}, 'deployments')" style="padding: 4px 12px; font-size: 11.5px; font-weight: 500; white-space: nowrap; flex-shrink: 0;">
-            Manage &rarr;
-          </button>
-        </div>
-      </div>
-    `;
+    const scope = { databaseId: d.id, linkedProjectId: d.linkedProjectId ?? d.linked_project_id ?? null };
+    return appCard({
+      domId: `database-card-${d.id}`,
+      kind: 'database',
+      tone: tones[d.id],
+      open: `openDatabaseWorkspace(${d.id}, 'deployments')`,
+      mark: icon(engine.icon, { size: 28 }),
+      name: d.name,
+      sub: engine.label,
+      node: getAppNodeLabel(d.nodeId),
+      lead: d.domain
+        ? `${icon('globe', { size: 15 })}<span>${escapeHtml(d.domain)}</span>${linked ? `<small>Used by ${escapeHtml(linked)}</small>` : ''}`
+        : `${icon('box', { size: 15 })}<span>${linked ? `Used by ${escapeHtml(linked)}` : 'Not used by an app yet'}</span>`,
+      dot,
+      dotId: `db-card-status-dot-${d.id}`,
+      status,
+      facts: [
+        fact('', `Port ${d.port || engine.port}`),
+        accessFact(d.accessMode || d.access_mode, d.allowedIps || d.allowed_ips),
+      ],
+      foot: isRunning ? (startedAt ? `Started ${formatRelativeTime(startedAt)}` : 'Running') : d.status === 'restarting' ? 'Restarting' : 'Not running',
+      numbers: usageNumbers(resItem, isRunning, disk),
+      actions: [
+        hasAnyPower(['databases', 'databases_manage'], scope) && cardButton('terminal', 'Logs', `openDatabaseWorkspace(${d.id}, 'logs')`),
+        hasAnyPower(['databases', 'databases_manage'], scope) && cardButton('folder', 'Files (read only)', `openDatabaseWorkspace(${d.id}, 'files')`),
+        hasAnyPower(['databases_manage', 'env'], scope) && cardButton('key', 'Show login', `showDatabaseDetails(${d.id})`),
+        hasAnyPower(['access_manage'], scope) && cardButton('user', 'Access', `openDatabaseWorkspace(${d.id}, 'access')`),
+        hasAnyPower(['databases_manage'], scope) && cardButton('settings', 'Settings', `openDatabaseWorkspace(${d.id}, 'app-settings')`),
+        hasAnyPower(['databases', 'databases_manage'], scope) && cardButton(isRunning ? 'stop' : 'start', isRunning ? 'Stop' : busy ? status : 'Start', `toggleDatabaseState(${d.id})`, { id: `btn-db-toggle-${d.id}`, off: busy, tone: isRunning ? 'stop' : 'start' }),
+      ].filter(Boolean).join(''),
+    });
   }).join(''));
 
   if (consumePendingViewStagger('databases') && !hadCards) {
@@ -311,57 +242,25 @@ export function renderDatabasesList() {
 
 export function syncDatabaseCardState(id, status) {
   const isRunning = status === 'running';
-  const isStarting = status === 'starting';
+  const restarting = status === 'restarting';
+  const isStarting = status === 'starting' || restarting;
   const isStopping = status === 'stopping';
   const isError = status === 'error';
 
   const cardDot = document.getElementById(`db-card-status-dot-${id}`);
   if (cardDot) {
-    cardDot.className = `status-dot ${isRunning ? 'online' : (isStarting || isStopping) ? 'maintenance' : 'offline'}`;
-  }
-
-  const cardBadge = document.getElementById(`db-card-status-badge-${id}`);
-  if (cardBadge) {
-    if (isRunning) {
-      cardBadge.textContent = 'Online';
-      cardBadge.className = 'badge badge-success';
-    } else if (isStarting) {
-      cardBadge.textContent = 'Starting';
-      cardBadge.className = 'badge badge-warning';
-    } else if (isStopping) {
-      cardBadge.textContent = 'Stopping';
-      cardBadge.className = 'badge badge-warning';
-    } else if (isError) {
-      cardBadge.textContent = 'Error';
-      cardBadge.className = 'badge badge-danger';
-    } else {
-      cardBadge.textContent = 'Stopped';
-      cardBadge.className = 'badge badge-danger';
-    }
+    const label = isRunning ? 'Online' : restarting ? 'Restarting' : isStarting ? 'Starting' : isStopping ? 'Stopping' : isError ? 'Error' : 'Stopped';
+    cardDot.className = `status-dot ${isRunning ? 'online' : restarting ? 'restarting' : (isStarting || isStopping) ? 'building' : 'offline'}`;
+    cardDot.title = label;
+    cardDot.setAttribute('aria-label', label);
   }
 
   const toggleBtn = document.getElementById(`btn-db-toggle-${id}`);
-  forgetRenderedHtml(cardBadge || toggleBtn);
+  forgetRenderedHtml(cardDot || toggleBtn);
   if (toggleBtn) {
     toggleBtn.disabled = isStarting || isStopping;
-    const span = toggleBtn.querySelector('span') || toggleBtn;
-    if (isRunning) {
-      span.textContent = 'Stop';
-      toggleBtn.title = 'Stop Database';
-      toggleBtn.className = 'btn btn-danger btn-sm';
-    } else if (isStarting) {
-      span.innerHTML = '<span class="btn-spinner"></span> Starting';
-      toggleBtn.title = 'Starting Database';
-      toggleBtn.className = 'btn btn-secondary btn-sm';
-    } else if (isStopping) {
-      span.innerHTML = '<span class="btn-spinner"></span> Stopping';
-      toggleBtn.title = 'Stopping Database';
-      toggleBtn.className = 'btn btn-secondary btn-sm';
-    } else {
-      span.textContent = 'Start';
-      toggleBtn.title = 'Start Database';
-      toggleBtn.className = 'btn btn-success btn-sm';
-    }
+    if (isStarting || isStopping) setButtonBusy(toggleBtn, '');
+    toggleBtn.title = isRunning ? 'Stop' : restarting ? 'Restarting' : isStarting ? 'Starting' : isStopping ? 'Stopping' : 'Start';
   }
 
   if (state.selectedEntityKind === 'database' && Number(state.selectedDatabaseId) === Number(id)) {
@@ -477,9 +376,9 @@ export async function restartDatabase(id) {
   if (!currentDb) return;
 
   state.pendingLifecycleDatabases?.add(numId);
-  currentDb.status = 'starting';
-  syncOverviewResourceStatus('database', numId, 'starting');
-  syncDatabaseCardState(numId, 'starting');
+  currentDb.status = 'restarting';
+  syncOverviewResourceStatus('database', numId, 'restarting');
+  syncDatabaseCardState(numId, 'restarting');
   renderSingleDatabasePipeline(numId, 'spawning', 'running', 'Restarting engine');
 
   try {

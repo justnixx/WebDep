@@ -9,8 +9,8 @@ import {
   escapeHtml,
   formatDate,
   formatRelativeTime,
-  formatDuration,
   setHtmlIfChanged,
+  releaseVersionLabel,
   openModal,
   showConfirmDialog,
   AUDIT_ACTION_META,
@@ -21,71 +21,8 @@ import { hasPower } from './auth.js';
 import { renderThemePicker, applyTheme, THEME_STORAGE_KEY } from './themes.js';
 
 // Re-export submodules so consumers importing from './settings.js' have full API parity
-export * from './settings_caddy.js';
 
 import { loadRegistrationSetting } from './accounts.js';
-
-// ============================================================================
-// View 10: Server Monitoring
-// ============================================================================
-export async function loadMonitorView() {
-  try {
-    const data = await api('/api/monitor');
-    const sys = data.system || {};
-
-    const monHost = document.getElementById('mon-hostname');
-    if (monHost) monHost.textContent = sys.hostname || 'Local Host';
-    const monPlat = document.getElementById('mon-platform');
-    if (monPlat) monPlat.textContent = sys.platform || '--';
-    const monUp = document.getElementById('mon-uptime');
-    if (monUp) monUp.textContent = formatDuration(sys.uptime);
-    const monCores = document.getElementById('mon-cpu-cores');
-    if (monCores) monCores.textContent = `${sys.cpu?.cores || 1} Cores (${sys.cpu?.pct || 0}% used)`;
-    const monLoad = document.getElementById('mon-cpu-load');
-    if (monLoad) monLoad.textContent = `Load avg: ${(sys.cpu?.load || []).map((x) => x.toFixed(2)).join(', ')}`;
-
-    // Nginx status
-    try {
-      const ng = await api('/api/nginx/status');
-      const ngStatus = document.getElementById('mon-nginx-status');
-      if (ngStatus) {
-        ngStatus.textContent = ng.running ? 'Active (Running)' : (ng.installed ? 'Stopped' : 'Not Installed');
-        ngStatus.style.color = ng.running ? 'var(--success)' : 'var(--danger)';
-      }
-      const ngVer = document.getElementById('mon-nginx-version');
-      if (ngVer) ngVer.textContent = `nginx/${ng.version}`;
-    } catch { /* ignore */ }
-
-    // Projects table (scoped to the active website card when inside a website workspace)
-    const activeProject = window.getSelectedProject?.();
-    const monProjects = activeProject
-      ? (data.projects || []).filter((p) => p.id === activeProject.id)
-      : (data.projects || []);
-    const tbody = document.getElementById('monitor-projects-table');
-    if (tbody) {
-      setHtmlIfChanged(tbody, monProjects.map((p) => {
-        const appSt = p.status?.appStatus || (p.status?.running ? 'running' : 'stopped');
-        const isOnline = appSt === 'running';
-        const isMaint = appSt === 'maintenance';
-        return `
-        <tr>
-          <td><strong>${escapeHtml(p.name)}</strong></td>
-          <td>
-            <span class="status-dot ${isOnline ? 'online' : isMaint ? 'maintenance' : 'offline'}"></span>
-            <span style="font-size:12px; font-weight:600; margin-left:6px; color:${isOnline ? 'var(--success)' : isMaint ? 'var(--warning)' : 'var(--text-muted)'};">${isOnline ? 'Online' : isMaint ? 'Maintenance' : 'Stopped'}</span>
-          </td>
-          <td>${p.status?.uptimeMs ? formatDuration(p.status.uptimeMs / 1000) : '--'}</td>
-          <td>${p.deployedSha ? `<span class="sha-pill">${shortSha(p.deployedSha)}</span>` : '--'}</td>
-          <td>${p.disk ? `${(p.disk.used / 1048576).toFixed(1)} MB` : '--'}</td>
-          <td><span class="badge ${p.deployStatus?.status === 'success' ? 'badge-success' : 'badge-neutral'}">${p.deployStatus?.status ? escapeHtml(p.deployStatus.status.charAt(0).toUpperCase() + p.deployStatus.status.slice(1)) : 'Idle'}</span></td>
-        </tr>
-      `;
-      }).join(''));
-    }
-  } catch (err) {
-    console.error('Monitor view error:', err);
-  }
-}
 
 // ============================================================================
 // View 11: Settings & Security Overview
@@ -100,13 +37,15 @@ export function renderSecurityStatusSummary() {
     badge.className = `badge ${isProtected ? 'badge-success' : 'badge-warning'}`;
     badge.textContent = isProtected ? 'Protected' : 'Unprotected';
   }
-  const unameEl = document.getElementById('settings-sec-username');
-  if (unameEl) unameEl.textContent = `${state.user.username} (${state.user.isMainAdmin ? 'Main admin' : state.user.isAdmin ? 'Admin' : 'User'})`;
+  const stat = (name, value) => { const el = document.getElementById(`account-stat-${name}`); if (el) el.textContent = value; };
+  stat('2fa', is2fa ? 'On' : 'Off');
+  stat('passkeys', pkCount);
+  stat('devices', state.activeSessions || 1);
 
   const pkText = document.getElementById('settings-sec-passkeys-text');
   if (pkText) {
     pkText.textContent = pkCount > 0 ? `${pkCount} registered` : 'None';
-    pkText.style.color = pkCount > 0 ? 'var(--text-main)' : 'var(--text-dim)';
+    pkText.style.color = pkCount > 0 ? '' : 'var(--text-muted)';
   }
 
   const pkModalBadge = document.getElementById('sec-passkey-modal-badge');
@@ -117,8 +56,8 @@ export function renderSecurityStatusSummary() {
 
   const tfaText = document.getElementById('settings-sec-2fa-text');
   if (tfaText) {
-    tfaText.textContent = is2fa ? 'Enabled' : 'Not enabled';
-    tfaText.style.color = is2fa ? 'var(--text-main)' : 'var(--warning-light)';
+    tfaText.textContent = is2fa ? 'On' : 'Off';
+    tfaText.style.color = is2fa ? '' : 'var(--warning)';
   }
 
   const sessText = document.getElementById('settings-sec-sessions');
@@ -129,7 +68,7 @@ export function renderSecurityStatusSummary() {
   if (modalSess) modalSess.textContent = `Your account currently has ${count} active authenticated session${count === 1 ? '' : 's'}.`;
 
   const open2faBtn = document.getElementById('settings-open-2fa-btn');
-  if (open2faBtn) open2faBtn.textContent = is2fa ? 'Manage 2FA' : 'Enable 2FA';
+  if (open2faBtn) open2faBtn.textContent = is2fa ? 'Manage' : 'Turn on';
 }
 
 export async function loadSettingsView() {
@@ -141,15 +80,13 @@ export async function loadSettingsView() {
   const canSystem = hasPower('system_manage', 'panel');
 
   const globalCard = document.getElementById('settings-global-config-card');
-  const panelCard = document.getElementById('settings-panel-card');
   const updateCard = document.getElementById('settings-update-card');
   const restartBtn = document.getElementById('restart-panel-btn');
   const clearCacheBtn = document.getElementById('clear-cache-btn');
 
   if (globalCard) globalCard.style.display = canSettings ? '' : 'none';
-  if (panelCard) panelCard.style.display = (canSettings || canSystem) ? '' : 'none';
-  if (restartBtn) restartBtn.style.display = canSystem ? '' : 'none';
-  if (clearCacheBtn) clearCacheBtn.style.display = canSettings ? '' : 'none';
+  if (restartBtn) restartBtn.closest('.card').style.display = canSystem ? '' : 'none';
+  if (clearCacheBtn) clearCacheBtn.closest('.card').style.display = canSettings ? '' : 'none';
   if (updateCard) updateCard.style.display = canSystem ? '' : 'none';
   void loadRegistrationSetting();
   if (canSystem) loadSystemVersionInfo(true).catch(() => {});
@@ -201,7 +138,7 @@ document.getElementById('settings-form')?.addEventListener('submit', async (e) =
 
   try {
     await api('/api/settings', { method: 'PUT', body: payload });
-    toast('Global settings saved.', 'success');
+    toast('Deploy defaults saved.', 'success');
     await loadSettingsView();
   } catch (err) {
     toast(`Save failed: ${err.message}`, 'error');
@@ -329,9 +266,9 @@ document.getElementById('audit-category-filter')?.addEventListener('change', () 
 // ============================================================================
 // Panel Control (Restart Panel / Clear Server Cache)
 // ============================================================================
-let postgresTarget = null;
+let postgresVersion = null;
 
-/** Shows which PostgreSQL runs the panel's own data, and offers a newer installed one. */
+/** Shows which PostgreSQL runs the panel's own data, and offers the other installed versions. */
 async function loadPostgresCard() {
   const card = document.getElementById('settings-postgres-card');
   if (!card) return;
@@ -341,37 +278,77 @@ async function loadPostgresCard() {
       s = await api('/api/system/postgres');
     } catch (_) { /* the card stays hidden */ }
   }
-  card.style.display = s?.managed && s.version ? '' : 'none';
+  const managed = Boolean(s?.managed && s.version);
+  card.style.display = managed ? '' : 'none';
+  document.getElementById('postgres-unmanaged').hidden = managed || !s;
   if (!s?.managed || !s.version) return;
 
-  postgresTarget = s.target ? { from: s.version, to: s.target } : null;
+  postgresVersion = s.version;
+  const targets = s.targets || [];
   document.getElementById('postgres-version').textContent = `PostgreSQL ${s.version}`;
   const lines = [];
-  if (s.lastResult && (!s.lastResult.ok || s.lastResult.to === s.version)) lines.push(s.lastResult.message);
-  if (s.target) lines.push(`PostgreSQL ${s.target} is installed. You can move the panel's data to it.`);
+  const copies = s.oldCopies || [];
+  // The saved message says where the old data is, which is wrong once that has been deleted.
+  if (s.lastResult && !s.lastResult.ok) lines.push(s.lastResult.message);
+  else if (s.lastResult?.to === s.version) lines.push(copies.length ? s.lastResult.message : `Moved to PostgreSQL ${s.version}.`);
+  if (copies.length) lines.push('The panel no longer uses the old data. Delete it when everything works.');
+  if (targets.length) lines.push(`PostgreSQL ${targets.join(', ')} ${targets.length > 1 ? 'are' : 'is'} also installed. You can move the panel's data there.`);
   if (s.blockedTarget) lines.push(`PostgreSQL ${s.blockedTarget} is installed, but PostgreSQL ${s.version} is not. Install PostgreSQL ${s.version} again to move the panel's data.`);
-  if (!lines.length) lines.push('The panel uses the newest installed version.');
+  if (!targets.length && !s.blockedTarget) lines.push('To move the panel\'s data to a newer or older version, install that version on this server next to this one.');
   document.getElementById('postgres-message').textContent = lines.join(' ');
-  const btn = document.getElementById('postgres-upgrade-btn');
-  btn.style.display = s.target ? '' : 'none';
-  btn.textContent = `Move to PostgreSQL ${s.target}`;
+  setHtmlIfChanged(document.getElementById('postgres-moves'), targets.map((v) => `
+    <button type="button" class="btn btn-secondary btn-sm" data-move-to="${Number(v)}">Move ${v > s.version ? 'up' : 'down'} to PostgreSQL ${Number(v)}</button>`).join(''));
+  setHtmlIfChanged(document.getElementById('postgres-old-copies'), copies.map((c) => `
+    <button type="button" class="btn btn-danger btn-sm" data-old-copy="${escapeHtml(c.name)}">Delete ${escapeHtml(oldCopyLabel(c.name))} (${Math.max(1, Math.round(c.bytes / 1048576))} MB)</button>`).join(''));
 }
 
-document.getElementById('postgres-upgrade-btn')?.addEventListener('click', async (e) => {
-  if (!postgresTarget) return;
-  const { from, to } = postgresTarget;
+// pgdata-old-16, or pgdata-old-16-<seconds> when that version was moved away from before.
+function oldCopyLabel(name) {
+  const [, version, seconds] = /^pgdata-old-(\d+)(?:-(\d+))?$/.exec(name) || [];
+  if (!version) return name;
+  return `old PostgreSQL ${version} data${seconds ? ` from ${formatDate(Number(seconds) * 1000)}` : ''}`;
+}
+
+document.getElementById('postgres-old-copies')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-old-copy]');
+  if (!btn) return;
+  const name = btn.dataset.oldCopy;
+  const label = oldCopyLabel(name);
+  const ok = await showConfirmDialog({
+    title: `Delete ${label}?`,
+    message: `This permanently deletes the copy of the panel's data from before the move (${name}). It cannot be undone, and you can no longer go back to that version with it. The data the panel uses now, your apps and your databases are not touched.`,
+    confirmText: 'Delete old data',
+    danger: true,
+  });
+  if (!ok) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/system/postgres/old/${encodeURIComponent(name)}`, { method: 'DELETE', timeoutMs: 120000 });
+    toast('The old data was deleted', 'success');
+  } catch (err) {
+    toast(`Could not delete it: ${err.message}`, 'error', 10000);
+  } finally {
+    btn.disabled = false;
+    await loadPostgresCard();
+  }
+});
+
+document.getElementById('postgres-moves')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-move-to]');
+  if (!btn || !postgresVersion) return;
+  const from = postgresVersion;
+  const to = Number(btn.dataset.moveTo);
   const ok = await showConfirmDialog({
     title: `Move to PostgreSQL ${to}`,
-    message: `The panel backs up its database, restarts and copies the data to PostgreSQL ${to}. It is unavailable until that is done, usually under a minute. Your apps keep running. The old data is kept, and the panel stays on version ${from} if anything goes wrong. Databases you created in the panel are not moved: keep PostgreSQL ${from} installed for them.`,
+    message: `The panel backs up its database, restarts and copies the data to PostgreSQL ${to}. It is unavailable until that is done, usually under a minute. Your apps keep running. The old data is kept, and the panel stays on version ${from} if anything goes wrong. Databases you created in the panel are not moved: keep PostgreSQL ${from} installed for them.${to < from ? ` PostgreSQL ${to} is older, so it stops getting security fixes sooner.` : ''}`,
     confirmText: `Move to PostgreSQL ${to}`,
   });
   if (!ok) return;
 
-  const btn = e.target;
   btn.disabled = true;
   try {
     const initialHealth = await probeHealthBoot();
-    await api('/api/system/postgres/upgrade', { method: 'POST' });
+    await api('/api/system/postgres/upgrade', { method: 'POST', body: { to }, timeoutMs: 600000 });
     toast('Moving the panel database. Reconnecting when it is done', 'info', 10000);
     const back = await pollReconnectionAfterUpdate(initialHealth.boot, {
       maxAttempts: 900,
@@ -429,14 +406,6 @@ document.getElementById('clear-cache-btn')?.addEventListener('click', async () =
 // ============================================================================
 let updatePollTimer = null;
 
-// "v3.0.1-7bdfc49" / "3.0.1" -> "v3.0.1"; anything without a version number -> ''.
-function releaseVersionLabel(tag) {
-  const [major, minor, patch = ''] = String(tag || '').replace(/^\D+/, '').split('.');
-  const patchDigits = patch.slice(0, patch.search(/\D|$/));
-  const isNum = (v) => v !== '' && [...v].every((c) => c >= '0' && c <= '9');
-  return isNum(major) && isNum(minor) && isNum(patchDigits) ? `v${major}.${minor}.${patchDigits}` : '';
-}
-
 export async function loadSystemVersionInfo(quiet = false, forceRefresh = false) {
   try {
     const endpoint = forceRefresh ? '/api/system/version?refresh=1' : '/api/system/version';
@@ -447,7 +416,6 @@ export async function loadSystemVersionInfo(quiet = false, forceRefresh = false)
     const badgeEl = document.getElementById('platform-version-badge');
     const repoInput = document.getElementById('platform-update-repo-input');
 
-    // Show release versions only (e.g. v3.0.1); commit hashes mean nothing to most operators.
     const installed = releaseVersionLabel(v.current_version ? `v${v.current_version}` : v.current_release_tag);
     const latest = releaseVersionLabel(v.remote_tag || v.remote_version);
     if (branchEl) branchEl.textContent = installed || 'unknown';
@@ -455,7 +423,9 @@ export async function loadSystemVersionInfo(quiet = false, forceRefresh = false)
     if (msgEl) {
       msgEl.textContent = v.has_update && latest
         ? `${latest} is available`
-        : (latest ? 'You are on the latest release' : 'Checking for releases...');
+        : !latest ? 'Checking for releases...'
+          : v.channel === 'beta' ? 'You are on the latest beta'
+            : v.current_is_beta ? `This is a beta. The latest stable release is ${latest}` : 'You are on the latest release';
     }
     renderChannelNote(v);
     if (repoInput && document.activeElement !== repoInput && v.remote_url) {
@@ -584,7 +554,7 @@ export async function checkPlatformUpdates(manual = false) {
     } else if (v.check_error) {
       toast(v.check_error, 'warning', 6500);
     } else {
-      toast(`WebDep is already on the latest GitHub Release (${v.current_release_tag || v.current_commit}).`, 'success');
+      toast(`WebDep is already on the latest GitHub Release (${releaseVersionLabel(v.current_version) || v.current_release_tag}).`, 'success');
     }
   }
 }
@@ -796,7 +766,6 @@ export async function pollReconnectionAfterUpdate(previousBoot = null, options =
 }
 
 // Bind globals for onclick inline HTML handlers
-window.loadMonitorView = loadMonitorView;
 window.loadSettingsView = loadSettingsView;
 window.renderSecurityStatusSummary = renderSecurityStatusSummary;
 window.loadAuditView = loadAuditView;

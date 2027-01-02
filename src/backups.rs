@@ -752,7 +752,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_linked_current_folder_is_swapped_through_the_link() {
         let dir = scratch("link");

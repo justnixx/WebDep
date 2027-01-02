@@ -169,13 +169,13 @@ async function loadBackupsTable(t) {
       const done = b.status === 'complete';
       const downloadable = done && (isProject ? b.format === 'archive' && appIsOnCoreServer(t.app) : true);
       const storageBadge = isOffNode
-        ? '<span class="badge badge-info">Off-Node (Core)</span>'
+        ? '<span class="badge badge-info">On the panel server</span>'
         : '<span class="badge badge-neutral">Local</span>';
       const nodeOptions = onlineNodes.length
         ? onlineNodes.map((n) =>
             `<option value="${n.id}" ${Number(n.id) === Number(t.app.node_id) ? 'selected' : ''}>${escapeHtml(nodeLabel(n))}</option>`
           ).join('')
-        : '<option value="">Current Node</option>';
+        : '<option value="">Same server</option>';
       const ref = `'${t.kind}', ${t.id}, ${b.id}`;
       const actions = canManage ? [
         isOffNode && onlineNodes.length && state.user?.isAdmin
@@ -387,7 +387,7 @@ async function restoreBackup(kind, id, backupId, isOffNode) {
     const ok = await showConfirmDialog({
       title: `Restore Backup #${backupId}`,
       message: targetNodeId
-        ? `Restore off-node backup #${backupId} onto Node #${targetNodeId}?`
+        ? `Restore the copy of backup #${backupId} to server ${targetNodeId}?`
         : `Restore backup #${backupId} on the active node?`,
       confirmText: 'Restore Backup',
       danger: true,

@@ -42,6 +42,7 @@ pub(crate) fn is_compressible_mime(mime: &str) -> bool {
         || mime.starts_with("application/javascript")
         || mime.starts_with("application/json")
         || mime.starts_with("image/svg+xml")
+        || mime.starts_with("font/ttf")
 }
 
 pub(crate) fn gzip_compress_bytes(data: &[u8]) -> Option<Bytes> {
@@ -201,6 +202,8 @@ fn get_mime(path: &str) -> &'static str {
         "image/png"
     } else if path.ends_with(".ico") {
         "image/x-icon"
+    } else if path.ends_with(".ttf") {
+        "font/ttf"
     } else {
         "application/octet-stream"
     }
@@ -336,6 +339,16 @@ fn is_spa_route_path(raw: &str) -> bool {
             | "backups"
             | "rollbacks"
             | "monitor"
+            | "history"
+            | "admin"
+            | "panel-update"
+            | "signin-rules"
+            | "deploy-defaults"
+            | "theme"
+            | "panel-database"
+            | "panel-backups"
+            | "server-health"
+            | "restart-panel"
             | "settings"
             | "audit"
             | "nodes"
@@ -361,7 +374,7 @@ pub async fn static_handler(path: &str, req_headers: &HeaderMap, query: Option<&
     };
 
     let is_html = clean_path.ends_with(".html");
-    let is_vendor = clean_path.starts_with("vendor/");
+    let is_vendor = clean_path.starts_with("vendor/") || clean_path.starts_with("fonts/");
     let has_version_query = query.map(|q| q.contains("v=")).unwrap_or(false);
 
     let cache_control = cache_control_header(is_html, is_vendor, has_version_query);
@@ -524,9 +537,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_every_sidebar_view_is_a_spa_route() {
-        // Reloading the browser on any sidebar view must serve index.html, not 404.
-        for view in ["overview", "projects", "services", "databases", "nodes", "modules", "settings", "account", "users", "requests", "admin-audit", "access", "app-settings", "games", "uptime", "ips", "moves", "limits"] {
+    fn test_every_page_is_a_spa_route() {
+        // Reloading the browser on any page must serve index.html, not 404. The old address of the
+        // settings page still works: the page sends it to Admin.
+        let html = String::from_utf8(Assets::get("index.html").expect("index.html").data.to_vec()).expect("UTF-8");
+        let mut views: Vec<&str> = html.split("<section id=\"view-").skip(1).filter_map(|s| s.split('"').next()).collect();
+        assert!(views.len() > 30 && views.contains(&"admin") && views.contains(&"panel-backups"));
+        views.push("settings");
+        for view in views {
             assert!(is_spa_route_path(view), "{view} should be a SPA route");
             assert!(is_spa_route_path(&format!("/{view}/42")), "{view}/<id> should be a SPA route");
         }

@@ -71,7 +71,6 @@ pub fn save_manifest(data_dir: &Path, manifest: &NodeStateManifest) -> Result<()
         .map_err(|e| format!("Failed serializing node manifest: {e}"))?;
     std::fs::write(&tmp, &json)
         .map_err(|e| format!("Failed writing {}: {e}", tmp.display()))?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
@@ -86,11 +85,11 @@ pub async fn enroll_with_core(
     opts: JoinOptions,
 ) -> Result<NodeStateManifest, String> {
     let core_url = normalize_core_http_url(&opts.core_url)?;
-    if core_url.starts_with("http://") && !["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|p| core_url.starts_with(p)) {
-        eprintln!(
-            "WARNING: joining over plain http. The join token, the node's credentials and every command \
-             from the Core can be read or changed on the way. Use an https:// Core address."
-        );
+    if !super::private_link::is_private_panel_url(&core_url) {
+        return Err(format!(
+            "{core_url} is not encrypted: the join token and every command could be read or changed on the way. \
+             Open the panel with its https:// address, and create the join command there."
+        ));
     }
     let (wg_private_key, wg_pubkey) = generate_wireguard_keypair();
     let name = opts
@@ -284,6 +283,7 @@ pub async fn run_node_agent(data_dir: PathBuf) {
             eprintln!("Web-Node: {}: {e}", w.deploy_dir);
         }
     }
+    crate::databases::encryption::reopen_doors(&data_dir.join("databases")).await;
     let exec_state = Arc::new(NodeExecState::new(data_dir.clone(), manifest.clone()));
     // Per-process CPU/RAM for workloads on this node needs periodic samples (demand-driven:
     // near-idle until the panel asks for usage). Without it remote apps report 0 B / 0%.
@@ -316,7 +316,9 @@ pub async fn run_node_agent(data_dir: PathBuf) {
             *exec_state.manifest.write().await = fresh;
         }
 
-        let ws = match connect_ws(&manifest.core_ws_url, Some(&manifest.node_token)).await {
+        let addresses = super::private_link::panel_addresses(&manifest).unwrap_or_else(|_| vec![manifest.core_ws_url.clone()]);
+        let address = &addresses[attempt % addresses.len()];
+        let ws = match connect_ws(address, Some(&manifest.node_token)).await {
             Ok(ws) => {
                 attempt = 0;
                 ws
@@ -326,7 +328,7 @@ pub async fn run_node_agent(data_dir: PathBuf) {
                 attempt = attempt.saturating_add(1);
                 eprintln!(
                     "Web-Node WS connect to {} failed: {} (retrying in {}s)",
-                    manifest.core_ws_url, e, wait
+                    address, e, wait
                 );
                 tokio::time::sleep(Duration::from_secs(wait)).await;
                 continue;

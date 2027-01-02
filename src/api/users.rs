@@ -18,7 +18,7 @@ use serde::Deserialize;
 use super::access::{ensure_can_grant, parse_scope_id, AppRef};
 use super::common::*;
 use crate::auth::grants::{self, PANEL_ACCOUNT_POWERS, SCOPE_GLOBAL};
-use crate::auth::hash_password;
+use crate::auth::hash_password_apart;
 
 type ApiError = (StatusCode, String);
 
@@ -211,7 +211,7 @@ pub(crate) async fn create_user_handler(
         app_grants.push((app, g.powers.clone()));
     }
 
-    let hashed = hash_password(&payload.password).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let hashed = hash_password_apart(&payload.password).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let mut tx = state.db.begin().await.map_err(db_error)?;
     let id = insert_account(
         &mut tx,
@@ -284,15 +284,19 @@ pub(crate) async fn update_user_handler(
         return Err(forbidden("Only the main admin can change another admin's account."));
     }
     if target.id == actor.id && !actor.is_admin {
-        return Err(forbidden("Use My account to change your own details."));
+        return Err(forbidden("Use My Account to change your own details."));
     }
 
     let mut changes: Vec<&str> = Vec::new();
     let mut revoke_reason: Option<&str> = None;
 
     if let Some(pwd) = payload.password.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        // Whoever sets a password can sign in with it, so it must not open more than they have.
+        if !actor.is_admin && !actor.grants.covers(&target.grants) {
+            return Err(forbidden("This user has access you don't have, so only an admin can set their password."));
+        }
         validate_password(pwd)?;
-        let hashed = hash_password(pwd).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        let hashed = hash_password_apart(pwd).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
         sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
             .bind(&hashed)
             .bind(id)
@@ -303,6 +307,7 @@ pub(crate) async fn update_user_handler(
             // The hash, not the password: `.env` keeps no plain-text password.
             crate::config::Config::sync_dotenv_admin(Some(&target.username), Some(&hashed));
         }
+        state.auth.lift_blocks_of(&[&target.username, &target.email]).await;
         changes.push("password");
         if target.id != actor.id {
             revoke_reason = Some("Password reset by an administrator");
@@ -489,6 +494,7 @@ pub(crate) async fn admin_reset_user_2fa_handler(
     .await
     .map_err(db_error)?;
 
+    state.auth.clear_failures(&format!("2fa_user:{id}"));
     state.auth.invalidate_sessions();
     state.cache.invalidate_all();
     log_audit(&state, &actor.username, "user.update", Some(&target.username), Some("Reset two-factor authentication")).await;

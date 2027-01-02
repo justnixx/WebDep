@@ -52,7 +52,6 @@ pub fn snapshot_local_files(app_dir: &Path, destination_dir: &Path) -> Result<()
 fn output_until(cmd: &mut Command, clock: Option<&DeployClock>) -> std::io::Result<std::process::Output> {
     use std::io::Read;
     let Some(clock) = clock else { return cmd.output() };
-    #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(cmd, 0);
     let mut child = cmd
         .stdin(std::process::Stdio::null())
@@ -74,7 +73,6 @@ fn output_until(cmd: &mut Command, clock: Option<&DeployClock>) -> std::io::Resu
             break status;
         }
         if let Err(why) = clock.check() {
-            #[cfg(unix)]
             if let Ok(group) = libc::pid_t::try_from(child.id()) {
                 // SAFETY: the child leads its own group and has not been waited for yet.
                 unsafe { libc::kill(-group, libc::SIGKILL) };
@@ -101,7 +99,6 @@ impl Git {
         let pub_path = key_dir.join(format!("deploy_key_{project_id}.pub"));
         if !private_key.trim().is_empty() {
             std::fs::write(&key_path, private_key).map_err(|e| e.to_string())?;
-            #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
@@ -212,6 +209,10 @@ impl Git {
         // Repository hooks and fsmonitor run programs. The panel never uses them, and a clone the
         // app could have touched must not get to run anything (see `ensure_trusted_clone`).
         cmd.args(["-c", "credential.helper=", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
+        // Never unencrypted, also not for a submodule or after a redirect.
+        // (The tests serve a repository on this computer.)
+        let http = if cfg!(test) { "protocol.http.allow=always" } else { "protocol.http.allow=never" };
+        cmd.args(["-c", http, "-c", "protocol.git.allow=never"]);
         cmd
     }
 
@@ -225,28 +226,22 @@ impl Git {
     /// writable by others and include no symlink. Otherwise it is deleted, and the next fetch
     /// clones it again from the remote. Does nothing unless the panel runs as root on Unix.
     pub fn ensure_trusted_clone(repo_dir: &Path) {
-        #[cfg(unix)]
-        {
-            // SAFETY: geteuid has no preconditions.
-            if unsafe { libc::geteuid() } != 0 {
-                return;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(repo_dir) else { return };
-            if !Self::root_owned_tree(repo_dir, &meta, false) {
-                tracing::warn!(
-                    "Git clone at {} was changed by a non-root user; removing it so it is cloned again",
-                    repo_dir.display()
-                );
-                let _ = if meta.is_dir() { std::fs::remove_dir_all(repo_dir) } else { std::fs::remove_file(repo_dir) };
-            }
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            return;
         }
-        #[cfg(not(unix))]
-        let _ = repo_dir;
+        let Ok(meta) = std::fs::symlink_metadata(repo_dir) else { return };
+        if !Self::root_owned_tree(repo_dir, &meta, false) {
+            tracing::warn!(
+                "Git clone at {} was changed by a non-root user; removing it so it is cloned again",
+                repo_dir.display()
+            );
+            let _ = if meta.is_dir() { std::fs::remove_dir_all(repo_dir) } else { std::fs::remove_file(repo_dir) };
+        }
     }
 
     /// True when `p` (already `lstat`ed as `meta`) is a root-owned entry that others cannot write
     /// and, for `repo/` itself, its `.git` tree is too. `deep` walks every entry below `p`.
-    #[cfg(unix)]
     fn root_owned_tree(p: &Path, meta: &std::fs::Metadata, deep: bool) -> bool {
         use std::os::unix::fs::MetadataExt;
         if meta.file_type().is_symlink() || meta.uid() != 0 || meta.mode() & 0o002 != 0 {
@@ -319,13 +314,18 @@ impl Git {
         // Only remote repositories: a local path or file:// URL would let a user copy another app's
         // folder (or any git repository on this server) into their own app.
         let lower = u.to_ascii_lowercase();
-        let remote_scheme = ["https://", "http://", "ssh://", "git://"].iter().any(|s| lower.starts_with(s));
+        // `http://github.com/...` is fetched over https, see `remote_url`.
+        let in_test = cfg!(test) && lower.starts_with("http://127.0.0.1:");
+        if !in_test && ((lower.starts_with("http://") && Self::extract_github_slug(u).is_none()) || lower.starts_with("git://")) {
+            return Err("This repository address is not encrypted. Use its https:// or ssh address.".to_string());
+        }
+        let remote_scheme = ["https://", "http://", "ssh://"].iter().any(|s| lower.starts_with(s));
         let scp_like = !lower.contains("://")
             && lower.split_once(':').is_some_and(|(host, path)| {
                 host.len() > 1 && !host.contains('/') && !host.contains('\\') && !path.is_empty()
             });
         if !remote_scheme && !scp_like {
-            return Err("Repository URL must be https://, http://, ssh://, git:// or user@host:path".to_string());
+            return Err("Repository URL must be https://, ssh:// or user@host:path".to_string());
         }
         Ok(())
     }
@@ -558,12 +558,12 @@ impl Git {
         list
     }
 
-    /// The repository's default branch and all its branches (default first), read over HTTP(S).
+    /// The repository's default branch and all its branches (default first), read over HTTPS.
     pub async fn remote_branches(repo_url: &str, token: Option<&str>) -> Result<(Option<String>, Vec<String>), String> {
         let url = Self::remote_url(repo_url);
         Self::validate_git_url(&url)?;
         let lower = url.to_ascii_lowercase();
-        if !lower.starts_with("https://") && !lower.starts_with("http://") {
+        if !lower.starts_with("https://") {
             return Err("Branches can only be looked up for https:// repositories".to_string());
         }
         let mut cmd = Self::git_cmd(token);
@@ -640,7 +640,6 @@ impl Git {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn a_hanging_git_command_ends_with_its_deployment() {
         let start = std::time::Instant::now();
@@ -724,14 +723,16 @@ mod tests {
     fn repository_urls_must_be_remote() {
         for ok in [
             "https://github.com/acme/app.git",
-            "http://git.example.com/acme/app",
+            "http://github.com/acme/app",
             "ssh://git@host/acme/app.git",
-            "git://host/acme/app.git",
             "git@github.com:acme/app.git",
         ] {
             assert!(Git::validate_git_url(ok).is_ok(), "{ok} should be accepted");
         }
         for bad in [
+            "http://git.example.com/acme/app",
+            "HTTP://git.example.com/acme/app",
+            "git://host/acme/app.git",
             "/var/lib/webdep/data/deployments/other-app",
             "../other-app",
             "file:///var/lib/webdep",

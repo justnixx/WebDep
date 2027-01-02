@@ -15,7 +15,7 @@ use sqlx::Row;
 
 use super::common::*;
 use super::users::{insert_account, validate_display_name, validate_email, validate_username, NewAccount, MIN_PASSWORD_LEN};
-use crate::auth::hash_password;
+use crate::auth::hash_password_apart;
 
 type ApiError = (StatusCode, String);
 
@@ -124,6 +124,49 @@ async fn allowed_email_domains(state: &AppState) -> Vec<String> {
         .collect()
 }
 
+#[derive(Deserialize)]
+pub(crate) struct BlocksQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    page: i64,
+}
+
+/// Blocked addresses (Admin › Sign-in Rules).
+pub(crate) async fn login_blocks_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<BlocksQuery>,
+) -> Result<Json<crate::auth::blocks::LoginBlocks>, ApiError> {
+    verify_admin(&state, &headers).await?;
+    Ok(Json(state.auth.login_blocks(&q.q, &q.kind, q.page).await.map_err(db_error)?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct UnblockPayload {
+    #[serde(default)]
+    addresses: Vec<String>,
+    #[serde(default)]
+    all: bool,
+}
+
+pub(crate) async fn unblock_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(p): Json<UnblockPayload>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let actor = verify_admin(&state, &headers).await?;
+    if !p.all && (p.addresses.is_empty() || p.addresses.len() > 200) {
+        return Err((StatusCode::BAD_REQUEST, "Choose 1 to 200 addresses.".into()));
+    }
+    let count = state.auth.unblock((!p.all).then_some(p.addresses.as_slice())).await.map_err(db_error)?;
+    let detail = if p.all { "Unblocked every address".to_string() } else { format!("Unblocked {}", p.addresses.join(", ").chars().take(500).collect::<String>()) };
+    log_audit(&state, &actor.username, "auth.unblock", None, Some(&detail)).await;
+    Ok(Json(serde_json::json!({ "ok": true, "count": count })))
+}
+
 pub(crate) async fn registration_status_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "enabled": registration_enabled(&state).await }))
 }
@@ -200,7 +243,7 @@ pub(crate) async fn register_handler(
         return Ok(Json(serde_json::json!({ "ok": true, "message": REGISTER_ACK })));
     }
 
-    let hash = hash_password(&payload.password).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let hash = hash_password_apart(&payload.password).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let inserted = sqlx::query(
         "INSERT INTO registration_requests(email, username, display_name, password_hash, ip, created_at)
          VALUES($1, $2, $3, $4, $5, $6)",
@@ -219,7 +262,7 @@ pub(crate) async fn register_handler(
             crate::maintenance::notify(
                 &state.db,
                 "account.request",
-                format!("WebDep: {username} ({email}) asked for an account. Review it in Admin Panel > Requests."),
+                format!("WebDep: {username} ({email}) asked for an account. Review it in Admin > Requests."),
             )
             .await;
         }
@@ -242,10 +285,13 @@ pub(crate) async fn request_status_for_login(state: &AppState, login: &str, pass
     .fetch_all(&state.db)
     .await
     .ok()?;
-    rows.into_iter().find_map(|r| {
+    for r in rows {
         let hash: String = r.try_get(1).ok()?;
-        crate::auth::verify_password(password, &hash).then(|| r.try_get::<String, _>(0).ok()).flatten()
-    })
+        if crate::auth::verify_password_apart(password, Some(&hash)).await {
+            return r.try_get::<String, _>(0).ok();
+        }
+    }
+    None
 }
 
 #[derive(Serialize)]
@@ -484,9 +530,9 @@ pub(crate) async fn reset_password_handler(
     .await
     .map_err(db_error)?;
     let user_id = user_id.ok_or_else(invalid)?;
-    let hash = hash_password(&p.password).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let username: String = sqlx::query_scalar(
-        "UPDATE users SET password_hash = $1, must_change_password = FALSE WHERE id = $2 RETURNING username",
+    let hash = hash_password_apart(&p.password).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let (username, email): (String, String) = sqlx::query_as(
+        "UPDATE users SET password_hash = $1, must_change_password = FALSE WHERE id = $2 RETURNING username, COALESCE(email, '')",
     )
     .bind(hash)
     .bind(user_id)
@@ -494,6 +540,7 @@ pub(crate) async fn reset_password_handler(
     .await
     .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
+    state.auth.lift_blocks_of(&[&username, &email]).await;
     state.auth.revoke_all_user_sessions(user_id, "Password reset with a reset link").await;
     log_audit(&state, &username, "user.password_reset", Some(&username), Some("Set a new password with a reset link")).await;
     Ok(Json(serde_json::json!({ "ok": true, "username": username })))
@@ -507,7 +554,9 @@ pub(crate) async fn my_sessions_handler(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let user = require_current_user(&state, &headers).await?;
-    let current = extract_session_id(&headers).map(|s| crate::auth::manager::session_ref(&s));
+    let current = extract_session_id(&headers)
+        // The list is made from the stored keys, so this one has to be too.
+        .map(|s| crate::auth::manager::session_ref(&crate::auth::manager::session_key(&s)));
     let list = state.auth.list_user_sessions(user.id).await;
     Ok(Json(serde_json::json!({ "sessions": list, "current": current })))
 }
@@ -707,6 +756,197 @@ mod tests {
         assert_eq!(st, StatusCode::BAD_REQUEST);
     }
 
+    /// Accounts made by hand, with two-factor required: first the own password, then the
+    /// authenticator, then the panel.
+    #[tokio::test]
+    async fn first_sign_in_with_a_temporary_password_and_required_two_factor() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+
+        for (policy, role) in [("admins", "admin"), ("everyone", "admin"), ("everyone", "user")] {
+            let name = format!("first-{policy}-{role}");
+            let (st, u) = call(&router, Method::POST, "/api/users", admin_s,
+                json!({"username": name, "email": format!("{name}@x.io"), "password": "TempPass123", "mustChangePassword": true, "role": role})).await;
+            assert_eq!(st, StatusCode::OK, "{u}");
+            let uid = u["id"].as_i64().unwrap();
+            crate::auth::policy::set_for_test(policy);
+            let (st, login) = call(&router, Method::POST, "/api/auth/login", None, json!({"username": name, "password": "TempPass123"})).await;
+            assert_eq!((st, &login["twoFactorRequired"]), (StatusCode::OK, &json!(true)));
+            let sess = state.auth.create_session(uid).await.unwrap();
+            let s = Some((sess.id.as_str(), sess.csrf_token.as_str()));
+
+            let (_, body) = call(&router, Method::GET, "/api/projects", s, json!({})).await;
+            assert_eq!(body["code"], "password_change_required");
+            let (st, _) = call(&router, Method::POST, "/api/auth/2fa/setup", s, json!({"password": "TempPass123"})).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "the password comes first");
+            let (st, body) = call(&router, Method::POST, "/api/auth/password", s, json!({"current": "TempPass123", "next": "OwnPass12345"})).await;
+            assert_eq!(st, StatusCode::OK, "{policy} {role}: {body}");
+
+            let (_, body) = call(&router, Method::GET, "/api/projects", s, json!({})).await;
+            assert_eq!(body["code"], "two_factor_required");
+            let (st, setup) = call(&router, Method::POST, "/api/auth/2fa/setup", s, json!({"password": "OwnPass12345"})).await;
+            assert_eq!(st, StatusCode::OK);
+            assert!(setup["secret"].as_str().is_some_and(|x| x.len() >= 16));
+            sqlx::query("UPDATE users SET totp_enabled = TRUE WHERE id = $1").bind(uid).execute(&state.db).await.unwrap();
+            state.auth.invalidate_sessions();
+            let (st, _) = call(&router, Method::GET, "/api/projects", s, json!({})).await;
+            assert_eq!(st, StatusCode::OK);
+            crate::auth::policy::set_for_test("off");
+        }
+    }
+
+    /// Wrong passwords block the address, and an admin can lift the block.
+    #[tokio::test]
+    async fn wrong_passwords_block_the_address_until_an_admin_lifts_it() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        for name in ["blockme", "helper"] {
+            call(&router, Method::POST, "/api/users", admin_s, json!({"username": name, "email": format!("{name}@x.io"), "password": "RightPass123", "mustChangePassword": false})).await;
+        }
+        let login = |u: &str, p: &str| call(&router, Method::POST, "/api/auth/login", None, json!({"username": u, "password": p}));
+        for i in 0..5 {
+            // Signing in to an own account in between wins no tries back.
+            assert_eq!(login("helper", "RightPass123").await.0, StatusCode::OK);
+            let want = if i < 4 { StatusCode::UNAUTHORIZED } else { StatusCode::TOO_MANY_REQUESTS };
+            assert_eq!(login("blockme", "WrongPass123").await.0, want, "try {i}");
+        }
+        let (st, body) = login("blockme", "RightPass123").await;
+        assert_eq!(st, StatusCode::TOO_MANY_REQUESTS, "{body}");
+        let helper = sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE username = 'helper'").fetch_one(&state.db).await.unwrap();
+        let helper = state.auth.create_session(helper).await.unwrap();
+        let helper_s = Some((helper.id.as_str(), helper.csrf_token.as_str()));
+        assert_eq!(call(&router, Method::GET, "/api/login-blocks", helper_s, json!({})).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&router, Method::POST, "/api/login-blocks/unblock", helper_s, json!({"all": true})).await.0, StatusCode::FORBIDDEN);
+        // Requests without a connection, as here, come from "unknown".
+        let (_, list) = call(&router, Method::GET, "/api/login-blocks", admin_s, json!({})).await;
+        let first = &list["items"][0];
+        assert_eq!((&first["address"], &first["level"], &first["name"]), (&json!("unknown"), &json!(1), &json!("blockme")));
+        assert_eq!(call(&router, Method::POST, "/api/login-blocks/unblock", admin_s, json!({"addresses": ["unknown"]})).await.0, StatusCode::OK);
+        assert_eq!(login("blockme", "RightPass123").await.0, StatusCode::OK);
+        // Blocked completely: nothing answers any more, except for people who are signed in.
+        while !state.auth.note_refused("203.0.113.5").await {}
+        sqlx::query("UPDATE login_blocks SET address = 'unknown'").execute(&state.db).await.unwrap();
+        state.auth.load_gate().await;
+        for path in ["/", "/api/theme", "/api/auth/me"] {
+            assert_eq!(call(&router, Method::GET, path, None, json!({})).await.0, StatusCode::FORBIDDEN, "{path}");
+        }
+        assert_eq!(login("blockme", "RightPass123").await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&router, Method::GET, "/api/projects", helper_s, json!({})).await.0, StatusCode::OK);
+        assert_eq!(call(&router, Method::POST, "/api/login-blocks/unblock", admin_s, json!({"all": true})).await.0, StatusCode::OK);
+        assert_eq!(login("blockme", "RightPass123").await.0, StatusCode::OK);
+        let ip: String = sqlx::query_scalar("SELECT ip FROM audit WHERE action = 'auth.login' AND target = 'blockme' LIMIT 1").fetch_one(&state.db).await.unwrap();
+        assert_eq!(ip, "unknown", "the audit log has the visitor's address");
+        assert_eq!(login(&"a".repeat(5000), "x").await.0, StatusCode::BAD_REQUEST);
+    }
+
+    /// Setting a password is a way to sign in as that person.
+    #[tokio::test]
+    async fn a_password_is_only_set_for_someone_without_more_access() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        let (_, app) = call(&router, Method::POST, "/api/projects", admin_s, json!({"name": "Vault", "slug": "takeover-vault", "repo_url": ""})).await;
+        let app_id = app["project"]["id"].as_i64().or(app["id"].as_i64()).unwrap();
+        let mut ids = Vec::new();
+        for (name, panel, powers) in [("ed", vec!["users_edit"], vec!["logs"]), ("same", vec![], vec!["logs"]), ("more", vec![], vec!["logs", "env"]), ("panel", vec!["users_create"], vec![])] {
+            let grants = if powers.is_empty() { json!([]) } else { json!([{"scope": "project", "id": app_id, "powers": powers}]) };
+            let (st, u) = call(&router, Method::POST, "/api/users", admin_s, json!({
+                "username": format!("takeover-{name}"), "email": format!("takeover-{name}@x.io"), "password": "FirstPass123",
+                "mustChangePassword": false, "panelPowers": panel, "grants": grants})).await;
+            assert_eq!(st, StatusCode::OK, "{u}");
+            ids.push(u["id"].as_i64().unwrap());
+        }
+        let ed = state.auth.create_session(ids[0]).await.unwrap();
+        let ed_s = Some((ed.id.as_str(), ed.csrf_token.as_str()));
+        for (id, by, want) in [(ids[1], ed_s, StatusCode::OK), (ids[2], ed_s, StatusCode::FORBIDDEN), (ids[3], ed_s, StatusCode::FORBIDDEN), (ids[2], admin_s, StatusCode::OK)] {
+            let (st, body) = call(&router, Method::PUT, &format!("/api/users/{id}"), by, json!({"password": "SecondPass123"})).await;
+            assert_eq!(st, want, "{body}");
+        }
+        // Editing anything else is still fine.
+        let (st, _) = call(&router, Method::PUT, &format!("/api/users/{}", ids[2]), ed_s, json!({"displayName": "More"})).await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn panel_backups_are_deleted_by_admins_and_kept_by_number() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        let (_, u) = call(&router, Method::POST, "/api/users", admin_s,
+            json!({"username": "reader", "email": "reader@x.io", "password": "ReaderPass12", "mustChangePassword": false})).await;
+        let user = state.auth.create_session(u["id"].as_i64().unwrap()).await.unwrap();
+        let user_s = Some((user.id.as_str(), user.csrf_token.as_str()));
+
+        let dir = crate::maintenance::backup_dir(state.cluster.data_dir());
+        std::fs::create_dir_all(&dir).unwrap();
+        // Names of its own: other tests may use the same folder.
+        let (gone, kept) = (dir.join("manual-4102444800.dump"), dir.join("manual-4102444801.dump"));
+        let foreign = dir.join("notes-4102444800.txt");
+        for file in [&gone, &kept, &foreign] {
+            std::fs::write(file, "x").unwrap();
+        }
+
+        let url = "/api/system/backups/manual-4102444800.dump";
+        let (st, _) = call(&router, Method::DELETE, url, user_s, json!({})).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert!(gone.exists());
+        let (st, _) = call(&router, Method::DELETE, url, admin_s, json!({})).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(!gone.exists() && kept.exists(), "only the chosen one");
+        let (st, _) = call(&router, Method::DELETE, url, admin_s, json!({})).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        for name in ["notes-4102444800.txt", "..%2Fmanual-4102444801.dump"] {
+            let (st, _) = call(&router, Method::DELETE, &format!("/api/system/backups/{name}"), admin_s, json!({})).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{name}");
+        }
+        assert!(kept.exists() && foreign.exists());
+        let _ = std::fs::remove_file(kept);
+        let _ = std::fs::remove_file(foreign);
+
+        // How many are kept: shown with the list, changed in the settings.
+        let (_, list) = call(&router, Method::GET, "/api/system/backups", admin_s, json!({})).await;
+        assert_eq!((&list["keepDaily"], &list["keepManual"]), (&json!(7), &json!(20)));
+        let (st, _) = call(&router, Method::PUT, "/api/settings", admin_s, json!({"db_backup_keep": "3", "db_manual_backup_keep": "5"})).await;
+        assert_eq!(st, StatusCode::OK);
+        let (_, list) = call(&router, Method::GET, "/api/system/backups", admin_s, json!({})).await;
+        assert_eq!((&list["keepDaily"], &list["keepManual"]), (&json!(3), &json!(5)));
+        let (st, _) = call(&router, Method::PUT, "/api/settings", admin_s, json!({"db_manual_backup_keep": "0"})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_new_password_lifts_the_pause_after_wrong_ones() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        let (_, u) = call(&router, Method::POST, "/api/users", admin_s,
+            json!({"username": "pausedone", "email": "pausedone@x.io", "password": "OldPass1234", "mustChangePassword": false})).await;
+        let uid = u["id"].as_i64().unwrap();
+        let login = |who: &'static str, pw: &'static str| call(&router, Method::POST, "/api/auth/login", None, json!({"username": who, "password": pw}));
+
+        for _ in 0..5 {
+            login("PausedOne", "wrong-pass").await;
+        }
+        assert_eq!(login("pausedone", "OldPass1234").await.0, StatusCode::TOO_MANY_REQUESTS);
+        call(&router, Method::PUT, &format!("/api/users/{uid}"), admin_s, json!({"password": "ByAdmin1234"})).await;
+        assert_eq!(login("pausedone", "ByAdmin1234").await.0, StatusCode::OK);
+
+        for _ in 0..5 {
+            login("pausedone@x.io", "wrong-pass").await;
+        }
+        assert_eq!(login("pausedone@x.io", "ByAdmin1234").await.0, StatusCode::TOO_MANY_REQUESTS);
+        let (_, link) = call(&router, Method::POST, &format!("/api/users/{uid}/reset-link"), admin_s, json!({})).await;
+        call(&router, Method::POST, "/api/auth/reset", None, json!({"token": link["token"], "password": "ByLink12345"})).await;
+        assert_eq!(login("pausedone@x.io", "ByLink12345").await.0, StatusCode::OK);
+    }
+
     #[tokio::test]
     async fn registration_approval_and_delegated_access() {
         let state = crate::api::common::tests_state_helper().await;
@@ -775,6 +1015,11 @@ mod tests {
         assert!(!priya.has_project_power(shop_id, &["env"]));
         assert!(!priya.can_access_project(blog_id));
 
+        let (st, _) = call(&router, Method::GET, "/api/panel/logs", lead_s, json!({})).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "the panel's log is for people who manage the system");
+        let (st, _) = call(&router, Method::GET, "/api/panel/logs", admin_s, json!({})).await;
+        assert_eq!(st, StatusCode::OK);
+
         // Temporary passwords block everything but the password change.
         let (_, temp) = call(&router, Method::POST, "/api/users", admin_s, json!({"username": "newbie", "password": "TempPass123"})).await;
         let temp_sess = state.auth.create_session(temp["id"].as_i64().unwrap()).await.unwrap();
@@ -786,6 +1031,21 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         let (st, _) = call(&router, Method::GET, "/api/projects", temp_s, json!({})).await;
         assert_eq!(st, StatusCode::OK);
+    }
+
+    /// "This device" in My Account: the current session is one of the listed ones.
+    #[tokio::test]
+    async fn own_sessions_mark_the_current_one() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let here = state.auth.create_session(1).await.unwrap();
+        let other = state.auth.create_session(1).await.unwrap();
+        let (st, body) = call(&router, Method::GET, "/api/auth/sessions", Some((here.id.as_str(), here.csrf_token.as_str())), json!({})).await;
+        assert_eq!(st, StatusCode::OK);
+        let marked: Vec<_> = body["sessions"].as_array().unwrap().iter().filter(|s| s["ref"] == body["current"]).collect();
+        assert_eq!(marked.len(), 1, "{body}");
+        let other_ref = crate::auth::manager::session_ref(&crate::auth::manager::session_key(&other.id));
+        assert_ne!(body["current"], json!(other_ref));
     }
 
     #[tokio::test]

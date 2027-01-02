@@ -24,6 +24,15 @@ pub(crate) struct ProjectResponse {
     pub(crate) disk_formatted: String,
 }
 
+/// A new app, and why its domain does not work yet when Caddy did not take the config.
+#[derive(serde::Serialize)]
+pub(crate) struct CreatedProject {
+    #[serde(flatten)]
+    pub(crate) project: Project,
+    #[serde(rename = "caddyError", skip_serializing_if = "Option::is_none")]
+    pub(crate) caddy_error: Option<String>,
+}
+
 fn enrich_project_status(p: &mut Project) {
     let pid_alive = p.app_pid.map(crate::runtime::process::is_pid_alive).unwrap_or(false);
     if pid_alive {
@@ -177,7 +186,7 @@ pub(crate) async fn create_project_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(mut p): Json<Project>,
-) -> Result<Json<Project>, (StatusCode, String)> {
+) -> Result<Json<CreatedProject>, (StatusCode, String)> {
     let is_service = p.project_kind == "service";
     let actor = require_current_user(&state, &headers).await?;
     let kind = if is_service { "service" } else { "website" };
@@ -211,7 +220,6 @@ pub(crate) async fn create_project_handler(
     if p.deploy_dir.trim().is_empty()
         || p.deploy_dir.starts_with("./")
         || p.deploy_dir.starts_with(".\\")
-        || (cfg!(windows) && p.deploy_dir.starts_with("/var/www/") && !std::path::Path::new(&p.deploy_dir).exists())
     {
         let rel = if p.deploy_dir.starts_with("./") || p.deploy_dir.starts_with(".\\") {
             p.deploy_dir.trim_start_matches("./").trim_start_matches(".\\").to_string()
@@ -311,6 +319,7 @@ pub(crate) async fn create_project_handler(
         .map_err(|e| crate::api::common::internal_err(&e))?
         .ok_or((StatusCode::NOT_FOUND, "Project not found".into()))?;
 
+    let mut caddy = Ok(());
     if let Some(node_id) = resolve_remote_node(&state, created.node_id).await? {
         state.cluster.broadcast_peer_sync().await;
         let ctx = state.cluster.build_remote_context(&state.projects, created.id).await;
@@ -324,15 +333,14 @@ pub(crate) async fn create_project_handler(
             )
             .await?;
         if !is_service || !created.domains.is_empty() {
-            state.cluster.sync_remote_caddy(&state.projects, node_id).await;
+            caddy = state.cluster.sync_remote_caddy(&state.projects, node_id).await;
         }
     } else {
         let _ = state.runtime.ensure_container(&created).await;
 
         if !is_service || !created.domains.is_empty() {
             if let Ok(all) = state.projects.list().await {
-                let _ = state.caddy.write_config(&created, &all);
-                let _ = state.caddy.reload();
+                caddy = state.caddy.write_config(&created, &all).map_err(|e| e.to_string()).and_then(|_| state.caddy.reload());
             }
         }
         if let Some(port) = created.port {
@@ -341,7 +349,24 @@ pub(crate) async fn create_project_handler(
     }
     state.cache.invalidate_all();
 
-    Ok(Json(created))
+    // The app exists either way. Without a domain nobody is waiting for the web server.
+    let caddy_error = caddy.err().map(|e| short_caddy_error(&e)).filter(|_| !created.domains.is_empty());
+    if let Some(e) = &caddy_error {
+        tracing::warn!("The domain of new app '{}' does not work yet, Caddy did not take its config: {e}", created.name);
+    }
+    Ok(Json(CreatedProject { project: created, caddy_error }))
+}
+
+/// What Caddy says is wrong, without the log lines it writes before that.
+fn short_caddy_error(output: &str) -> String {
+    let line = output
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| l.contains("Error:"))
+        .or_else(|| output.lines().rev().map(str::trim).find(|l| !l.is_empty()))
+        .unwrap_or("unknown error");
+    line.trim_start_matches("Error:").trim().chars().take(300).collect()
 }
 
 /// `true` for a host a site address can safely use: a hostname (optionally `*.` wildcard), an IPv4
@@ -553,7 +578,7 @@ pub(crate) async fn propagate_project_change(
                 )
                 .await;
             if updated.project_kind != "service" || !updated.domains.is_empty() {
-                state.cluster.sync_remote_caddy(&state.projects, node_id).await;
+                let _ = state.cluster.sync_remote_caddy(&state.projects, node_id).await;
             }
         }
     } else {
@@ -745,7 +770,7 @@ async fn reinstall_dependencies(state: &AppState, p: &crate::projects::Project) 
             Ok(_) => Ok(()),
             // Older Web-Node: start as before, without reinstalling.
             Err((StatusCode::CONFLICT, msg)) if msg.contains("project.install") => {
-                state.logs.add(Some(p.id), None, "build", "warn", "This Web-Node runs an older WebDep, so dependencies were not reinstalled. Update it with Update Fleet.");
+                state.logs.add(Some(p.id), None, "build", "warn", "This server runs an older WebDep, so dependencies were not reinstalled. Update it in Admin > Servers.");
                 Ok(())
             }
             Err(_) => Err((StatusCode::BAD_REQUEST, FAILED.to_string())),
@@ -966,7 +991,7 @@ pub(crate) async fn toggle_maintenance_handler(
         .bind(p.id)
         .execute(&state.db)
         .await;
-        state.cluster.sync_remote_caddy(&state.projects, node_id).await;
+        let _ = state.cluster.sync_remote_caddy(&state.projects, node_id).await;
         log_audit_project(
             &state,
             Some(p.id),
@@ -1096,6 +1121,14 @@ import /etc/passwd", "a b.com", "*", "{env.X}", "a.com;b.com", "[zzz]",
 #[cfg(test)]
 mod update_tests {
     use super::*;
+
+    #[test]
+    fn a_caddy_error_is_told_in_one_line() {
+        let log = "{\"level\":\"info\",\"msg\":\"using config\"}\nError: adapting config using caddyfile: Caddyfile:3: unrecognized directive: foo\n";
+        assert_eq!(short_caddy_error(log), "adapting config using caddyfile: Caddyfile:3: unrecognized directive: foo");
+        assert_eq!(short_caddy_error("The server of this app is not connected"), "The server of this app is not connected");
+        assert_eq!(short_caddy_error(""), "unknown error");
+    }
 
     #[test]
     fn a_save_changes_only_what_it_sends() {

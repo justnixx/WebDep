@@ -45,31 +45,8 @@ fn infer_core_urls(headers: &HeaderMap, state: &AppState) -> (String, String) {
 }
 
 fn extract_remote_ip(req: &Request) -> String {
-    if let Some(xff) = req
-        .headers()
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-    {
-        if let Some(first) = xff.split(',').next().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            return first.to_string();
-        }
-    }
-    if let Some(real_ip) = req
-        .headers()
-        .get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-    {
-        return real_ip.to_string();
-    }
-    if let Some(info) = req
-        .extensions()
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-    {
-        return info.0.ip().to_string();
-    }
-    "127.0.0.1".to_string()
+    // Worked out in `security_middleware`, which believes only a proxy on this machine.
+    client_ip(req.headers())
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
@@ -278,27 +255,13 @@ pub(crate) async fn cluster_panel_info_handler(
     let _admin = verify_admin(&state, &headers).await?;
     let (request_url, _) = infer_core_urls(&headers, &state);
     let (_, req_host, port) = extract_host_and_port(&headers);
-    let proto = if is_https_request(&headers, state.auth.force_secure_cookies) {
-        "https"
-    } else {
-        "http"
-    };
-
     let lan_ip = detect_lan_ip().unwrap_or_default();
     let mut public_ip = detect_public_ip_cached().await.unwrap_or_default();
     if public_ip.is_empty() && !is_loopback_host(&req_host) {
         public_ip = req_host.clone();
     }
-
-    let suggested_panel_url = if !is_loopback_host(&req_host) {
-        request_url.clone()
-    } else if !public_ip.is_empty() {
-        format!("{proto}://{public_ip}:{port}")
-    } else if !lan_ip.is_empty() {
-        format!("{proto}://{lan_ip}:{port}")
-    } else {
-        request_url.clone()
-    };
+    // Other servers join only over https, so without it there is no address to suggest.
+    let suggested_panel_url = if request_url.starts_with("https://") { request_url.clone() } else { String::new() };
 
     let (repo_slug, _) = state.updater.get_repo_and_token().await;
 
@@ -326,6 +289,12 @@ pub(crate) async fn create_enroll_token_handler(
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
         .map(|s| s.to_string())
         .unwrap_or(inferred_http_url);
+    if !crate::cluster::private_link::is_private_panel_url(&core_http_url) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("{core_http_url} is not encrypted: the new server's key and every command could be read on the way. Use the panel's https:// address."),
+        ));
+    }
 
     if input.repo_slug.as_deref().map(|s| s.trim()).unwrap_or("").is_empty() {
         let (slug, _) = state.updater.get_repo_and_token().await;
@@ -821,6 +790,10 @@ pub(crate) async fn node_ws_handler(
                                 message,
                                 ..
                             } => {
+                                if let Some(run) = channel.strip_prefix(crate::cluster::progress::CHANNEL) {
+                                    super::module_log::line(run, node_id, &message);
+                                    continue;
+                                }
                                 // A node may only write logs for its own apps (or node-level ones).
                                 let key = (project_id, deployment_id);
                                 let owned = match log_owner_cache.get(&key) {
@@ -911,11 +884,7 @@ fn build_node_modules_view(
         }
     }
     let pm = if node.capabilities.package_manager.trim().is_empty() {
-        if node.capabilities.os == "windows" {
-            "manual".to_string()
-        } else {
-            "apt-get".to_string()
-        }
+        "apt-get".to_string()
     } else {
         node.capabilities.package_manager.clone()
     };
@@ -928,7 +897,7 @@ fn build_node_modules_view(
             let releases = module_releases::releases_for(&watch.releases, &m.id, &m.version);
             let mut v = serde_json::to_value(m).unwrap_or_default();
             if m.installed {
-                let newer = module_releases::newer_release(&m.version, releases).map(|r| r.version.as_str());
+                let newer = module_releases::newer_release(&module_releases::installed_version(&m.id, &m.version), releases).map(|r| r.version.as_str());
                 v["newRelease"] = serde_json::json!(newer.unwrap_or(""));
             }
             v["latestRelease"] = serde_json::json!(module_releases::recommended(releases).map(|r| r.version.as_str()).unwrap_or(""));
@@ -1168,8 +1137,36 @@ impl ModuleAction {
     }
 }
 
-/// Runs a module install/uninstall on one node (locally or over RPC), stores the refreshed
-/// capabilities, writes the audit line and returns the node's updated module view.
+/// `Install Python 3.15.3`, for the list of logs.
+fn module_run_title(action: ModuleAction, catalog: &[crate::cluster::modules::ModuleCatalogEntry], target_ids: &[String]) -> String {
+    let verb = match action {
+        ModuleAction::Install | ModuleAction::Version(VersionAction::Install) => "Install",
+        ModuleAction::Uninstall | ModuleAction::Version(VersionAction::Remove) => "Remove",
+        ModuleAction::Update => "Update",
+        ModuleAction::Version(VersionAction::Use) => "Use",
+    };
+    let names: Vec<String> = target_ids
+        .iter()
+        .map(|target| {
+            let (id, version) = target.split_once('@').unwrap_or((target, ""));
+            let name = match catalog.iter().find(|c| c.id == id) {
+                Some(c) if c.category == "custom" => c.name.as_str(),
+                Some(c) if c.category == "database" => c.name.trim_end_matches(" database engine"),
+                Some(c) => c.name.split(' ').next().unwrap_or(id),
+                None => id,
+            };
+            match version {
+                "" => name.to_string(),
+                crate::cluster::module_versions::SYSTEM => format!("{name} (system packages)"),
+                crate::cluster::module_versions::MANUAL => format!("{name} (installed by hand)"),
+                v => format!("{name} {v}"),
+            }
+        })
+        .collect();
+    format!("{verb} {}", names.join(", "))
+}
+
+/// Runs a module action and keeps its output as a log.
 async fn apply_modules_action(
     state: &AppState,
     actor_username: &str,
@@ -1178,12 +1175,40 @@ async fn apply_modules_action(
     target_ids: &[String],
     action: ModuleAction,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
+    let data_dir = state.cluster.data_dir();
+    let log = super::module_log::start(data_dir, node.id, &node.name, module_run_title(action, catalog, target_ids), target_ids, actor_username);
+    let res = run_modules_action(state, actor_username, node, catalog, target_ids, action, log.clone()).await;
+    if let Some(log) = log {
+        match &res {
+            Ok(v) => {
+                let results: Vec<crate::cluster::modules::ModuleInstallResult> = serde_json::from_value(v["results"].clone()).unwrap_or_default();
+                super::module_log::finish(data_dir, &log, Ok(&results));
+            }
+            Err((_, e)) => super::module_log::finish(data_dir, &log, Err(e)),
+        }
+    }
+    res
+}
+
+/// Runs a module install/uninstall on one node (locally or over RPC), stores the refreshed
+/// capabilities, writes the audit line and returns the node's updated module view.
+async fn run_modules_action(
+    state: &AppState,
+    actor_username: &str,
+    node: &ClusterNode,
+    catalog: &[crate::cluster::modules::ModuleCatalogEntry],
+    target_ids: &[String],
+    action: ModuleAction,
+    log: Option<String>,
+) -> Result<serde_json::Value, (StatusCode, String)> {
     let custom = load_custom_modules(state).await;
     let (results, updated_caps) = if node.is_local {
         let ids_c = target_ids.to_vec();
         let p2p_port = node.capabilities.p2p_port;
+        let node_id = node.id;
+        let listener = log.map(|log| std::sync::Arc::new(move |line: &str| super::module_log::line(&log, node_id, line)) as crate::cluster::progress::Listener);
         tokio::task::spawn_blocking(move || {
-            let results = action.run_local(&ids_c, &custom);
+            let results = crate::cluster::progress::listen(listener, || action.run_local(&ids_c, &custom));
             let mut caps = crate::cluster::mesh::detect_capabilities_with_p2p(p2p_port);
             crate::cluster::modules::merge_custom_statuses(&mut caps.modules, &custom);
             (results, caps)
@@ -1196,8 +1221,9 @@ async fn apply_modules_action(
             .call_node(
                 node.id,
                 action.rpc_method(),
-                serde_json::json!({ "moduleIds": target_ids, "customModules": custom }),
-                std::time::Duration::from_secs(600),
+                serde_json::json!({ "moduleIds": target_ids, "customModules": custom, "logId": log }),
+                // Compiling a version on a small server can take most of an hour.
+                std::time::Duration::from_secs(if matches!(action, ModuleAction::Version(VersionAction::Install)) { 3600 } else { 600 }),
             )
             .await
             .map_err(|(code, msg)| {
@@ -1347,22 +1373,25 @@ pub(crate) async fn refresh_node_modules_handler(
     headers: HeaderMap,
     AxPath(node_id): AxPath<i64>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let _user = require_current_user(&state, &headers).await?;
+    let user = require_current_user(&state, &headers).await?;
     let mut node = state
         .cluster
         .get_node(node_id)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
         .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Node #{node_id} not found")))?;
-    let caps = refresh_single_node_caps(&state, &node, true).await?;
-    node.capabilities = caps;
-    super::module_watch::after_rescan(&state, node_id).await;
-    let watch = super::module_watch::load(&state).await;
-    let catalog = full_module_catalog(&state).await;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "node": build_node_modules_view(&node, &catalog, &watch),
-    })))
+    super::long_task::run(user.id, async move {
+        let caps = refresh_single_node_caps(&state, &node, true).await?;
+        node.capabilities = caps;
+        super::module_watch::after_rescan(&state, node_id).await;
+        let watch = super::module_watch::load(&state).await;
+        let catalog = full_module_catalog(&state).await;
+        Ok(serde_json::json!({
+            "ok": true,
+            "node": build_node_modules_view(&node, &catalog, &watch),
+        }))
+    })
+    .await
 }
 
 /// Loads a node for a module action, refusing remote nodes that are not online.
@@ -1391,10 +1420,10 @@ pub(crate) async fn install_node_modules_handler(
     let actor = verify_admin(&state, &headers).await?;
     let node = reachable_node(&state, node_id).await?;
     let catalog = full_module_catalog(&state).await;
-    let res =
-        run_install_on_single_node(&state, &actor.username, &node, &catalog, &input.module_ids)
-            .await?;
-    Ok(Json(res))
+    super::long_task::run(actor.id, async move {
+        run_install_on_single_node(&state, &actor.username, &node, &catalog, &input.module_ids).await
+    })
+    .await
 }
 
 async fn run_uninstall_on_single_node(
@@ -1425,10 +1454,10 @@ pub(crate) async fn uninstall_node_modules_handler(
     let actor = verify_admin(&state, &headers).await?;
     let node = reachable_node(&state, node_id).await?;
     let catalog = full_module_catalog(&state).await;
-    let res =
-        run_uninstall_on_single_node(&state, &actor.username, &node, &catalog, &input.module_ids)
-            .await?;
-    Ok(Json(res))
+    super::long_task::run(actor.id, async move {
+        run_uninstall_on_single_node(&state, &actor.username, &node, &catalog, &input.module_ids).await
+    })
+    .await
 }
 
 pub(crate) async fn update_node_modules_handler(
@@ -1449,8 +1478,10 @@ pub(crate) async fn update_node_modules_handler(
     if target_ids.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "No moduleIds specified for update".to_string()));
     }
-    let res = apply_modules_action(&state, &actor.username, &node, &catalog, &target_ids, ModuleAction::Update).await?;
-    Ok(Json(res))
+    super::long_task::run(actor.id, async move {
+        apply_modules_action(&state, &actor.username, &node, &catalog, &target_ids, ModuleAction::Update).await
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1481,17 +1512,17 @@ pub(crate) async fn module_version_handler(
     if crate::cluster::module_versions::parse_target(&target).is_none() {
         return Err((StatusCode::BAD_REQUEST, "Unknown module or version".into()));
     }
-    if action == VersionAction::Install {
-        let watch = super::module_watch::load(&state).await;
-        let known = watch.releases.get(input.module_id.trim()).is_some_and(|l| l.iter().any(|r| r.version == input.version.trim()));
-        if !known {
-            return Err((StatusCode::BAD_REQUEST, "This version is not in the list of current releases. Rescan and try again.".into()));
-        }
+    // Older versions are not in the list of current releases. The server looks up the official
+    // download and its checksum, so one that does not exist ends with a clear message there.
+    if action == VersionAction::Install && !crate::cluster::module_releases::is_plain_version(input.version.trim()) {
+        return Err((StatusCode::BAD_REQUEST, "Enter a version number such as 1.89.0".into()));
     }
     let node = reachable_node(&state, node_id).await?;
     let catalog = full_module_catalog(&state).await;
-    let res = apply_modules_action(&state, &actor.username, &node, &catalog, &[target], ModuleAction::Version(action)).await?;
-    Ok(Json(res))
+    super::long_task::run(actor.id, async move {
+        apply_modules_action(&state, &actor.username, &node, &catalog, &[target], ModuleAction::Version(action)).await
+    })
+    .await
 }
 
 pub(crate) async fn install_fleet_modules_handler(
@@ -1600,6 +1631,7 @@ mod tests {
                     .header(header::COOKIE, format!("nd_session={admin_sid}"))
                     .header("x-csrf-token", &admin_csrf)
                     .header(header::HOST, "panel.test:8080")
+                    .header("x-forwarded-proto", "https")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"label":"us-west-1","region":"us-west"}"#))
                     .unwrap(),
@@ -1611,7 +1643,7 @@ mod tests {
             .await
             .unwrap();
         let tok_json: CreateEnrollTokenResponse = serde_json::from_slice(&tok_body).unwrap();
-        assert!(tok_json.join_command.contains("--node --join http://panel.test:8080"));
+        assert!(tok_json.join_command.contains("--node --join https://panel.test:8080"));
         assert!(tok_json.fresh_vps_command.starts_with("curl -fsSL https://raw.githubusercontent.com/"));
         assert!(tok_json.fresh_vps_command.contains("/install.sh | sudo bash -s -- --node --join "));
         assert!(tok_json.service_command.contains("sudo bash start.sh --service --node"));
@@ -1633,7 +1665,24 @@ mod tests {
         assert_eq!(info_res.status(), StatusCode::OK);
         let info_body = axum::body::to_bytes(info_res.into_body(), 1024 * 64).await.unwrap();
         let info_json: serde_json::Value = serde_json::from_slice(&info_body).unwrap();
-        assert_eq!(info_json["suggestedPanelUrl"], "http://203.0.113.10:4600");
+        assert_eq!(info_json["suggestedPanelUrl"], "", "no unencrypted address is suggested");
+
+        // An unencrypted address is refused, whoever asks.
+        let plain = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/cluster/enroll-tokens")
+                    .header("Cookie", format!("nd_session={admin_sid}"))
+                    .header("X-CSRF-Token", &admin_csrf)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"label":"vps-3","coreUrl":"http://203.0.113.10:4600"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(plain.status(), StatusCode::BAD_REQUEST);
 
         let full_tok_res = router
             .clone()
@@ -1648,7 +1697,7 @@ mod tests {
                         serde_json::json!({
                             "label": "vps-2",
                             "region": "mumbai-IND",
-                            "coreUrl": "http://203.0.113.10:4600",
+                            "coreUrl": "https://panel.example.com",
                             "targetPublicIp": "198.51.100.77"
                         })
                         .to_string(),
@@ -1662,7 +1711,7 @@ mod tests {
             &axum::body::to_bytes(full_tok_res.into_body(), 64 * 1024).await.unwrap(),
         )
         .unwrap();
-        assert!(full_tok.fresh_vps_command.contains("--join http://203.0.113.10:4600"));
+        assert!(full_tok.fresh_vps_command.contains("--join https://panel.example.com"));
         assert!(full_tok.fresh_vps_command.contains("--public-ip \"198.51.100.77\""));
         assert!(full_tok.fresh_vps_command.contains("--name \"vps-2\""));
         assert!(full_tok.fresh_vps_command.contains("--region \"mumbai-IND\""));
@@ -1794,6 +1843,7 @@ mod tests {
                     .header(header::COOKIE, format!("nd_session={admin_sid}"))
                     .header("x-csrf-token", &admin_csrf)
                     .header(header::HOST, "panel.test:8080")
+                    .header("x-forwarded-proto", "https")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"label":"phase4-worker","region":"eu-central"}"#))
                     .unwrap(),

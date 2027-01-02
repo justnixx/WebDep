@@ -67,7 +67,7 @@ body:
     id: os
     attributes:
       label: Host OS & Architecture
-      placeholder: e.g. Ubuntu 24.04 x86_64, Debian 12 aarch64, Windows 11 x64
+      placeholder: e.g. Ubuntu 24.04 x86_64, Debian 12 aarch64
     validations:
       required: true
 

@@ -3,9 +3,9 @@
 //!
 //! Each running app has at most one writer, keyed by its container's `run/` folder (unique per
 //! app on a server, and known to both the panel and Web-Nodes):
-//! * started through the log relay (Unix): lines go over the relay connection as `in` messages
+//! * started through the log relay: lines go over the relay connection as `in` messages
 //!   and the relay writes them to the app's stdin, so the console survives panel restarts;
-//! * started directly (Windows, or `WEBDEP_LOG_RELAY=0`): the panel holds the app's stdin pipe.
+//! * started directly (`WEBDEP_LOG_RELAY=0`): the panel holds the app's stdin pipe.
 //!
 //! A writer disappears when its connection or pipe breaks (the app stopped); sending then fails
 //! with a message telling the user to start the app.
@@ -33,8 +33,7 @@ fn writers() -> &'static Writers {
 pub enum Wire {
     /// Straight into the app's stdin: the line and a newline.
     Stdin,
-    /// Over a log relay connection: a JSON `in` message, one per line (Unix only).
-    #[cfg_attr(not(unix), allow(dead_code))]
+    /// Over a log relay connection: a JSON `in` message, one per line.
     Relay,
 }
 

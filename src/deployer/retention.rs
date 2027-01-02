@@ -9,34 +9,6 @@ use crate::monitor::invalidate_path_disk_cache;
 #[cfg(test)]
 const MAX_DEPLOYMENT_RECORDS: usize = 5;
 
-#[cfg(windows)]
-fn unlink_reparse_or_symlink(path: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return false;
-    };
-    let is_reparse = (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-    if !is_reparse && !meta.file_type().is_symlink() {
-        return false;
-    }
-
-    if meta.is_dir() {
-        if fs::remove_dir(path).is_err() {
-            if let Some(s) = path.to_str() {
-                let _ = std::process::Command::new("cmd")
-                    .args(["/C", "rmdir", s])
-                    .output();
-            }
-        }
-    } else {
-        let _ = fs::remove_file(path);
-    }
-    true
-}
-
-#[cfg(not(windows))]
 fn unlink_reparse_or_symlink(path: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
@@ -50,7 +22,7 @@ fn unlink_reparse_or_symlink(path: &Path) -> bool {
     true
 }
 
-/// Safely remove a pruned release directory without following any `data` junction/symlink
+/// Safely remove a pruned release directory without following any `data` symlink
 /// pointing into persistent container storage.
 pub(crate) fn safe_remove_release_dir(rel_dir: &Path) -> bool {
     if fs::symlink_metadata(rel_dir).is_err() {
@@ -435,19 +407,6 @@ mod tests {
             // Simulate container `data` mount link on rel-1
             if i == 1 {
                 let data_mount = rel_path.join("data");
-                #[cfg(windows)]
-                {
-                    let _ = std::process::Command::new("cmd")
-                        .args([
-                            "/C",
-                            "mklink",
-                            "/J",
-                            data_mount.to_str().unwrap(),
-                            container_db_dir.to_str().unwrap(),
-                        ])
-                        .output();
-                }
-                #[cfg(unix)]
                 {
                     let _ = std::os::unix::fs::symlink(&container_db_dir, &data_mount);
                 }

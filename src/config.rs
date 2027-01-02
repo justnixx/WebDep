@@ -38,6 +38,11 @@ pub struct Config {
     pub force_secure_cookies: bool,
 }
 
+/// The data folder of this server, for code that runs without the panel's state.
+pub fn data_dir() -> PathBuf {
+    absolute_data_dir(&std::env::var("DATA_DIR").unwrap_or_default())
+}
+
 /// `DATA_DIR` as a full path. Apps are started from their own folder, where a path relative to the
 /// panel's folder points somewhere else.
 fn absolute_data_dir(setting: &str) -> PathBuf {
@@ -101,11 +106,8 @@ impl Config {
 
     fn write_private_file(path: &Path, content: &str) {
         if std::fs::write(path, content).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-            }
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         }
     }
 
@@ -356,6 +358,18 @@ mod tests {
         assert_eq!(absolute_data_dir(&here.to_string_lossy()), here);
     }
 
+    /// `install.sh` writes the chosen password in single quotes and escapes nothing.
+    #[test]
+    fn a_password_written_by_the_installer_is_read_unchanged() {
+        let path = std::env::temp_dir().join(format!("webdep-installer-env-{}", std::process::id()));
+        for password in ["plain-Pass1", "it's $HOME `x` \\n \"q\"#=é'", "'quoted'", "a = b # c"] {
+            std::fs::write(&path, format!("ADMIN_USERNAME=nick.s\nADMIN_PASSWORD='{password}'\n")).unwrap();
+            let map = Config::parse_dotenv_file(&path);
+            assert_eq!(map["ADMIN_USERNAME"], "nick.s");
+            assert_eq!(map["ADMIN_PASSWORD"], password);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn test_bootstrap_password_strength() {

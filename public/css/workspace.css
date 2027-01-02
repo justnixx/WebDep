@@ -2,77 +2,6 @@
  * WebDep Website Workspace Header Banner, Navigation Tabs & Action Controls
  */
 /* ---------- Website workspace banner ---------- */
-.ws-banner { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); margin-bottom: 20px; overflow: hidden; }
-.ws-banner-header { padding: 16px 20px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.ws-banner-identity { display: flex; flex-direction: column; gap: 8px; min-width: 240px; }
-
-.ws-breadcrumbs { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
-.ws-back-crumb { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); cursor: pointer; text-decoration: none; font-weight: 500; }
-.ws-back-crumb:hover { color: var(--text-main); }
-.ws-crumb-sep { color: var(--text-dim); }
-.ws-crumb-current { color: var(--text-main); font-weight: 500; }
-
-.ws-title-row { display: flex; align-items: center; gap: 12px; }
-.ws-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: 0; color: var(--text-main); line-height: 1.25; }
-
-.ws-meta-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12.5px; color: var(--text-muted); }
-.ws-meta-sep { color: var(--text-dim); font-size: 10px; }
-.ws-meta-item { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
-.ws-meta-link { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 500; color: var(--accent-light); text-decoration: none; }
-.ws-meta-link:hover { text-decoration: underline; }
-.ws-meta-link.offline { color: var(--text-dim); cursor: not-allowed; text-decoration: none !important; }
-.ws-meta-sha { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-normal); background: var(--ink-3); padding: 0 6px; border-radius: var(--radius-xs); border: 1px solid var(--border-subtle); }
-
-.ws-actions-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.ws-actions-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ws-btn-stop { color: var(--danger-light) !important; border-color: var(--danger-border) !important; }
-.ws-btn-stop:hover { background: var(--danger-bg) !important; }
-.ws-btn-delete { background: transparent !important; border: 1px solid var(--danger-border) !important; color: var(--danger-light) !important; padding: 0 8px !important; }
-.ws-btn-restart { background: transparent !important; border: 1px solid var(--warning-border) !important; color: var(--warning-light) !important; }
-.ws-btn-restart:hover:not(:disabled) { background: var(--warning-bg) !important; border-color: var(--warning) !important; }
-.ws-btn-delete:hover { background: var(--danger-fill) !important; border-color: var(--danger-fill) !important; color: #ffffff !important; }
-
-.ws-tabs-bar {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px 12px;
-  border-top: 1px solid var(--border-subtle);
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  -webkit-overflow-scrolling: touch;
-}
-.ws-tab-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-muted);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  margin: 0;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: color var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast);
-  user-select: none;
-}
-.ws-tab-item svg { opacity: 0.65; flex-shrink: 0; }
-.ws-tab-item:hover { color: var(--text-main); background: var(--ink-2); }
-.ws-tab-item.active {
-  color: var(--text-main);
-  background: var(--bg-card-hover);
-  border-color: var(--border-medium);
-}
-.ws-tab-item.active svg { opacity: 1; stroke: var(--accent); }
-
-
 /* Inside a Website Workspace, the top banner already displays the site title & primary actions,
    so hide duplicate big H1 titles inside child tabs and keep only right-aligned action toolbars */
 #view-deployments .view-header,
@@ -85,17 +14,11 @@
 #view-releases .view-title-group,
 #view-logs .view-title-group,
 #view-env .view-title-group,
-#view-audit .view-title-group {
+#view-audit .view-title-group,
+#view-backups .view-title-group,
+#view-app-settings .view-header,
+#view-dependencies .view-title-group {
   display: none !important;
-}
-
-#view-github .view-header,
-#view-releases .view-header,
-#view-logs .view-header,
-#view-env .view-header,
-#view-audit .view-header {
-  justify-content: flex-end;
-  margin-bottom: 12px;
 }
 
 /* Hide noisy secondary columns in tables so key information is crisp and scannable */
@@ -110,48 +33,9 @@
   display: none;
 }
 
-
-
 /* Icon-only workspace actions: colour says what each does, the tooltip names it */
-.ws-btn-deploy { background: var(--accent-glow) !important; border: 1px solid var(--accent-border) !important; color: var(--accent-light) !important; }
-.ws-btn-deploy:hover:not(:disabled) { background: var(--accent) !important; color: #ffffff !important; }
-.ws-btn-start { background: transparent !important; border: 1px solid var(--success-border) !important; color: var(--success-light) !important; }
-.ws-btn-start:hover:not(:disabled) { background: var(--success-bg) !important; border-color: var(--success) !important; }
-.ws-btn-stop { background: transparent !important; border: 1px solid var(--danger-border) !important; color: var(--danger-light) !important; }
-.ws-btn-stop:hover:not(:disabled) { background: var(--danger-bg) !important; }
-.ws-btn-maint { background: transparent !important; border: 1px solid var(--border-medium) !important; color: var(--text-muted) !important; }
-.ws-btn-maint:hover:not(:disabled), .ws-btn-maint.is-on { background: var(--warning-bg) !important; border-color: var(--warning-border) !important; color: var(--warning-light) !important; }
-.ws-btn-domains, .ws-btn-settings { background: transparent !important; border: 1px solid var(--border-medium) !important; color: var(--text-muted) !important; }
-.ws-btn-domains:hover:not(:disabled), .ws-btn-settings:hover:not(:disabled) { background: var(--bg-card-hover) !important; color: var(--text-main) !important; }
-.ws-btn-delete.btn-icon { padding: 0 !important; }
-.ws-actions-group .btn-icon { width: 30px; height: 30px; border-radius: var(--radius-sm); }
-.ws-actions-group .btn-icon svg { width: 15px; height: 15px; }
 
 /* ---------- App Settings tab ---------- */
-.app-settings-grid { display: grid; gap: 14px; max-width: 860px; }
-.app-settings-card { padding: 16px 18px; }
-.app-settings-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.app-settings-card-head h3 { font-size: 14px; margin: 0 0 2px; color: var(--text-main); }
-.app-settings-card-head p { font-size: 12px; margin: 0; color: var(--text-muted); }
-.app-settings-row { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--border-subtle); font-size: 12.5px; }
-.app-settings-row > span:first-child { color: var(--text-muted); flex-shrink: 0; }
-.app-settings-row > span:last-child { color: var(--text-main); text-align: right; min-width: 0; overflow-wrap: anywhere; }
-.app-settings-row code { font-family: var(--font-mono); font-size: 11.5px; }
 
 /* App Settings tab: the app's editors shown inline instead of as pop-ups (see embedModal). */
-.app-settings-grid > div[id^="app-settings-"]:not([hidden]) { margin-bottom: 16px; }
-.modal-container.is-embedded {
-  max-width: none !important;
-  max-height: none;
-  width: 100%;
-  transform: none !important;
-  opacity: 1 !important;
-  box-shadow: none;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--bg-card);
-}
-.modal-container.is-embedded .modal-body { overflow: visible; }
 /* Nothing to close: the editor is part of the page. */
-.modal-container.is-embedded .modal-close,
-.modal-container.is-embedded [data-close-modal] { display: none !important; }

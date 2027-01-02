@@ -10,7 +10,7 @@ pub(crate) use axum::response::IntoResponse;
 use serde::Serialize;
 use std::sync::Arc;
 
-pub(crate) use crate::auth::{constant_time_eq, verify_password, Auth, User};
+pub(crate) use crate::auth::{constant_time_eq, Auth, User};
 pub(crate) use crate::cache::AppCache;
 pub(crate) use crate::caddy::Caddy;
 pub(crate) use crate::db::{now, DbPool};
@@ -66,6 +66,44 @@ pub(crate) fn is_https_request(headers: &HeaderMap, force_secure: bool) -> bool 
     false
 }
 
+/// True when somebody on the way could have read this request: it came over plain HTTP and from
+/// another computer. An SSH tunnel and the proxy's own checks arrive from this server itself.
+/// `FORCE_SECURE_COOKIES` doesn't count: only the proxy can say how the visitor reached it.
+pub(crate) fn came_unencrypted(peer: Option<std::net::IpAddr>, headers: &HeaderMap, path: &str) -> bool {
+    if is_https_request(headers, false) {
+        return false;
+    }
+    let Some(peer) = peer.map(|ip| ip.to_canonical()) else { return false };
+    if peer.is_loopback() {
+        return ["x-forwarded-proto", "x-forwarded-for", "x-real-ip", "forwarded"].iter().any(|h| headers.contains_key(*h));
+    }
+    // Servers may also talk to the panel through the WireGuard network, which is encrypted.
+    !(path.starts_with("/api/cluster/") && crate::cluster::private_link::over_mesh(peer))
+}
+
+const NOT_ENCRYPTED: &str = "This connection is not encrypted, so the panel refuses it. Open the panel with its https:// address.";
+
+const NOT_ENCRYPTED_PAGE: &str = r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not encrypted - WebDep</title>
+<body><h1>This connection is not encrypted</h1>
+<p>Anyone on the way could read your password, so the panel does not open over http://.</p>
+<h2>If your panel has a domain</h2><p>Open it with https:// in front, like https://panel.yourdomain.com.</p>
+<h2>If it has no domain yet</h2><p>Run this on your own computer and keep it open:</p>
+<pre>ssh -N -L 4600:127.0.0.1:PORT root@YOUR_SERVER_IP</pre>
+<p>Then open http://localhost:4600. SSH encrypts everything on the way.</p>
+<p>To add a domain: run <code>sudo bash start.sh --service --domain panel.yourdomain.com</code> in the WebDep folder on the server.</p>"#;
+
+fn refuse_unencrypted(path: &str) -> Response {
+    let mut res = if path.starts_with("/api/") {
+        (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": NOT_ENCRYPTED, "code": "not_encrypted" }))).into_response()
+    } else {
+        let port = std::env::var("PORT").ok().and_then(|p| p.trim().parse::<u16>().ok()).unwrap_or(4600);
+        (StatusCode::FORBIDDEN, axum::response::Html(NOT_ENCRYPTED_PAGE.replace("PORT root", &format!("{port} root")))).into_response()
+    };
+    res.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
+    attach_security_headers(&mut res, true, false);
+    res
+}
+
 pub(crate) fn clear_session_cookie_value(is_https: bool) -> String {
     if is_https {
         "nd_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure".to_string()
@@ -94,6 +132,47 @@ fn should_touch_session_activity(path: &str, method: &Method) -> bool {
     )
 }
 
+tokio::task_local! {
+    /// The address of whoever sent the request being handled, for the audit log. Work the panel
+    /// does by itself has none.
+    static VISITOR: String;
+}
+
+/// The answer for an address that is blocked from the whole panel.
+pub(crate) const SHUT_OUT: &str = "This address is blocked. Ask an admin of this panel to unblock it.";
+
+async fn note_refused(state: &AppState, ip: &str) {
+    if state.auth.note_refused(ip).await {
+        log_audit(state, "panel", "auth.lockout", None, Some(&format!("Blocked {ip} from the whole panel: it never stopped sending requests"))).await;
+    }
+}
+
+/// Requests that are answered without a session.
+fn takes_a_short_body(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/auth/login"
+            | "/api/auth/register"
+            | "/api/auth/reset"
+            | "/api/auth/2fa/verify-login"
+            | "/api/auth/passkeys/login/start"
+            | "/api/auth/passkeys/login/finish"
+            | "/api/auth/device-pair/redeem"
+            | "/api/cluster/enroll"
+    ) || path.starts_with("/api/webhooks/github/")
+}
+
+/// Reads the body before the request is handled. Only GitHub sends long ones.
+async fn read_short_body(req: Request) -> Result<Request, StatusCode> {
+    let max = if req.uri().path().starts_with("/api/webhooks/") { 2 * 1024 * 1024 } else { 64 * 1024 };
+    let (parts, body) = req.into_parts();
+    let bytes = tokio::time::timeout(std::time::Duration::from_secs(20), axum::body::to_bytes(body, max))
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    Ok(Request::from_parts(parts, axum::body::Body::from(bytes)))
+}
+
 pub(crate) async fn security_middleware(
     State(state): State<AppState>,
     mut req: Request,
@@ -103,12 +182,31 @@ pub(crate) async fn security_middleware(
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|c| c.0.ip());
+    if came_unencrypted(peer, req.headers(), req.uri().path()) {
+        return refuse_unencrypted(req.uri().path());
+    }
     let ip = resolve_client_ip(peer, req.headers());
     req.headers_mut().remove(CLIENT_IP_HEADER);
     if let Ok(v) = HeaderValue::from_str(&ip) {
         req.headers_mut().insert(CLIENT_IP_HEADER, v);
     }
     let is_https = is_https_request(req.headers(), state.auth.force_secure_cookies);
+    // Webhooks are signed and servers have a key of their own. They are not people who try things.
+    let by_machine = req.uri().path().starts_with("/api/webhooks/") || req.uri().path().starts_with("/api/cluster/");
+    if !by_machine && state.auth.is_shut_out(&ip) {
+        // Whoever is signed in already goes on working, also to lift the block.
+        let signed_in = match extract_session_id(req.headers()) {
+            Some(sid) => state.auth.get_session(&sid).await.is_some(),
+            None => false,
+        };
+        if !signed_in {
+            let mut res = (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": SHUT_OUT }))).into_response();
+            res.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
+            attach_security_headers(&mut res, true, is_https);
+            return res;
+        }
+    }
+    let mut without_session = !by_machine;
     let is_mutating = matches!(
         *req.method(),
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
@@ -145,6 +243,9 @@ pub(crate) async fn security_middleware(
                 };
 
                 let Some((session, user)) = session_pair else {
+                    if !by_machine {
+                        note_refused(&state, &ip).await;
+                    }
                     let mut res = (
                         StatusCode::UNAUTHORIZED,
                         Json(serde_json::json!({ "error": "Unauthorized. Please sign in." })),
@@ -153,6 +254,8 @@ pub(crate) async fn security_middleware(
                     attach_security_headers(&mut res, true, is_https);
                     return res;
                 };
+
+                without_session = false;
 
                 // Accounts created with a temporary password may only change it (or sign out).
                 if user.must_change_password
@@ -174,8 +277,10 @@ pub(crate) async fn security_middleware(
                 }
 
                 // When the admin requires two-factor authentication, users without it can only
-                // set it up (or sign out).
-                if crate::auth::policy::needs_two_factor_setup(&user)
+                // set it up (or sign out). The temporary password comes first: with both rules at
+                // once, each would refuse the step the other one asks for.
+                if !user.must_change_password
+                    && crate::auth::policy::needs_two_factor_setup(&user)
                     && !matches!(
                         path,
                         "/api/auth/me"
@@ -219,7 +324,24 @@ pub(crate) async fn security_middleware(
         (is_api, invalidate_cache, invalidate_sessions)
     };
 
-    let mut res = next.run(req).await;
+    // Nobody has signed in for these, so a slow sender must not keep them waiting.
+    let req = if is_mutating && takes_a_short_body(req.uri().path()) {
+        match read_short_body(req).await {
+            Ok(req) => req,
+            Err(status) => {
+                let mut res = (status, Json(serde_json::json!({ "error": "The request was too large or took too long." }))).into_response();
+                attach_security_headers(&mut res, true, is_https);
+                return res;
+            }
+        }
+    } else {
+        req
+    };
+
+    let mut res = VISITOR.scope(ip.clone(), next.run(req)).await;
+    if without_session && is_api && res.status().is_client_error() {
+        note_refused(&state, &ip).await;
+    }
     // Rejected requests (signed out, bad CSRF token, 404, validation errors) must not flush the
     // cache, or anyone could keep it empty. A server error does: the change may be half done.
     if invalidate_cache && !res.status().is_client_error() {
@@ -374,16 +496,27 @@ pub(crate) fn resolve_client_ip(peer: Option<std::net::IpAddr>, headers: &Header
         headers
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
+            // The last one was added by the proxy on this machine. Earlier ones are only what the
+            // visitor claims, and a made-up address must not get around the sign-in limits.
+            .and_then(|v| v.rsplit(',').next())
             .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()))
             .map(|s| s.trim().to_string())
             .filter(|s| s.parse::<std::net::IpAddr>().is_ok())
     };
-    match peer {
-        Some(ip) if ip.is_loopback() => forwarded().unwrap_or_else(|| ip.to_string()),
-        Some(ip) => ip.to_string(),
-        None => "unknown".to_string(),
-    }
+    let seen = match peer {
+        Some(ip) if ip.to_canonical().is_loopback() => forwarded().unwrap_or_else(|| ip.to_string()),
+        Some(ip) => ip.to_canonical().to_string(),
+        None => return "unknown".to_string(),
+    };
+    // Behind Cloudflare everybody would share its few addresses, and one person's wrong passwords
+    // would block them all. Cloudflare always sets this header itself, so from there it is true.
+    headers
+        .get("cf-connecting-ip")
+        .filter(|_| seen.parse().is_ok_and(crate::auth::blocks::is_cloudflare))
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().to_string())
+        .filter(|v| v.parse::<std::net::IpAddr>().is_ok())
+        .unwrap_or(seen)
 }
 
 pub(crate) async fn verify_power(
@@ -709,9 +842,21 @@ pub(crate) async fn verify_current_user_password(
         .await
         .ok_or_else(|| (StatusCode::UNAUTHORIZED, "User not found".to_string()))?;
 
-    if !verify_password(password, &current_hash) {
-        return Err((StatusCode::BAD_REQUEST, "Incorrect password".to_string()));
+    check_own_password(state, user.id, password, &current_hash, "Incorrect password").await
+}
+
+/// Checks the password of somebody who is signed in. Ten wrong ones pause it for ten minutes, so a
+/// borrowed session can't be used to find the password out.
+pub(crate) async fn check_own_password(state: &AppState, user_id: i64, password: &str, hash: &str, wrong: &str) -> Result<(), (StatusCode, String)> {
+    let key = format!("ownpass:{user_id}");
+    if let Some(seconds) = state.auth.check_lockout(&key) {
+        return Err((StatusCode::TOO_MANY_REQUESTS, format!("Too many wrong passwords. Try again in {} minutes.", seconds.div_ceil(60))));
     }
+    if !crate::auth::verify_password_apart(password, Some(hash)).await {
+        state.auth.record_failure_limit(&key, 10, 600);
+        return Err((StatusCode::BAD_REQUEST, wrong.to_string()));
+    }
+    state.auth.clear_failures(&key);
     Ok(())
 }
 
@@ -774,7 +919,7 @@ pub(crate) async fn log_audit_project(
     detail: Option<&str>,
 ) {
     let _ = sqlx::query(
-        "INSERT INTO audit(project_id, ts, actor, action, target, detail, ip) VALUES($1, $2, $3, $4, $5, $6, '127.0.0.1')",
+        "INSERT INTO audit(project_id, ts, actor, action, target, detail, ip) VALUES($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(project_id)
     .bind(now())
@@ -782,6 +927,7 @@ pub(crate) async fn log_audit_project(
     .bind(action)
     .bind(target)
     .bind(detail)
+    .bind(VISITOR.try_with(Clone::clone).unwrap_or_else(|_| "127.0.0.1".to_string()))
     .execute(&state.db)
     .await;
     match project_id {
@@ -913,6 +1059,28 @@ pub(crate) struct ActionResponse {
 #[cfg(test)]
 mod security_tests {
     use super::*;
+
+    #[test]
+    fn plain_http_from_another_computer_is_refused() {
+        use super::came_unencrypted;
+        let from = |peer: &str, sent: &[(&str, &str)], path: &str| {
+            let mut headers = HeaderMap::new();
+            for (name, value) in sent {
+                headers.insert(header::HeaderName::from_bytes(name.as_bytes()).unwrap(), HeaderValue::from_str(value).unwrap());
+            }
+            came_unencrypted(Some(peer.parse().unwrap()), &headers, path)
+        };
+        // Straight to the port, whatever the path.
+        for path in ["/", "/api/auth/login", "/api/cluster/enroll", "/api/cluster/node-ws", "/api/webhooks/github/1"] {
+            assert!(from("203.0.113.5", &[], path) && from("192.168.1.5", &[], path) && from("10.200.0.2", &[], path), "{path}");
+        }
+        // Through Caddy: what counts is how the visitor reached Caddy.
+        assert!(!from("127.0.0.1", &[("x-forwarded-for", "203.0.113.5"), ("x-forwarded-proto", "https")], "/"));
+        assert!(from("127.0.0.1", &[("x-forwarded-for", "203.0.113.5"), ("x-forwarded-proto", "http")], "/"));
+        assert!(from("::1", &[("x-forwarded-for", "203.0.113.5")], "/"));
+        // An SSH tunnel, or somebody on the server itself.
+        assert!(!from("127.0.0.1", &[], "/") && !from("::1", &[], "/") && !from("::ffff:127.0.0.1", &[], "/"));
+    }
 
     #[test]
     fn test_is_https_request_detection() {

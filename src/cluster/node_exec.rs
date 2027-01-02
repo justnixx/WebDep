@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Path as AxPath, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path as AxPath, State},
     http::StatusCode,
     routing::{get, put},
     Json, Router,
@@ -311,6 +311,13 @@ fn now_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// Sends the output of a module run to the panel, which asked for it with a log id.
+fn module_listener(ws_tx: &mpsc::UnboundedSender<ClusterWsMessage>, params: &serde_json::Value) -> Option<crate::cluster::progress::Listener> {
+    let channel = format!("{}{}", crate::cluster::progress::CHANNEL, params["logId"].as_str()?);
+    let ws_tx = ws_tx.clone();
+    Some(Arc::new(move |line: &str| send_log(&ws_tx, None, None, &channel, "info", line)))
 }
 
 fn send_log(
@@ -2423,7 +2430,7 @@ pub async fn execute_rpc(
                 Err(_) => err_resp(
                     req_id,
                     412,
-                    format!("{} is not installed on this node. Install the {} module in Admin Panel > VPS Modules.", engine.label(), engine.label()),
+                    format!("{} is not installed on this node. Install the {} module in Admin > Modules.", engine.label(), engine.label()),
                 ),
             }
         }
@@ -2436,8 +2443,12 @@ pub async fn execute_rpc(
                 return err_resp(req_id, 500, format!("Could not create the database folder: {e}"));
             }
             crate::databases::Databases::sync_firewall_rules(spec.port, &spec.access_mode, &spec.allowed_ips).await;
+            let open = crate::databases::encryption::is_open(&spec.access_mode);
             if let Some(pid) = crate::databases::engine_pid(&spec.engine, &spec.db_dir, spec.port).await {
-                return ok_resp(req_id, json!({ "ok": true, "containerId": format!("pid-{pid}") }));
+                if !open || crate::databases::encryption::is_running_encrypted(&spec.db_dir) {
+                    return ok_resp(req_id, json!({ "ok": true, "containerId": format!("pid-{pid}"), "encrypted": open }));
+                }
+                crate::databases::stop_engine(&spec.engine, &spec.db_dir, spec.port).await;
             }
             // Bringing a database back without its data would create an empty one in its place, for
             // example while the disk that holds it isn't mounted.
@@ -2452,7 +2463,7 @@ pub async fn execute_rpc(
                 }
             };
             match crate::databases::start_engine(&spec, &log_fn).await {
-                Ok(cid) => ok_resp(req_id, json!({ "ok": true, "containerId": cid })),
+                Ok(cid) => ok_resp(req_id, json!({ "ok": true, "containerId": cid, "encrypted": open })),
                 Err(e) => err_resp(req_id, 500, e),
             }
         }
@@ -2482,8 +2493,10 @@ pub async fn execute_rpc(
             let (Some(id), Some(port)) = (params["id"].as_i64(), params["port"].as_u64().and_then(|p| u16::try_from(p).ok())) else {
                 return err_resp(req_id, 400, "Missing database id or port");
             };
-            let pid = crate::databases::engine_pid(params["engine"].as_str().unwrap_or("postgres"), &node_db_dir(&exec.data_dir, id), port).await;
-            ok_resp(req_id, json!({ "ok": true, "running": pid.is_some(), "pid": pid }))
+            let dir = node_db_dir(&exec.data_dir, id);
+            let pid = crate::databases::engine_pid(params["engine"].as_str().unwrap_or("postgres"), &dir, port).await;
+            let encrypted = crate::databases::encryption::is_running_encrypted(&dir);
+            ok_resp(req_id, json!({ "ok": true, "running": pid.is_some(), "pid": pid, "encrypted": encrypted }))
         }
         "db.logs" => {
             let Some(id) = params["id"].as_i64() else {
@@ -2578,7 +2591,8 @@ pub async fn execute_rpc(
                 &format!("Installing VPS modules [{ids_log}]..."),
             );
             let custom = crate::cluster::modules::custom_modules_from_params(&params);
-            let res = tokio::task::spawn_blocking(move || {
+            let listener = module_listener(&ws_tx, &params);
+            let res = tokio::task::spawn_blocking(move || crate::cluster::progress::listen(listener, || {
                 let (custom_ids, builtin_ids): (Vec<String>, Vec<String>) = module_ids
                     .into_iter()
                     .partition(|id| id.starts_with(crate::cluster::modules::CUSTOM_MODULE_PREFIX));
@@ -2591,7 +2605,7 @@ pub async fn execute_rpc(
                 let mut caps = detect_capabilities_with_p2p(port_opt);
                 crate::cluster::modules::merge_custom_statuses(&mut caps.modules, &custom);
                 (results, caps)
-            })
+            }))
             .await;
             match res {
                 Ok((results, caps)) => {
@@ -2642,7 +2656,8 @@ pub async fn execute_rpc(
                 &format!("{} VPS modules [{ids_log}]...", if uninstalling { "Uninstalling" } else if updating { "Updating" } else { "Changing version of" }),
             );
             let custom = crate::cluster::modules::custom_modules_from_params(&params);
-            let res = tokio::task::spawn_blocking(move || {
+            let listener = module_listener(&ws_tx, &params);
+            let res = tokio::task::spawn_blocking(move || crate::cluster::progress::listen(listener, || {
                 let (custom_ids, builtin_ids): (Vec<String>, Vec<String>) = module_ids
                     .into_iter()
                     .partition(|id| id.starts_with(crate::cluster::modules::CUSTOM_MODULE_PREFIX));
@@ -2661,7 +2676,7 @@ pub async fn execute_rpc(
                 let mut caps = detect_capabilities_with_p2p(port_opt);
                 crate::cluster::modules::merge_custom_statuses(&mut caps.modules, &custom);
                 (results, caps)
-            })
+            }))
             .await;
             match res {
                 Ok((results, caps)) => {
@@ -3008,13 +3023,6 @@ fn remove_path_any(path: &Path) -> Result<(), String> {
         }
     }
     if meta.is_dir() {
-        #[cfg(windows)]
-        {
-            // Also remove Windows junctions cleanly without following targets
-            if std::fs::remove_dir(path).is_ok() {
-                return Ok(());
-            }
-        }
         std::fs::remove_dir_all(path)
             .map_err(|e| format!("Failed removing '{}': {e}", path.display()))
     } else {
@@ -3032,20 +3040,9 @@ fn copy_path_preserving_symlinks(src: &Path, dst: &Path) -> Result<(), String> {
         if let Some(parent) = dst.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&target, dst)
                 .map_err(|e| format!("Failed creating symlink '{}': {e}", dst.display()))?;
-        }
-        #[cfg(windows)]
-        {
-            if src.is_dir() {
-                std::os::windows::fs::symlink_dir(&target, dst)
-                    .map_err(|e| format!("Failed creating dir symlink '{}': {e}", dst.display()))?;
-            } else {
-                std::os::windows::fs::symlink_file(&target, dst)
-                    .map_err(|e| format!("Failed creating file symlink '{}': {e}", dst.display()))?;
-            }
         }
         return Ok(());
     }
@@ -3065,7 +3062,6 @@ fn copy_path_preserving_symlinks(src: &Path, dst: &Path) -> Result<(), String> {
     }
     std::fs::copy(src, dst)
         .map_err(|e| format!("Failed copying '{}': {e}", src.display()))?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(meta.permissions().mode()));
@@ -3198,7 +3194,7 @@ pub async fn start_p2p_server(
         .with_state(exec);
 
     let handle = tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, router).await {
+        if let Err(e) = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await {
             eprintln!("Web-Node P2P HTTP receiver exited: {e}");
         }
     });
@@ -3208,9 +3204,13 @@ pub async fn start_p2p_server(
 
 async fn p2p_receive_shift_tar(
     State(exec): State<Arc<NodeExecState>>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
     AxPath(token): AxPath<String>,
     body: Body,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    if !super::private_link::is_private_address(from.ip()) {
+        return Err((StatusCode::FORBIDDEN, "Apps are only received through the private network between the servers".to_string()));
+    }
     let token_clean = token.trim().to_string();
     let ticket = exec
         .peek_p2p_ticket(&token_clean)
@@ -3314,6 +3314,13 @@ pub async fn stream_archive_to_target(
         Some((h, p)) => (h, format!("/{p}")),
         None => (host_port, String::new()),
     };
+
+    if !super::ws::parse_endpoint_url(base_url)?.host.parse().is_ok_and(super::private_link::is_private_address) {
+        return Err(format!(
+            "The private network between your servers is down, so {host_hdr} can only be reached unencrypted. \
+             Nothing was sent. Check that WireGuard runs on both servers (sudo wg show webdep0) and that UDP port 51820 is open, then move the app again."
+        ));
+    }
 
     let meta = tokio::fs::metadata(archive_path)
         .await
@@ -3507,7 +3514,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
-    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_panel_can_cancel_a_deployment_that_builds_or_waits() {
         let data_dir = temp_dir("webdep-cancel");

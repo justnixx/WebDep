@@ -18,6 +18,7 @@ mod db_backups;
 mod maintenance;
 mod monitor;
 mod monitor_net;
+mod panel_log;
 mod pg_control;
 mod pg_upgrade;
 mod projects;
@@ -106,13 +107,7 @@ const RESUME_AT_ONCE: usize = 4;
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // `webdep --log-relay <socket> -- <command>`: run as an app's log relay (runtime/relay.rs).
     if std::env::args().nth(1).as_deref() == Some(crate::runtime::relay::FLAG) {
-        #[cfg(unix)]
         std::process::exit(crate::runtime::relay::run(std::env::args().collect()).await);
-        #[cfg(not(unix))]
-        {
-            eprintln!("the log relay is only used on Linux");
-            std::process::exit(2);
-        }
     }
 
     // Isolated apps own their folders (including the git clone), while the panel runs git as another
@@ -120,6 +115,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     std::env::set_var("GIT_CONFIG_COUNT", "1");
     std::env::set_var("GIT_CONFIG_KEY_0", "safe.directory");
     std::env::set_var("GIT_CONFIG_VALUE_0", "*");
+
+    // Versions chosen under VPS Modules are linked into /usr/local/bin and must win over rustup's.
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var("PATH").ok().and_then(|p| crate::cluster::module_versions::links_before_cargo(&p)) {
+        std::env::set_var("PATH", path);
+    }
 
     if std::env::args()
         .nth(1)
@@ -150,6 +151,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .unwrap_or_else(|_| "webdep=info,tower_http=info".into()),
         )
         .with(tracing_subscriber::fmt::layer())
+        .with(crate::panel_log::PanelLog)
         .init();
 
     // Isolated apps share the network: keep them (and database engines) away from Caddy's admin
@@ -210,6 +212,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         config.session_idle_timeout_s,
     );
     auth_mgr.force_secure_cookies = config.force_secure_cookies;
+    auth_mgr.load_gate().await;
     let auth = Arc::new(auth_mgr);
     auth.ensure_admin().await;
     auth.migrate_2fa_storage().await;
@@ -357,7 +360,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             resume_runtime.allow_firewall_port(80, None);
             resume_runtime.allow_firewall_port(443, None);
             if panel_local_only {
-                #[cfg(unix)]
                 if crate::runtime::port::firewall_management_enabled() {
                     let closed = tokio::task::spawn_blocking(move || crate::runtime::port::sync_firewall_ports(&[], &[platform_port])).await;
                     if let Ok(Err(e)) = closed {
@@ -524,7 +526,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let app = create_router(state);
 
-    // Background binary hot-reload watcher: if target/release/webdep.exe is rebuilt on disk,
+    // Background binary hot-reload watcher: if target/release/webdep is rebuilt on disk,
     // automatically hand off to the new binary so changes take effect without manual restarts.
     // Not under systemd (INVOCATION_ID is set for services): there the hand-off makes the managed
     // process exit 0 while an unmanaged copy keeps running, which systemd treats as a clean stop
@@ -533,7 +535,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if !under_systemd { tokio::spawn(async move {
         let exe_path = std::path::PathBuf::from("target")
             .join("release")
-            .join(if cfg!(windows) { "webdep.exe" } else { "webdep" });
+            .join("webdep");
         let initial_mtime = tokio::fs::metadata(&exe_path)
             .await
             .and_then(|m| m.modified())
@@ -550,11 +552,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             .stdin(std::process::Stdio::null())
                             .stdout(std::process::Stdio::null())
                             .stderr(std::process::Stdio::null());
-                        #[cfg(windows)]
-                        {
-                            use std::os::windows::process::CommandExt;
-                            cmd.creation_flags(0x00000008 | 0x00000200);
-                        }
                         if cmd.spawn().is_ok() {
                             tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
                             std::process::exit(0);
@@ -586,7 +583,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
     };
-    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
+    crate::api::serve::serve(listener, app).await;
     if let Some(h) = control_pg_handle {
         h.stop().await;
     }

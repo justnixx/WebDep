@@ -13,7 +13,6 @@ use std::time::Duration;
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-#[cfg(unix)]
 const LOW_PRIORITY: libc::c_int = 10;
 
 /// One running build command. Dropping it gives its share back.
@@ -45,9 +44,6 @@ impl BuildShare {
                 }
             }
         }
-        #[cfg(windows)]
-        cmd.creation_flags(windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS);
-        #[cfg(unix)]
         {
             #[cfg(target_os = "linux")]
             let group = cgroup::create(self.id);
@@ -98,16 +94,8 @@ fn jobs_each(cores: usize, builds: usize) -> usize {
 /// Whether the system ended the command itself, which it does when memory runs out. The shell
 /// reports that for a program it started as exit code 137.
 pub fn ended_by_system(status: std::process::ExitStatus) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        status.signal() == Some(libc::SIGKILL) || status.code() == Some(128 + libc::SIGKILL)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = status;
-        false
-    }
+    use std::os::unix::process::ExitStatusExt;
+    status.signal() == Some(libc::SIGKILL) || status.code() == Some(128 + libc::SIGKILL)
 }
 
 fn half_is_free() -> bool {
@@ -192,7 +180,6 @@ mod tests {
         assert_eq!(memory_for_builds(gb / 4), gb / 8, "a tiny server still builds");
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_build_runs_at_low_priority_and_a_killed_one_is_recognised() {
         let share = BuildShare::take();

@@ -169,6 +169,19 @@ pub fn newer_release<'a>(installed: &str, releases: &'a [ModuleRelease]) -> Opti
     recommended(releases).filter(newer).or_else(|| releases.iter().filter(own_line).find(newer))
 }
 
+/// The version in a module's banner, made comparable with its releases. UnRAR prints `7.11` for
+/// 7.1.6: the last digit counts something else, so only its line is known.
+pub fn installed_version(module_id: &str, banner: &str) -> String {
+    if module_id == "unrar" {
+        if let Some((major, rest)) = version_number(banner).as_deref().and_then(|v| v.split_once('.')) {
+            if rest.len() == 2 && !rest.contains('.') {
+                return format!("{major}.{}.99", &rest[..1]);
+            }
+        }
+    }
+    banner.to_string()
+}
+
 /// The releases that apply to a module. The Redis module can be Valkey, which has its own numbers.
 pub fn releases_for<'a>(map: &'a ReleaseMap, module_id: &str, banner: &str) -> &'a [ModuleRelease] {
     let key = if module_id == "redis" && banner.to_ascii_lowercase().contains("valkey") { "valkey" } else { module_id };
@@ -177,8 +190,27 @@ pub fn releases_for<'a>(map: &'a ReleaseMap, module_id: &str, banner: &str) -> &
 
 /// Downloads a small text file over HTTPS. Blocking.
 pub fn fetch_text(url: &str) -> Result<String, String> {
+    fetch_text_up_to(url, 20_000_000)
+}
+
+/// Whether there is something at `url`. Blocking.
+pub fn url_exists(url: &str) -> Result<bool, String> {
     let out = Command::new("curl")
-        .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "30", "--max-filesize", "20000000", "-H", "User-Agent: WebDep", url])
+        .args(["-sIL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "30", "-o", "/dev/null", "-w", "%{http_code}", "-H", "User-Agent: WebDep", url])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("curl is not available: {e}"))?;
+    match String::from_utf8_lossy(&out.stdout).trim() {
+        "200" => Ok(true),
+        "404" => Ok(false),
+        code => Err(format!("Could not read {url} (answer {code})")),
+    }
+}
+
+pub fn fetch_text_up_to(url: &str, bytes: u32) -> Result<String, String> {
+    let (seconds, bytes) = ((30 + bytes / 500_000).to_string(), bytes.to_string());
+    let out = Command::new("curl")
+        .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", &seconds, "--max-filesize", &bytes, "-H", "User-Agent: WebDep", url])
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("curl is not available: {e}"))?;
@@ -208,6 +240,11 @@ pub fn fetch_all(known: &mut ReleaseMap, now_ms: i64) -> Result<(), String> {
         let url = format!("https://endoflife.date/api/{product}.json");
         take(key, fetch_text(&url).map(|b| parse_endoflife(&b, &today)));
     }
+    take("unrar", fetch_text("https://www.rarlab.com/rar_add.htm").map(|page| {
+        let version = super::module_sources::newest_unrar(&page)?;
+        let line = version.split('.').take(2).collect::<Vec<_>>().join(".");
+        Some(vec![ModuleRelease { line, version, lts: false, released: String::new() }])
+    }));
     take("dotnet", fetch_text(DOTNET_INDEX).map(|b| parse_dotnet_index(&b)));
     if read == 0 { Err(last_error) } else { Ok(()) }
 }
@@ -296,6 +333,15 @@ mod tests {
         assert_eq!(releases_for(&map, "redis", "Valkey server v=9.1.0")[0].version, "9.2.2");
         assert_eq!(releases_for(&map, "redis", "Redis server v=8.2.1")[0].version, "8.12.2");
         assert!(releases_for(&map, "unrar", "").is_empty());
+    }
+
+    #[test]
+    fn unrar_banners_are_compared_by_line() {
+        let list = [rel("7.3", "7.3.3", false)];
+        let newer = |banner: &str| newer_release(&installed_version("unrar", banner), &list).map(|r| r.version.as_str());
+        assert_eq!(newer("UNRAR 7.20 freeware Copyright (c) 1993-2025"), Some("7.3.3"));
+        assert_eq!(newer("UNRAR 7.33 freeware"), None, "the same line");
+        assert_eq!(newer("7.3.1"), Some("7.3.3"), "installed by the panel, so known exactly");
     }
 
     #[test]

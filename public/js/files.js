@@ -605,4 +605,3 @@ window.filesNewFile = filesNewFile;
 window.filesNewFolder = filesNewFolder;
 window.filesDelete = filesDelete;
 window.handleFilesUpload = handleFilesUpload;
-window.setupFileDropzone = setupFileDropzone;

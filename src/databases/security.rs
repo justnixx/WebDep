@@ -1,5 +1,4 @@
 use std::path::Path;
-#[cfg(unix)]
 use tokio::process::Command;
 
 /// Parse and validate an IPv4/IPv6 address or CIDR notation so malformed/injected rules cannot enter pg_hba.conf or ufw.
@@ -23,30 +22,84 @@ pub fn parse_valid_ip_or_cidr(raw: &str) -> Option<String> {
     }
 }
 
+/// Who may reach a database, checked: the mode, its address list and its domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseAccess {
+    pub mode: String,
+    pub allowed_ips: String,
+    pub domain: String,
+}
+
+impl DatabaseAccess {
+    /// Checks what a person sent. An empty mode means `local`, the safest one. The address list is
+    /// kept only for the mode that uses it.
+    pub fn parse(mode: &str, allowed_ips: &str, domain: &str) -> Result<Self, String> {
+        let mode = match mode.trim() {
+            "" | "local" => "local",
+            "allowlist" => "allowlist",
+            "public" => "public",
+            _ => return Err("Choose who can reach the database: only this server, chosen addresses, or everyone.".into()),
+        };
+        let mut list: Vec<String> = Vec::new();
+        if mode == "allowlist" {
+            for raw in allowed_ips.split([',', '\n', ';']).map(str::trim).filter(|s| !s.is_empty()) {
+                let cidr = parse_valid_ip_or_cidr(raw).ok_or_else(|| format!("\"{raw}\" is not an IP address or a range like 203.0.113.0/24."))?;
+                if cidr.ends_with("/0") {
+                    return Err(format!("\"{raw}\" lets everyone in. Choose \"Everyone\" if that is what you want."));
+                }
+                if !list.iter().any(|l| l == raw) {
+                    list.push(raw.to_string());
+                }
+            }
+            if list.is_empty() {
+                return Err("Enter at least one IP address that may reach the database.".into());
+            }
+        }
+        Ok(Self { mode: mode.into(), allowed_ips: list.join(", "), domain: parse_database_domain(domain)? })
+    }
+}
+
+/// A host name without scheme, path or port: a database is reached by name and its own port.
+fn parse_database_domain(raw: &str) -> Result<String, String> {
+    let name = raw.trim().trim_end_matches(['/', '.']).to_lowercase();
+    if name.is_empty() {
+        return Ok(name);
+    }
+    let ok = name.len() <= 253
+        && name.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+    if ok {
+        Ok(name)
+    } else {
+        Err("Enter only the domain name, like db.example.com, without https:// or a port.".into())
+    }
+}
+
 /// Subnet of the WireGuard mesh between nodes.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub const MESH_SUBNET: &str = "10.200.0.0/16";
 
 pub fn generate_pg_hba(access_mode: &str, allowed_ips: &str) -> String {
     let mut hba = String::new();
     hba.push_str("# PostgreSQL Client Authentication Configuration File (WebDep Managed)\n");
     hba.push_str("# TYPE  DATABASE        USER            ADDRESS                 METHOD\n");
-    // Unix-socket ("local") rules are not supported on Windows and make PostgreSQL reject pg_hba.conf
-    if !cfg!(windows) {
-        hba.push_str("local   all             all                                     trust\n");
-    }
+    hba.push_str("local   all             all                                     trust\n");
     hba.push_str("host    all             all             127.0.0.1/32            scram-sha-256\n");
     hba.push_str("host    all             all             ::1/128                 scram-sha-256\n");
     // Allow encrypted Web-Node WireGuard P2P mesh subnet for cross-node DB connections
     hba.push_str("host    all             all             10.200.0.0/16           scram-sha-256\n");
 
     if access_mode == "public" {
-        hba.push_str("host    all             all             0.0.0.0/0               scram-sha-256\n");
-        hba.push_str("host    all             all             ::/0                    scram-sha-256\n");
+        // `hostssl`: a connection without encryption matches no line and is refused.
+        hba.push_str("hostssl all             all             0.0.0.0/0               scram-sha-256\n");
+        hba.push_str("hostssl all             all             ::/0                    scram-sha-256\n");
     } else if access_mode == "allowlist" {
         for raw in allowed_ips.split([',', '\n', ';']) {
             if let Some(cidr) = parse_valid_ip_or_cidr(raw) {
-                hba.push_str(&format!("host    all             all             {:<23} scram-sha-256\n", cidr));
+                hba.push_str(&format!("hostssl all             all             {:<23} scram-sha-256\n", cidr));
             }
         }
     }
@@ -142,7 +195,6 @@ pub async fn sync_firewall_rules(port: u16, access_mode: &str, allowed_ips: &str
     if port == 0 || !crate::runtime::port::firewall_management_enabled() {
         return;
     }
-    #[cfg(unix)]
     {
         // The WireGuard mesh is private and encrypted: other nodes (and the core) may always reach
         // the database over it, whatever the public access mode is.
@@ -171,17 +223,12 @@ pub async fn sync_firewall_rules(port: u16, access_mode: &str, allowed_ips: &str
             }
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (port, access_mode, allowed_ips);
-    }
 }
 
 pub async fn remove_firewall_rules(port: u16, allowed_ips: &str) {
     if port == 0 || !crate::runtime::port::firewall_management_enabled() {
         return;
     }
-    #[cfg(unix)]
     {
         let _ = Command::new("sudo").args(["ufw", "delete", "allow", &format!("{}/tcp", port)]).output().await;
         let _ = Command::new("sudo")
@@ -200,10 +247,6 @@ pub async fn remove_firewall_rules(port: u16, allowed_ips: &str) {
                     .await;
             }
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (port, allowed_ips);
     }
 }
 
@@ -225,6 +268,27 @@ mod tests {
         assert!(text.starts_with("port = 5432\n"));
         assert_eq!(text.lines().filter(|l| l.trim() == TCP_ONLY_SETTING).count(), 1);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn database_access_is_checked_and_local_by_default() {
+        let parse = DatabaseAccess::parse;
+        assert_eq!(parse("", "", "").unwrap().mode, "local");
+        let chosen = parse("allowlist", "203.0.113.9\n10.0.0.0/8, 203.0.113.9", " DB.Example.com. ").unwrap();
+        assert_eq!((chosen.allowed_ips.as_str(), chosen.domain.as_str()), ("203.0.113.9, 10.0.0.0/8", "db.example.com"));
+        assert_eq!(parse("local", "nonsense", "").unwrap().allowed_ips, "");
+        for (mode, ips, domain) in [
+            ("open", "", ""),
+            ("allowlist", " ", ""),
+            ("allowlist", "1.2.3.4, all", ""),
+            ("allowlist", "0.0.0.0/0", ""),
+            ("local", "", "https://db.example.com"),
+            ("local", "", "db.example.com:5432"),
+            ("local", "", "*.example.com"),
+            ("local", "", "db example; rm"),
+        ] {
+            assert!(parse(mode, ips, domain).is_err(), "{mode} {ips} {domain}");
+        }
     }
 
     #[test]

@@ -47,7 +47,6 @@ pub fn write_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()
     }
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
@@ -57,14 +56,11 @@ pub fn write_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()
     }
     let mut f = options.open(path)?;
     f.write_all(bytes)?;
-    #[cfg(unix)]
     if let Some(m) = mode {
         use std::os::unix::fs::PermissionsExt;
         // `mode` above only applies to new files: set it on the open file, never through a path.
         f.set_permissions(fs::Permissions::from_mode(m))?;
     }
-    #[cfg(not(unix))]
-    let _ = mode;
     Ok(())
 }
 
@@ -74,7 +70,6 @@ pub fn write_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()
 pub fn open_regular_file(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
@@ -187,7 +182,6 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     let mut input = open_regular_file(from)?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         // Refuses a symlink swapped in after the check above instead of writing through it.
@@ -201,17 +195,10 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 fn copy_symlink(from: &Path, to: &Path) -> io::Result<()> {
     let target = fs::read_link(from)?;
     remove_entry(to)?;
     std::os::unix::fs::symlink(target, to)
-}
-
-#[cfg(not(unix))]
-fn copy_symlink(_from: &Path, _to: &Path) -> io::Result<()> {
-    // Symlinks need extra rights on Windows; the panel never created them there.
-    Ok(())
 }
 
 #[cfg(test)]
@@ -241,7 +228,6 @@ mod tests {
         assert!(!dst.join(".git").exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn never_writes_through_or_reads_through_symlinks() {
         use std::os::unix::fs::symlink;
@@ -275,7 +261,6 @@ mod tests {
         assert_eq!(resolve_within(&base, &base.join("a")).unwrap(), fs::canonicalize(base.join("a")).unwrap());
     }
 
-    #[cfg(unix)]
     #[test]
     fn symlinks_planted_by_an_app_are_not_followed() {
         use std::os::unix::fs::symlink;

@@ -1,0 +1,137 @@
+/**
+ * The frame around every page: top bar with icon menu, the phone bar with its "More" sheet,
+ * page headings, and the search window.
+ */
+#app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; width: 100%; overflow: hidden; }
+#app::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(180deg, var(--ink-2), transparent 420px),
+    linear-gradient(var(--ink-1) 1px, transparent 1px) 0 0 / 56px 56px,
+    linear-gradient(90deg, var(--ink-1) 1px, transparent 1px) 0 0 / 56px 56px,
+    var(--bg-canvas);
+}
+.main-wrapper { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.content-area { flex: 1; min-height: 0; overflow: auto; overflow-x: hidden; padding: 24px 24px 56px; scrollbar-gutter: stable; }
+.content-area > * { max-width: var(--page-w); margin-left: auto; margin-right: auto; }
+.view-section { display: none; }
+.view-section.active { display: block; }
+
+/* ---------- Top bar ---------- */
+.top-header { position: relative; z-index: 30; flex: none; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-header) 92%, transparent); }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; height: var(--header-h); max-width: calc(var(--page-w) + 48px); margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 12px; flex: none; padding: 4px; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-main); cursor: pointer; text-align: left; }
+.brand img { width: 38px; height: 38px; }
+/* The logo follows the colour strength too: its own blues are very bright on a dark bar. */
+.brand img, .brand-icon img { filter: saturate(calc(0.35 + 0.5 * var(--colour))) brightness(calc(0.65 + 0.3 * var(--colour))); }
+.brand-text { display: grid; font-family: var(--font-menu); text-transform: uppercase; letter-spacing: 0.06em; }
+.brand-text strong { font-size: 20px; font-weight: 700; line-height: 1.1; }
+.brand-text small { font-size: 11px; line-height: 1.5; color: var(--text-muted); }
+
+.topnav { display: flex; gap: 2px; }
+.topnav .nav-item {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-width: 74px; height: 58px; padding: 4px 8px; border: 0; border-radius: var(--radius-md); background: none;
+  color: var(--text-normal); font: 600 13px var(--font-menu); white-space: nowrap; cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+.nav-item svg { width: 20px; height: 20px; stroke-width: 1.7; }
+.topnav .nav-item:hover { background: var(--ink-3); color: var(--text-main); }
+.topnav .nav-item.active { color: var(--text-main); }
+.topnav .nav-item.active svg { color: var(--accent); }
+.topnav .nav-item.active::after { content: ""; position: absolute; inset: auto 14px -7px; height: 3px; border-radius: 3px; background: var(--accent); }
+
+/* Counts stay out of the top menu: the pages and the Admin tiles show them. Alerts stay. */
+.nav-badge-count { display: none; }
+.nav-badge-alert {
+  min-width: 20px; padding: 1px 6px; border: 1px solid var(--warning-border); border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--warning) 14%, var(--bg-card)); color: var(--warning); font: 600 11.5px/1.45 var(--font-sans); text-align: center;
+}
+.nav-badge-danger { border-color: var(--danger-border); background: color-mix(in srgb, var(--danger) 14%, var(--bg-card)); color: var(--danger); }
+.topnav .nav-badge-alert, .mobile-bottom-nav .nav-badge-alert { position: absolute; top: 0; left: calc(50% + 10px); }
+
+.topbar-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.top-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-width: 44px; height: 44px; padding: 0 12px;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--ink-2); color: var(--text-normal); font: 600 14px var(--font-menu); cursor: pointer;
+}
+.top-btn:hover, .top-btn.active { background: var(--ink-4); color: var(--text-main); }
+.top-btn svg { width: 19px; height: 19px; stroke-width: 1.8; }
+.user-avatar { width: 27px; height: 27px; border-radius: 50%; display: grid; place-items: center; flex: none; font: 600 12px var(--font-menu); background: color-mix(in srgb, var(--accent) 34%, var(--bg-card)); color: var(--text-main); }
+.user-snippet { display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.user-snippet .user-avatar { width: 38px; height: 38px; font-size: 13.5px; }
+.user-snippet:hover .user-avatar, .user-snippet.active .user-avatar { box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--border-medium); }
+
+/* A quiet dot while the panel answers, a clear message when it does not. */
+.server-pill:empty { display: none; }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); display: inline-block; flex: none; }
+.status-dot.online { background: var(--success); }
+.status-dot.offline { background: var(--danger); }
+.status-dot.maintenance, .status-dot.building { background: var(--warning); }
+/* Restarting */
+.status-dot.restarting { background: var(--restart); }
+:is(.status-dot.building, .status-dot.restarting) { animation: dotBlink 1.2s ease-in-out infinite; }
+@keyframes dotBlink { 50% { opacity: 0.35; } }
+
+/* ---------- Phone bar and "More" ---------- */
+.mobile-bottom-nav { display: none; }
+.more-backdrop { position: fixed; inset: 0; z-index: 60; background: var(--scrim-backdrop); backdrop-filter: blur(6px); }
+.more-menu { position: fixed; left: 10px; right: 10px; bottom: calc(74px + env(safe-area-inset-bottom, 0px)); z-index: 61; max-width: 560px; max-height: calc(100dvh - 150px); margin: 0 auto; overflow: auto; padding: 14px; border: 1px solid var(--border-medium); border-radius: var(--radius-xl); background: var(--bg-card); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); }
+.more-menu .eyebrow { margin: 14px 4px 8px; }
+.more-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.more-item { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 68px; padding: 8px 4px; border: 1px solid var(--border-subtle); border-radius: 14px; background: var(--ink-2); color: var(--text-main); font: 600 12px/1.2 var(--font-menu); text-align: center; cursor: pointer; }
+.more-item svg { width: 20px; height: 20px; stroke-width: 1.7; color: var(--tone-soft, var(--text-normal)); }
+.more-item[aria-current] { border-color: var(--accent-border); background: var(--accent-glow); }
+.more-item .nav-badge-alert { position: absolute; top: 5px; right: 5px; }
+.more-credit { margin-top: 14px; text-align: center; font-size: 12px; color: var(--text-dim); }
+
+/* ---------- Page headings ---------- */
+.eyebrow { font-size: 11.5px; font-weight: 600; letter-spacing: 0.13em; text-transform: uppercase; color: var(--text-dim); }
+.view-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 28px; margin-bottom: 20px; }
+.view-title-group { min-width: 0; }
+.view-title-group h1, .home-head h1 { font: 400 42px/1 var(--font-display); letter-spacing: 0.035em; text-transform: uppercase; color: var(--text-main); margin-top: 6px; }
+.view-header-sub h1 { font-size: 24px; }
+.view-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.crumb { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 14px; padding: 4px 6px 4px 0; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font: 600 14px var(--font-menu); cursor: pointer; }
+.crumb:hover { color: var(--text-main); }
+.crumb svg { width: 16px; height: 16px; stroke-width: 2; }
+.section-title, .card-heading { font: 400 22px/1.1 var(--font-display); letter-spacing: 0.035em; text-transform: uppercase; color: var(--text-main); }
+.admin-group { margin-top: 22px; }
+.admin-group:not(:has(.tile:not([hidden]))) { display: none; }
+.admin-group .section-title { margin-bottom: 10px; }
+
+/* ---------- Search window ---------- */
+#modal-palette { align-items: flex-start; padding-top: 14vh; }
+.palette { padding: 10px; }
+.palette .form-control { min-height: 48px; font-size: 15px; }
+.palette-results { display: grid; gap: 2px; margin-top: 8px; }
+.palette-item { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 10px; border: 0; border-radius: 10px; background: none; color: var(--text-main); text-align: left; cursor: pointer; font-size: 14px; }
+.palette-item strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.palette-item small { color: var(--text-dim); font-size: 12.5px; }
+.palette-item:hover, .palette-item[aria-selected="true"] { background: var(--ink-3); }
+.palette-mark { display: grid; place-items: center; color: var(--text-muted); }
+.palette-mark svg, .palette-mark img { width: 20px; height: 20px; }
+.palette-empty { padding: 14px; color: var(--text-dim); text-align: center; }
+
+@media (max-width: 1060px) {
+  .brand-text small { display: none; }
+  .topnav .nav-item { min-width: 64px; padding: 4px 5px; font-size: 12.5px; }
+}
+@media (max-width: 900px) {
+  :root { --header-h: 62px; }
+  .topnav { display: none; }
+  .topbar { padding: 0 16px; }
+  .content-area { padding: 18px 16px 28px; scrollbar-gutter: auto; }
+  .mobile-bottom-nav { display: flex; flex: none; z-index: 62; position: relative; padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border-subtle); background: var(--bg-card); }
+  .mobile-nav-item { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 52px; padding: 4px 2px; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-muted); font: 600 11.5px var(--font-menu); cursor: pointer; }
+  .mobile-nav-item svg { width: 21px; height: 21px; stroke-width: 1.7; }
+  .mobile-nav-item.active { color: var(--text-main); }
+  .mobile-nav-item.active svg { color: var(--accent); }
+  #more-open svg { fill: currentColor; stroke: none; }
+  .view-title-group h1, .home-head h1 { font-size: 34px; }
+  .view-header-sub h1 { font-size: 22px; }
+}
+@media (max-width: 560px) {
+  .view-actions { width: 100%; }
+  .view-actions > .form-control { flex: 1 1 160px; width: auto !important; }
+}

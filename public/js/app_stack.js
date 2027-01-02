@@ -26,7 +26,7 @@ const TYPES = {
 const ON_NODE = ['express', 'nextjs', 'nuxt', 'vitejs', 'react', 'vuejs', 'svelte', 'angular', 'astro', 'javascript', 'typescript'];
 
 // Whole words only, most telling first: "npx vite preview" is Vite before it is Node.js.
-const word = (names) => new RegExp(`(?:^|[\\s/\\\\;&|(])(?:${names})(?:\\.exe|\\.cmd)?(?=$|[\\s;&|)@])`);
+const word = (names) => new RegExp(`(?:^|[\\s/\\\\;&|(])(?:${names})(?=$|[\\s;&|)@])`);
 const file = (exts) => new RegExp(`[\\w\\-*]\\.(?:${exts})(?=$|[\\s;&|)'":])`);
 const COMMANDS = [
   ['docker', word('docker|docker-compose|podman')],

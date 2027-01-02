@@ -8,12 +8,12 @@ on:
     tags:
       - "v[0-9]*.[0-9]*.[0-9]*"
       - "!v*-*"
-  # Pull requests run the same tests, frontend checks and release builds as a push to main/develop,
-  # but never publish a release. They use the read-only token and no secrets (not pull_request_target).
+  # A push to develop only builds and publishes a beta. Everything reaches main through a pull request,
+  # which runs the tests, frontend checks and all release builds but never publishes a release.
+  # Pull requests use the read-only token and no secrets (not pull_request_target).
   pull_request:
     branches:
       - main
-      - develop
   workflow_dispatch:
     inputs:
       bump:
@@ -195,12 +195,15 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+      # Betas from develop are not tested here; the pull request to main tests the same code.
       - name: Setup Rust toolchain
+        if: steps.meta.outputs.is_beta != 'true'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
 
       - name: Cache Cargo dependencies
+        if: steps.meta.outputs.is_beta != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # The runner comes with one older PostgreSQL. With a newer one next to it, the tests move real
@@ -215,9 +218,11 @@ jobs:
           ls -d /usr/lib/postgresql/*
 
       - name: Run Rust test suite
+        if: steps.meta.outputs.is_beta != 'true'
         run: cargo test --no-fail-fast --locked
 
       - name: Check frontend JavaScript syntax
+        if: steps.meta.outputs.is_beta != 'true'
         shell: bash
         run: |
           node --check public/app.js
@@ -228,13 +233,12 @@ jobs:
   sonar_gate:
     name: SonarCloud Quality Gate
     needs: meta_and_test
-    if: needs.meta_and_test.outputs.should_release == 'true' || needs.meta_and_test.outputs.is_pr == 'true'
+    # Only stable releases are gated on SonarCloud. Betas and pull requests are not: the gate checks the
+    # analysis of a pushed commit and needs a secret that fork PRs never get.
+    if: needs.meta_and_test.outputs.should_release == 'true' && needs.meta_and_test.outputs.is_beta != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Wait for SonarCloud analysis & verify Quality Gate
-        # Beta (develop) builds and pull requests are not gated on SonarCloud (the gate checks the
-        # analysis of a pushed commit and needs a secret that fork PRs never get); stable releases from main still are.
-        if: needs.meta_and_test.outputs.is_beta != 'true' && needs.meta_and_test.outputs.is_pr != 'true'
         shell: bash
         env:
           SONAR_HOST_URL: https://sonarcloud.io
@@ -320,7 +324,13 @@ jobs:
   build:
     name: Build Static Binary (${{ matrix.asset_arch }})
     needs: [meta_and_test, sonar_gate]
-    if: needs.meta_and_test.outputs.should_release == 'true' || needs.meta_and_test.outputs.is_pr == 'true'
+    # sonar_gate is skipped for betas and pull requests; for a stable release it must succeed.
+    if: >-
+      ${{ !cancelled()
+      && needs.meta_and_test.result == 'success'
+      && ((needs.meta_and_test.outputs.should_release == 'true' && needs.sonar_gate.result == 'success')
+      || (needs.meta_and_test.outputs.should_release == 'true' && needs.meta_and_test.outputs.is_beta == 'true')
+      || needs.meta_and_test.outputs.is_pr == 'true') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
@@ -433,72 +443,16 @@ jobs:
           name: dist-${{ matrix.asset_arch }}
           path: dist/webdep3-${{ matrix.asset_arch }}.tar.gz
 
-  build_windows:
-    name: Build Windows Binary (windows-x86_64)
-    needs: [meta_and_test, sonar_gate]
-    # Beta builds are Linux aarch64 only.
-    if: (needs.meta_and_test.outputs.should_release == 'true' || needs.meta_and_test.outputs.is_pr == 'true') && needs.meta_and_test.outputs.is_beta != 'true'
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Apply target release version to Cargo manifest
-        shell: bash
-        env:
-          NEXT_VER: ${{ needs.meta_and_test.outputs.next_ver }}
-        run: |
-          awk -v v="$NEXT_VER" '
-            { line=$0; cr=(sub(/\r$/, "", line) ? "\r" : "") }
-            line ~ /^\[package\]$/ { p=1; print $0; next }
-            line ~ /^\[/ { p=0 }
-            p && !done && line ~ /^version[[:space:]]*=/ { sub(/"[^"]+"/, "\"" v "\"", line); done=1; print line cr; next }
-            { print $0 }
-          ' Cargo.toml > Cargo.toml.tmp && mv Cargo.toml.tmp Cargo.toml
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: windows-x86_64
-
-      - name: Build release binary
-        shell: bash
-        env:
-          WEBDEP_RELEASE_TAG: ${{ needs.meta_and_test.outputs.release_tag }}
-          WEBDEP_COMMIT_SHA: ${{ needs.meta_and_test.outputs.short_sha }}
-          WEBDEP_COMMIT_MSG: ${{ needs.meta_and_test.outputs.commit_msg }}
-          WEBDEP_DEFAULT_REPO: ${{ github.repository }}
-        run: cargo build --release
-
-      - name: Package zip and verify binary
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/webdep.exe dist/webdep.exe
-          ./dist/webdep.exe --version
-          Compress-Archive -Path dist/webdep.exe -DestinationPath dist/webdep-windows-x86_64.zip -Force
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: dist-windows-x86_64
-          path: dist/webdep-windows-x86_64.zip
-
   release:
     name: Create GitHub Release
-    needs: [meta_and_test, sonar_gate, build, build_windows]
-    # build_windows is skipped for beta builds, so it must be "success" or "skipped"; everything else must succeed.
+    needs: [meta_and_test, sonar_gate, build]
+    # sonar_gate is skipped for betas only; for a stable release it must succeed.
     if: >-
       ${{ !cancelled()
       && needs.meta_and_test.outputs.should_release == 'true'
-      && needs.sonar_gate.result == 'success'
       && needs.build.result == 'success'
-      && (needs.build_windows.result == 'success' || (needs.build_windows.result == 'skipped' && needs.meta_and_test.outputs.is_beta == 'true')) }}
+      && (needs.meta_and_test.outputs.is_beta == 'true'
+      || needs.sonar_gate.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -526,7 +480,7 @@ jobs:
         run: |
           cd release-artifacts
           shopt -s nullglob
-          sha256sum webdep3-linux-*.tar.gz webdep-windows-*.zip > checksums.txt
+          sha256sum webdep3-linux-*.tar.gz > checksums.txt
           cat checksums.txt
           {
             echo "## WebDep ${RELEASE_TAG}"
@@ -541,7 +495,6 @@ jobs:
             echo "### Included Assets"
             [[ -f webdep3-linux-x86_64.tar.gz ]] && echo "- \`webdep3-linux-x86_64.tar.gz\` — Static Linux \`x86_64\` binary"
             [[ -f webdep3-linux-aarch64.tar.gz ]] && echo "- \`webdep3-linux-aarch64.tar.gz\` — Static Linux \`aarch64\` binary"
-            [[ -f webdep-windows-x86_64.zip ]] && echo "- \`webdep-windows-x86_64.zip\` — Windows \`x86_64\` binary"
             echo "- \`checksums.txt\` — SHA-256 verification checksums"
           } > ../release_notes.md
 
@@ -557,7 +510,9 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           TAG_TARGET="${TARGET_SHA}"
-          if [[ "${REF_TYPE}" != "tag" && "${IS_BETA}" != "true" ]]; then
+          # main only changes through pull requests, so the version commit goes to develop, on top of what
+          # was just released, and reaches main with the next pull request.
+          if [[ "${REF_TYPE}" == "branch" && "${GITHUB_REF_NAME}" == "main" ]]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             awk -v v="$NEXT_VER" '
@@ -576,16 +531,14 @@ jobs:
             ' Cargo.lock > Cargo.lock.tmp && mv Cargo.lock.tmp Cargo.lock
             if ! git diff --quiet -- Cargo.toml Cargo.lock; then
               git add Cargo.toml Cargo.lock
-              git commit -m "chore(release): ${RELEASE_TAG} [skip ci]"
-              if git push origin HEAD:main; then
+              # No "[skip ci]": a squashed pull request would carry it to main and stop the next release.
+              # A push with this token starts no workflow anyway.
+              git commit -m "chore(release): ${RELEASE_TAG}"
+              # Never forced: if develop has newer work it stays put, and versions still count up from the tags.
+              if git push origin HEAD:develop; then
                 TAG_TARGET=$(git rev-parse HEAD)
-                # Bring develop level with main. Never forced: if develop has newer work it stays put.
-                if [[ "${GITHUB_REF_NAME}" == "main" ]] && ! git push origin HEAD:develop; then
-                  echo "Note: develop has commits that are not on main; left as it is."
-                fi
               else
-                echo "Note: could not push version commit to main (continuing with release tag on ${TARGET_SHA})."
-                git reset --hard "${TARGET_SHA}"
+                echo "Note: develop has commits that are not on main; the version commit was left out."
               fi
             fi
           fi

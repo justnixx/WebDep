@@ -38,7 +38,7 @@ cargo run --locked
 ```
 
 The control plane defaults to `http://0.0.0.0:4600` (configurable via `.env`;
-see [README.md](README.md#%EF%B8%8F-configuration)).
+see the [reference](docs/GUIDE.md#reference)).
 
 ---
 
@@ -65,7 +65,7 @@ promises.
 
 ## Commit & Release Conventions
 
-Pushes to `main` trigger automated release evaluation in
+`main` only changes through pull requests. Merging one triggers automated release evaluation in
 [`.github/workflows/release.yml`](.github/workflows/release.yml):
 
 | Commit Message Keyword / Prefix | CI Release Effect |
@@ -83,7 +83,7 @@ When opening documentation-only PRs or commits, include `docs:` or
 ## Branch Structure
 
 - `main`: Rust control plane, embedded frontend (`public/`), and release workflows. Stable releases.
-- `develop`: the same panel code, beta channel. Open pull requests here. Every push publishes a beta pre-release.
+- `develop`: the same panel code, beta channel. Open pull requests here. Every push builds Linux `aarch64` only and publishes a beta pre-release, without tests or SonarCloud. Run the tests locally first; the pull request from `develop` to `main` runs them all.
 - `ios`: the SwiftUI iPhone app only, with its own history. It has no panel code and no workflows.
 - `website`: Static GitHub Pages documentation and showcase site.
 

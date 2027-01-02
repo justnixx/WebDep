@@ -4,6 +4,19 @@ set -e
 cd "$(dirname "$0")"
 APP_DIR="$(pwd)"
 
+# On Linux WebDep always runs as root: only root can enforce CPU and memory limits and keep apps
+# apart from each other. Started by another user, this script starts itself again through sudo.
+if [[ "$(uname -s)" == "Linux" && "$(id -u)" -ne 0 ]]; then
+    if ! command -v sudo >/dev/null 2>&1; then
+        echo "[webdep] ERROR: WebDep must run as root. Sign in as root and run this again." >&2
+        exit 1
+    fi
+    echo "[*] WebDep runs as root. Continuing with sudo..."
+    # Settings given as environment variables go along (by name only, so no value shows in `ps`).
+    keep=$(compgen -e | grep -E '^(WEBDEP_|DATABASE_URL$|DATA_DIR$|HOST$|PORT$)' | paste -sd, - || true)
+    exec sudo ${keep:+"--preserve-env=${keep}"} bash "${APP_DIR}/start.sh" "$@"
+fi
+
 # The project moved from ded-lmfao/WebDep: never pull code or releases from the old name again.
 if [[ -d .git ]] && command -v git >/dev/null 2>&1; then
     origin_url=$(git remote get-url origin 2>/dev/null || true)
@@ -106,6 +119,180 @@ if [[ "$MODE" == "--stop" || "$MODE" == "stop" ]]; then
     echo "[+] WebDep stopped."
     exit 0
 fi
+
+# --- Running as root -----------------------------------------------------------------------------
+# Earlier versions ran the services as the user who typed `sudo`. Everything below moves such an
+# install to root once, and does nothing on an install that already runs as root.
+
+SWITCHED_SERVICES=()
+
+# The panel's data folder (DATA_DIR in .env, else data/).
+data_dir() {
+    local dir
+    dir=$(grep -E '^DATA_DIR=' .env 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d "\"'[:space:]" || true)
+    dir="${dir:-data}"
+    [[ "$dir" == /* ]] || dir="${APP_DIR}/${dir#./}"
+    echo "$dir"
+}
+
+# The user a service really runs as (override files included). Empty when it is not installed.
+unit_user() {
+    local user
+    [[ -f "/etc/systemd/system/$1.service" ]] || return 0
+    user=$(systemctl show -p User --value "$1" 2>/dev/null || true)
+    echo "${user:-root}"
+}
+
+# True when a service, or the panel's own database, still belongs to another user than root.
+needs_root_switch() {
+    local svc user owner
+    for svc in webdep-core webdep-node webdep; do
+        user=$(unit_user "$svc")
+        if [[ -n "$user" && "$user" != "root" ]]; then return 0; fi
+    done
+    # PostgreSQL itself refuses to run as root: under a root panel its files belong to `postgres`.
+    owner=$(stat -c %U "$(data_dir)/control-pg/pgdata" 2>/dev/null || true)
+    [[ -n "$owner" && "$owner" != "root" && "$owner" != "postgres" ]]
+}
+
+is_database_process() {
+    case "$(cat "/proc/$1/comm" 2>/dev/null)" in
+        postgres|postmaster|redis-server|valkey-server|mariadbd|mysqld) return 0 ;;
+    esac
+    return 1
+}
+
+# The panel, its apps and its databases. They outlive the service (KillMode=process), so they are
+# found by control group, by program folder, by the marker every app carries, and databases by
+# their data folder.
+webdep_pids() {
+    local proc pid exe cwd data
+    data=$(data_dir)
+    {
+        cat /sys/fs/cgroup/system.slice/webdep{,-core,-node}.service/cgroup.procs \
+            /sys/fs/cgroup/systemd/system.slice/webdep{,-core,-node}.service/cgroup.procs \
+            /sys/fs/cgroup/webdep/*/cgroup.procs 2>/dev/null || true
+        for proc in /proc/[0-9]*; do
+            pid="${proc#/proc/}"
+            exe=$(readlink "$proc/exe" 2>/dev/null) || continue
+            cwd=$(readlink "$proc/cwd" 2>/dev/null || true)
+            if [[ "$exe" == "$APP_DIR"/* ]] \
+                || { [[ "$cwd" == "$data"/* ]] && is_database_process "$pid"; } \
+                || grep -qz '^WEBDEP_PROJECT_ID=' "$proc/environ" 2>/dev/null; then
+                echo "$pid"
+            fi
+        done
+    } | sort -un | grep -vxE "$$|${PPID}" || true
+}
+
+# Stops everything WebDep runs. Databases get up to 90 seconds to write their data and are never
+# killed: when one does not stop, this fails and the caller leaves the install as it was.
+stop_everything() {
+    local pid pids parent left waited
+    pids=$(webdep_pids)
+    for pid in $pids; do
+        case "$(cat "/proc/$pid/comm" 2>/dev/null)" in
+            # INT makes PostgreSQL close its connections and stop; TERM would wait for the apps.
+            # Only its main process gets it: that one stops the others in the right order.
+            postgres|postmaster)
+                parent=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status" 2>/dev/null || true)
+                case "$(cat "/proc/${parent:-0}/comm" 2>/dev/null)" in
+                    postgres|postmaster) ;;
+                    *) kill -INT "$pid" 2>/dev/null || true ;;
+                esac
+                ;;
+            *) kill -TERM "$pid" 2>/dev/null || true ;;
+        esac
+    done
+    for ((waited=0; waited<90; waited++)); do
+        left=0
+        for pid in $(webdep_pids); do
+            if is_database_process "$pid"; then left=1; fi
+        done
+        if [[ "$left" == "0" && "$waited" -ge 5 ]]; then break; fi
+        sleep 1
+    done
+    [[ "$left" == "0" ]] || return 1
+    # What is left are apps that ignore TERM and the log relays, which only stop on KILL.
+    for pid in $(webdep_pids); do
+        is_database_process "$pid" || kill -KILL "$pid" 2>/dev/null || true
+    done
+}
+
+# The program and its settings belong to root, so no other user can change what runs as root.
+# Takes the users they may belong to now; files of other users (apps, databases) are left alone.
+own_program_files() {
+    local old
+    for old in "${SUDO_USER:-}" "$@"; do
+        [[ -n "$old" && "$old" != "root" ]] || continue
+        find "$APP_DIR" \( -path "${APP_DIR}/data" -o -path "$(data_dir)" \) -prune \
+            -o -user "$old" -exec chown -h root:root {} + \
+            || echo "[!] Some program files could not be given to root."
+    done
+}
+
+# The panel's data goes to root. Databases and apps get their own folders back when they start. Git
+# clones keep their owner on purpose: the panel deletes and clones again what root did not create,
+# because an app could have put commands in there that would now run as root.
+own_data_files() {
+    local data
+    data=$(data_dir)
+    [[ -d "$data" ]] || return 0
+    find "${data}/" -type d -name repo -exec test -d '{}/.git' \; -prune -o -exec chown -h root:root {} + \
+        || echo "[!] Some data files could not be given to root."
+}
+
+start_switched_services() {
+    local svc
+    for svc in ${SWITCHED_SERVICES[@]+"${SWITCHED_SERVICES[@]}"}; do
+        systemctl start "$svc" || true
+    done
+}
+
+# Moves an install from another user to root, and starts the services that were running again.
+switch_to_root() {
+    [[ "$(uname -s)" == "Linux" ]] || return 0
+    needs_root_switch || return 0
+    if grep -q 'webdep' /proc/self/cgroup 2>/dev/null; then
+        echo "[webdep] ERROR: run this from an SSH session, not from inside WebDep: it has to stop everything WebDep runs." >&2
+        exit 1
+    fi
+    echo "[*] This install runs as another user. Switching it to root."
+    echo "    Apps and databases stop now and start again with the panel."
+    local svc unit owners=()
+    for svc in webdep-node webdep-core webdep; do
+        owners+=("$(unit_user "$svc")")
+        if systemctl is-active --quiet "$svc" 2>/dev/null; then
+            SWITCHED_SERVICES=("$svc" ${SWITCHED_SERVICES[@]+"${SWITCHED_SERVICES[@]}"})
+        fi
+        systemctl stop "$svc" 2>/dev/null || true
+    done
+    if ! stop_everything; then
+        start_switched_services
+        echo "[webdep] ERROR: a database did not stop within 90 seconds, so nothing was changed. WebDep was started again as before." >&2
+        exit 1
+    fi
+    if ! id postgres >/dev/null 2>&1; then
+        useradd --system --no-create-home --shell /usr/sbin/nologin postgres
+    fi
+    own_data_files
+    own_program_files "${owners[@]}"
+    for svc in webdep-core webdep-node webdep; do
+        unit="/etc/systemd/system/${svc}.service"
+        [[ -f "$unit" ]] || continue
+        sed -i 's/^User=.*/User=root/' "$unit"
+    done
+    systemctl daemon-reload 2>/dev/null || true
+    for svc in webdep-core webdep-node webdep; do
+        [[ -n "$(unit_user "$svc")" && "$(unit_user "$svc")" != "root" ]] || continue
+        # An override file sets another user: this one is read last and wins.
+        mkdir -p "/etc/systemd/system/${svc}.service.d"
+        printf '[Service]\nUser=root\n' > "/etc/systemd/system/${svc}.service.d/zz-webdep-root.conf"
+        systemctl daemon-reload 2>/dev/null || true
+    done
+    start_switched_services
+    echo "[+] WebDep now runs as root."
+}
 
 detect_repo_slug() {
     if [[ -n "${WEBDEP_REPO:-}" ]]; then
@@ -215,6 +402,10 @@ if [[ "$MODE" == "--update" || "$MODE" == "update" ]]; then
     fi
     rm -f .env.update-bak 2>/dev/null || true
 
+    switch_to_root
+    own_program_files
+    rm -f /etc/sudoers.d/webdep-firewall
+
     restarted_any=0
     if command -v systemctl >/dev/null 2>&1; then
         for svc in webdep-core webdep-node webdep; do
@@ -322,21 +513,13 @@ PORT="${PORT:-4600}"
 PUBLIC_IP=$(curl -s --max-time 2 https://api.ipify.org || hostname -I 2>/dev/null | awk '{print $1}' || echo "127.0.0.1")
 
 # Automatically configure UFW & iptables firewall rules so ports are open out-of-the-box
-SERVICE_USER="${SUDO_USER:-$(whoami)}"
-fix_service_permissions() {
-    if [[ -n "$SERVICE_USER" && "$SERVICE_USER" != "root" ]]; then
-        local svc_group
-        svc_group=$(id -gn "$SERVICE_USER" 2>/dev/null || echo "$SERVICE_USER")
-        $SUDO chown -R "${SERVICE_USER}:${svc_group}" "${APP_DIR}/data" "${APP_DIR}/target" 2>/dev/null || true
-        [[ -f "${APP_DIR}/.env" ]] && $SUDO chown "${SERVICE_USER}:${svc_group}" "${APP_DIR}/.env" 2>/dev/null || true
-    fi
-}
+# Who signs in over SSH (only for the tunnel commands shown below). The services run as root.
+LOGIN_USER="${SUDO_USER:-$(whoami)}"
 
 # write_unit <name> <description> <exec flag> <After=> [Wants=]
 write_unit() {
     local name="$1" desc="$2" flag="$3" after="$4" wants="${5:-}"
-    local user_home wants_line=""
-    user_home=$(eval echo "~${SERVICE_USER}")
+    local wants_line=""
     [[ -n "$wants" ]] && wants_line="Wants=${wants}"
     $SUDO tee "/etc/systemd/system/${name}.service" >/dev/null <<EOF
 [Unit]
@@ -346,14 +529,14 @@ ${wants_line}
 
 [Service]
 Type=simple
-User=${SERVICE_USER}
+User=root
 WorkingDirectory=${APP_DIR}
 ExecStart=${APP_DIR}/target/release/webdep ${flag}
 Restart=always
 RestartSec=3
 KillMode=process
 Environment=RUST_LOG=webdep=info
-Environment="PATH=${user_home}/.cargo/bin:/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/root/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Environment="MALLOC_ARENA_MAX=2"
 Environment="MALLOC_TRIM_THRESHOLD_=65536"
 
@@ -366,7 +549,7 @@ print_panel_info() {
     echo "    - Panel Address:       ${PUBLIC_IP}:${PORT}"
     echo "    - Localhost:           127.0.0.1:${PORT}"
     if [[ "${PUBLIC_IP}" != "127.0.0.1" ]]; then
-        echo "    - Secure SSH Tunnel:   ssh -N -L ${PORT}:127.0.0.1:${PORT} ${SERVICE_USER}@${PUBLIC_IP}"
+        echo "    - Secure SSH Tunnel:   ssh -N -L ${PORT}:127.0.0.1:${PORT} ${LOGIN_USER}@${PUBLIC_IP}"
         echo "                           (Recommended: enables encrypted transit & browser Passkey authentication)"
     fi
 }
@@ -434,7 +617,9 @@ if [[ "$HAS_PRIVS" == "1" ]]; then
         $SUDO ufw allow 443/tcp >/dev/null 2>&1 || true
         $SUDO ufw allow 51820/udp >/dev/null 2>&1 || true
         $SUDO ufw allow "${PORT}/tcp" >/dev/null 2>&1 || true
-        $SUDO ufw allow "${P2P_PORT}/tcp" >/dev/null 2>&1 || true
+        # Apps move between servers over WireGuard only, which has its own rule. Older versions
+        # opened this port to everyone.
+        $SUDO ufw delete allow "${P2P_PORT}/tcp" >/dev/null 2>&1 || true
         $SUDO ufw --force enable >/dev/null 2>&1 || true
     fi
     if ! command -v wg >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
@@ -442,16 +627,13 @@ if [[ "$HAS_PRIVS" == "1" ]]; then
         apt_get update -y >/dev/null 2>&1 && apt_get install -y wireguard-tools >/dev/null 2>&1 || true
     fi
     if command -v iptables >/dev/null 2>&1; then
-        for p in 80 443 "${PORT}" "${P2P_PORT}"; do
+        for p in 80 443 "${PORT}"; do
             $SUDO iptables -C INPUT -p tcp --dport "$p" -m conntrack --ctstate NEW -j ACCEPT 2>/dev/null || \
                 $SUDO iptables -I INPUT 1 -p tcp --dport "$p" -m conntrack --ctstate NEW -j ACCEPT 2>/dev/null || true
         done
     fi
-    # Allow WebDep service user to automatically open ports in UFW/iptables, manage WireGuard mesh, reload Caddy, install VPS runtime modules & restart WebDep
-    if [[ -d "/etc/sudoers.d" ]]; then
-        echo "${SERVICE_USER} ALL=(ALL) NOPASSWD: /usr/sbin/ufw, /usr/sbin/iptables, /usr/bin/wg, /usr/bin/wg-quick, /usr/bin/apt-get, /usr/bin/dnf, /usr/bin/yum, /sbin/apk, /usr/bin/apk, /usr/bin/pacman, /usr/bin/systemctl reload caddy, /usr/bin/systemctl restart webdep, /bin/systemctl restart webdep, /usr/bin/systemctl restart webdep-core, /bin/systemctl restart webdep-core, /usr/bin/systemctl restart webdep-node, /bin/systemctl restart webdep-node" | $SUDO tee /etc/sudoers.d/webdep-firewall >/dev/null 2>&1 || true
-        $SUDO chmod 0440 /etc/sudoers.d/webdep-firewall 2>/dev/null || true
-    fi
+    # Earlier versions let the service user run some commands as root without a password.
+    rm -f /etc/sudoers.d/webdep-firewall
     ensure_caddy
     # A system Caddy (systemd unit) reads only /etc/caddy/Caddyfile, but the panel writes each
     # site to data/caddy/<slug>.caddy and reloads that unit. Import those files so panel domains go live.
@@ -472,6 +654,8 @@ if [[ "$HAS_PRIVS" == "1" ]]; then
     fi
 fi
 
+switch_to_root
+
 if [[ "$ROLE_MODE" == "node" ]]; then
     if [[ -n "$JOIN_URL" ]]; then
         echo "[*] Enrolling Web-Node into Web-Core (${JOIN_URL})..."
@@ -487,7 +671,7 @@ if [[ "$ROLE_MODE" == "node" ]]; then
             exit 1
         fi
         echo "[*] Installing systemd service (/etc/systemd/system/webdep-node.service)..."
-        fix_service_permissions
+        own_program_files
         write_unit webdep-node "WebDep Web-Node Execution & Mesh Agent" --node network-online.target network-online.target
         $SUDO systemctl daemon-reload
         $SUDO systemctl enable webdep-node
@@ -508,7 +692,7 @@ if [[ "$INSTALL_SERVICE" == "1" ]]; then
         echo "[*] Installing dashboard-only Web-Core systemd service..."
         # A dashboard-only host must not keep a local Web-Node from an earlier Core+Node install.
         $SUDO systemctl disable --now webdep-node 2>/dev/null || true
-        fix_service_permissions
+        own_program_files
         write_unit webdep-core "WebDep Web-Core Control Plane" --core network.target
         $SUDO systemctl daemon-reload
         $SUDO systemctl enable webdep-core
@@ -522,7 +706,7 @@ if [[ "$INSTALL_SERVICE" == "1" ]]; then
 
     echo "[*] Installing Web-Core + paired local Web-Node systemd services..."
     ./target/release/webdep --pair-local
-    fix_service_permissions
+    own_program_files
     write_unit webdep-core "WebDep Web-Core Control Plane" --core network.target
     write_unit webdep-node "WebDep Local Web-Node Execution & Mesh Agent" --node "network.target webdep-core.service" webdep-core.service
 
@@ -539,6 +723,11 @@ if [[ "$INSTALL_SERVICE" == "1" ]]; then
     exit 0
 fi
 
+if [[ ${#SWITCHED_SERVICES[@]} -gt 0 ]]; then
+    echo "[+] WebDep runs as a service here and is started again. Nothing else to start."
+    exit 0
+fi
+
 CORE_FLAG=()
 [[ "$ROLE_MODE" == "core" ]] && CORE_FLAG=(--core)
 
@@ -550,7 +739,7 @@ if [[ "$DAEMON_MODE" == "1" ]]; then
     echo "    - Panel Address:       ${PUBLIC_IP}:${PORT}"
     echo "    - Localhost:           127.0.0.1:${PORT}"
     if [[ "${PUBLIC_IP}" != "127.0.0.1" ]]; then
-        echo "    - Secure SSH Tunnel:   ssh -N -L ${PORT}:127.0.0.1:${PORT} ${SERVICE_USER}@${PUBLIC_IP}"
+        echo "    - Secure SSH Tunnel:   ssh -N -L ${PORT}:127.0.0.1:${PORT} ${LOGIN_USER}@${PUBLIC_IP}"
         echo "                           (Recommended: enables encrypted transit & browser Passkey authentication)"
     fi
     echo "    - Log file:            data/logs/webdep-server.log"
@@ -561,9 +750,8 @@ fi
 echo "[*] Starting WebDep server on ${PUBLIC_IP}:${PORT} (0.0.0.0:${PORT})"
 echo "[*] Localhost: 127.0.0.1:${PORT}"
 if [[ "${PUBLIC_IP}" != "127.0.0.1" ]]; then
-    echo "[!] Security notice: Direct HTTP over public IP is unencrypted."
-    echo "    Recommended for production: route via Caddy/HTTPS domain, or use an SSH tunnel:"
-    echo "    ssh -N -L ${PORT}:127.0.0.1:${PORT} ${SERVICE_USER}@${PUBLIC_IP}"
+    echo "[!] From another computer the panel only opens encrypted: through a domain with HTTPS, or an SSH tunnel:"
+    echo "    ssh -N -L ${PORT}:127.0.0.1:${PORT} ${LOGIN_USER}@${PUBLIC_IP}"
 fi
 echo "[*] PostgreSQL Control DB: data/control-pg/ (override via DATABASE_URL)"
 echo "[*] Tip: Run './start.sh -d' for background mode or './start.sh --service' for 24/7 systemd auto-start."

@@ -9,7 +9,8 @@ pub struct PgBinaries {
 }
 
 impl PgBinaries {
-    /// The installation used to create new databases: `PG_BIN_DIR` when set, else the newest one.
+    /// The installation used to create new databases: `PG_BIN_DIR` when set, else the one chosen on
+    /// the VPS Modules page, else the newest.
     /// For a data folder that already exists use [`PgBinaries::detect_for`].
     pub fn detect() -> Result<Self, String> {
         Self::installed().into_iter().next().ok_or_else(|| {
@@ -74,17 +75,12 @@ impl PgBinaries {
     pub fn major_version(&self) -> Option<u32> {
         let mut cmd = std::process::Command::new(&self.pg_ctl);
         cmd.arg("--version").stdin(std::process::Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
         let out = cmd.output().ok()?;
         parse_major_version(&String::from_utf8_lossy(&out.stdout))
     }
 
-    /// Every installation on this server, in order of preference: `PG_BIN_DIR`, the standard
-    /// folders (newest first), then `PATH`.
+    /// Every installation on this server, in order of preference: `PG_BIN_DIR`, the one
+    /// chosen in the panel, the standard folders (newest first), then `PATH`.
     pub(crate) fn installed() -> Vec<Self> {
         let mut dirs: Vec<PathBuf> = Vec::new();
         if let Ok(dir) = std::env::var("PG_BIN_DIR") {
@@ -92,17 +88,11 @@ impl PgBinaries {
                 dirs.push(PathBuf::from(dir.trim()));
             }
         }
-
-        #[cfg(windows)]
-        for base in [r"C:\Program Files\PostgreSQL", r"C:\Program Files (x86)\PostgreSQL"] {
-            if let Ok(entries) = std::fs::read_dir(base) {
-                let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-                versions.sort_by(|a, b| b.cmp(a));
-                dirs.extend(versions.into_iter().map(|v| v.join("bin")));
-            }
+        // The version chosen for new databases on the VPS Modules page.
+        if let Ok(chosen) = std::fs::read_link(crate::cluster::module_versions::postgres_choice()) {
+            dirs.push(chosen.join("bin"));
         }
 
-        #[cfg(unix)]
         {
             const VERSIONS: std::ops::RangeInclusive<u32> = 12..=30;
             dirs.extend(VERSIONS.rev().map(|v| PathBuf::from(format!("/usr/lib/postgresql/{v}/bin"))));
@@ -125,10 +115,9 @@ impl PgBinaries {
     }
 
     pub fn from_dir(dir: &Path) -> Option<Self> {
-        let ext = if cfg!(windows) { ".exe" } else { "" };
-        let pg_ctl = dir.join(format!("pg_ctl{}", ext));
-        let initdb = dir.join(format!("initdb{}", ext));
-        let psql = dir.join(format!("psql{}", ext));
+        let pg_ctl = dir.join("pg_ctl");
+        let initdb = dir.join("initdb");
+        let psql = dir.join("psql");
 
         if pg_ctl.is_file() && initdb.is_file() {
             Some(Self {
@@ -167,24 +156,15 @@ pub fn data_major_version(data_dir: &Path) -> Result<Option<u32>, String> {
     }
 }
 
-#[cfg(unix)]
 pub fn is_running_as_root() -> bool {
-    #[cfg(unix)]
-    {
-        std::process::Command::new("id")
-            .arg("-u")
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
-            .unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
+    std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+        .unwrap_or(false)
 }
 
 pub fn make_pg_server_command(prog: &Path, args: &[&str]) -> Command {
-    #[cfg(unix)]
     {
         if is_running_as_root() {
             let has_pg_user = std::process::Command::new("id")
@@ -214,15 +194,6 @@ pub fn make_pg_server_command(prog: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(prog);
     for a in args {
         cmd.arg(a);
-    }
-    // Give PostgreSQL its own hidden console. Sharing WebDep's console ties the server to it: once
-    // WebDep is stopped, the still-running postmaster cannot start new backend processes (they die
-    // with 0xC0000142) and shuts itself down on the next connection.
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
     cmd
 }
@@ -261,23 +232,19 @@ pub fn make_isolated_pg_command(prog: &Path, args: &[&str], db_dir: &Path) -> Co
 }
 
 pub fn ensure_pg_permissions(_db_dir: &Path, _data_dir: Option<&Path>) {
-    #[cfg(unix)]
-    {
-        if is_running_as_root() {
-            ensure_parent_traverse_permissions(_db_dir);
-            let _ = std::process::Command::new("chown")
-                .args(["-R", "postgres:postgres", &_db_dir.to_string_lossy()])
+    if is_running_as_root() {
+        ensure_parent_traverse_permissions(_db_dir);
+        let _ = std::process::Command::new("chown")
+            .args(["-R", "postgres:postgres", &_db_dir.to_string_lossy()])
+            .status();
+        if let Some(d) = _data_dir {
+            let _ = std::process::Command::new("chmod")
+                .args(["0700", &d.to_string_lossy()])
                 .status();
-            if let Some(d) = _data_dir {
-                let _ = std::process::Command::new("chmod")
-                    .args(["0700", &d.to_string_lossy()])
-                    .status();
-            }
         }
     }
 }
 
-#[cfg(unix)]
 fn absolutize_existing_or_cwd(path: &Path) -> PathBuf {
     if let Ok(canon) = std::fs::canonicalize(path) {
         return canon;
@@ -291,7 +258,6 @@ fn absolutize_existing_or_cwd(path: &Path) -> PathBuf {
     }
 }
 
-#[cfg(any(unix, test))]
 fn normalize_lexical_path(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
@@ -309,27 +275,23 @@ fn normalize_lexical_path(path: &Path) -> PathBuf {
     out
 }
 
-#[cfg(unix)]
 pub fn ensure_parent_traverse_permissions(_path: &Path) {
-    #[cfg(unix)]
-    {
-        if is_running_as_root() {
-            let abs = absolutize_existing_or_cwd(_path);
-            let mut curr = abs.parent();
-            while let Some(dir) = curr {
-                if dir == Path::new("/") || dir.as_os_str().is_empty() {
-                    break;
-                }
-                if let Ok(meta) = std::fs::metadata(dir) {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mode = meta.permissions().mode();
-                    if mode & 0o001 == 0 {
-                        let new_mode = mode | 0o001;
-                        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(new_mode));
-                    }
-                }
-                curr = dir.parent();
+    if is_running_as_root() {
+        let abs = absolutize_existing_or_cwd(_path);
+        let mut curr = abs.parent();
+        while let Some(dir) = curr {
+            if dir == Path::new("/") || dir.as_os_str().is_empty() {
+                break;
             }
+            if let Ok(meta) = std::fs::metadata(dir) {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = meta.permissions().mode();
+                if mode & 0o001 == 0 {
+                    let new_mode = mode | 0o001;
+                    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(new_mode));
+                }
+            }
+            curr = dir.parent();
         }
     }
 }
@@ -346,7 +308,6 @@ mod tests {
         assert_eq!(parse_major_version("not a version"), None);
     }
 
-    #[cfg(unix)]
     fn fake_install(root: &Path, major: u32) -> PgBinaries {
         use std::os::unix::fs::PermissionsExt;
         let dir = root.join(major.to_string());
@@ -359,7 +320,6 @@ mod tests {
         PgBinaries::from_dir(&dir).unwrap()
     }
 
-    #[cfg(unix)]
     #[test]
     fn existing_data_keeps_its_own_postgres_version() {
         let root = std::env::temp_dir().join(format!("webdep-pg-versions-{}", std::process::id()));
@@ -385,11 +345,7 @@ mod tests {
     #[test]
     fn normalize_lexical_path_strips_curdir_and_resolves_parentdir() {
         let p = Path::new("/root/webdep/./data/../data/control-pg");
-        let expected = if cfg!(windows) {
-            PathBuf::from(r"\root\webdep\data\control-pg")
-        } else {
-            PathBuf::from("/root/webdep/data/control-pg")
-        };
+        let expected = PathBuf::from("/root/webdep/data/control-pg");
         assert_eq!(normalize_lexical_path(p), expected);
     }
 }

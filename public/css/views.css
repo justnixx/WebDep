@@ -25,70 +25,6 @@
 }
 
 /* Website, Service & Database Cards */
-.project-card.service-card,
-.project-card.database-card,
-.project-card.website-card {
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  box-sizing: border-box;
-  transition: border-color var(--transition-fast);
-}
-
-.project-card.service-card:hover,
-.project-card.database-card:hover,
-.project-card.website-card:hover {
-  border-color: var(--border-medium);
-  background: var(--bg-card-hover);
-}
-
-.project-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-/* Uniform card header icon badge: identical 28px optical size across Websites, Services, and Databases */
-.project-card-icon {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.project-card-icon svg {
-  width: 28px !important;
-  height: 28px !important;
-  max-width: 28px !important;
-  max-height: 28px !important;
-  display: block;
-}
-
-.project-info-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-main);
-  text-decoration: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.project-card-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
-}
 
 /* ---------- Logs ---------- */
 .log-console-wrapper {
@@ -201,7 +137,7 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: rgba(238, 241, 247, 0.08);
+  background: var(--ink-4);
   color: var(--text-main);
   font-size: 10px;
   font-weight: 500;
@@ -322,7 +258,7 @@
 }
 
 .env-row-editing td {
-  background: rgba(238, 241, 247, 0.03) !important;
+  background: var(--ink-2) !important;
 }
 
 .env-raw-textarea {
@@ -342,43 +278,8 @@
 }
 
 /* GitHub token rows */
-.gh-token-row {
-  align-items: center;
-}
-
-/* Mobile bottom navigation (hidden on desktop) */
-.mobile-bottom-nav {
-  display: none;
-}
 
 /* ---------- Decluttered Executive Dashboard Layout ---------- */
-.view-title-group p,
-.ws-breadcrumbs {
-  display: none !important;
-}
-
-/* Overview page specific optimizations */
-#view-overview .view-header {
-  display: none !important;
-}
-
-.overview-stats-grid {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  align-items: stretch;
-  margin-top: 4px;
-  margin-bottom: 16px;
-  gap: 12px;
-}
-
-.overview-stats-grid .stat-card {
-  padding: 12px 16px;
-}
-
-.overview-stats-grid .stat-card-network {
-  grid-column: span 2;
-  justify-content: space-between;
-  gap: 6px;
-}
 
 .overview-net-head {
   display: flex;
@@ -403,320 +304,6 @@
 .overview-net-footer #overview-net-iface {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.overview-stats-grid .stat-value {
-  font-size: 20px;
-}
-
-.overview-stats-grid .stat-label {
-  font-size: 11px;
-}
-
-/* Modern, Clean Compact Card Settings Layout */
-/* Compact cards three to a row (sharing one height, buttons on the bottom edge); cards that grow
-   with content (GitHub tokens, themes, users) take the full width below. */
-.settings-cards-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: stretch;
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-@media (max-width: 1280px) {
-  .settings-cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-.settings-card > .project-card-actions,
-.settings-card form > .project-card-actions {
-  margin-top: auto;
-  padding-top: 12px;
-}
-
-.project-card.settings-card {
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  box-sizing: border-box;
-  margin-bottom: 0;
-  transition: border-color var(--transition-fast);
-}
-
-.project-card.settings-card:hover {
-  border-color: var(--border-medium);
-}
-
-.settings-card-wide {
-  grid-column: 1 / -1;
-}
-
-/* Group headings that split the settings into Platform / Deploy / Access / Appearance. */
-.settings-section-label {
-  grid-column: 1 / -1;
-  margin: 10px 2px -4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-}
-.settings-cards-grid > .settings-section-label:first-child { margin-top: 0; }
-
-/* Accounts card sits in the top row beside Platform Update and Server Controls, so its fields stack.
-   When the page has two columns the card takes the full row and splits into two. */
-.settings-accounts-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-}
-.settings-accounts-col {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-}
-.settings-accounts-actions {
-  margin-top: auto;
-  display: flex;
-  justify-content: flex-end;
-}
-@media (min-width: 901px) and (max-width: 1280px) {
-  .settings-card-accounts { grid-column: 1 / -1; }
-  .settings-accounts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
-  .settings-accounts-col + .settings-accounts-col {
-    padding-left: 24px;
-    border-left: 1px solid var(--border-subtle);
-  }
-}
-@media (min-width: 681px) and (max-width: 900px) {
-  .settings-card-accounts { grid-column: 1 / -1; }
-}
-}
-
-.settings-card-inset {
-  background: var(--bg-alt);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 12px;
-}
-
-.settings-card form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex: 1;
-}
-
-.settings-card .gh-token-row {
-  grid-template-columns: 1fr auto auto !important;
-  gap: 6px !important;
-  padding-top: 8px;
-  border-top: 1px solid rgba(238, 241, 247, 0.04);
-}
-
-.settings-card .gh-token-row:first-child {
-  padding-top: 0;
-  border-top: none;
-}
-
-.settings-card .gh-token-row .gh-token-label-input {
-  grid-column: 1 / -1;
-}
-
-.settings-card .gh-token-row input {
-  min-width: 0;
-  font-size: 12px;
-  padding: 6px 10px;
-}
-
-.settings-card .minimal-details {
-  background: var(--bg-alt);
-  border-radius: var(--radius-sm);
-}
-
-.settings-card .minimal-details summary {
-  padding: 8px 12px;
-  font-size: 12px;
-}
-
-.settings-sec-summary-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
-  background: var(--bg-alt);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 12px;
-  margin-bottom: 0;
-}
-
-.settings-sec-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.settings-sec-label {
-  font-size: 11px;
-  color: var(--text-dim);
-  font-weight: 500;
-}
-
-.settings-sec-val {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-main);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* ============================================================================
-   Overview Live Resource Telemetry Breakdown
-   ============================================================================ */
-.resource-breakdown-card {
-  margin-bottom: 24px;
-}
-
-.resource-summary-bar {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
-  padding: 12px 20px;
-  background: rgba(238, 241, 247, 0.02);
-  border-bottom: 1px solid var(--border-color);
-}
-
-.res-summary-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.res-summary-label {
-  font-size: 11.5px;
-  color: var(--text-dim);
-  font-weight: 500;
-}
-
-.res-summary-val {
-  font-size: 13.5px;
-  font-weight: 500;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-main);
-}
-
-.tbl-resource-breakdown th,
-.tbl-resource-breakdown td {
-  vertical-align: middle;
-}
-
-.res-workload-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.res-workload-icon {
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: transparent;
-}
-
-.res-workload-icon .icon,
-.res-workload-icon .devicon,
-.project-card-icon .icon,
-.project-card-icon .devicon {
-  display: block;
-}
-
-.res-workload-name {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-main);
-  line-height: 1.2;
-}
-
-.res-workload-sub {
-  font-size: 11px;
-  color: var(--text-dim);
-  margin-top: 2px;
-}
-
-.badge-res-panel,
-.badge-res-website,
-.badge-res-service,
-.badge-res-database {
-  background: rgba(238, 241, 247, 0.05);
-  color: var(--text-muted);
-  border: 1px solid var(--border-subtle);
-  font-weight: 500;
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: var(--radius-xs);
-}
-
-.res-metric-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.res-metric-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.res-mini-bar {
-  width: 100%;
-  height: 5px;
-  background: rgba(238, 241, 247, 0.06);
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.res-mini-fill {
-  height: 100%;
-  border-radius: 4px;
-  transition: background-color var(--transition-base);
-}
-
-.res-cpu-fill,
-.res-mem-fill,
-.res-disk-fill {
-  background: var(--accent);
-}
-
-.res-cpu-fill.warm,
-.res-mem-fill.warm,
-.res-disk-fill.warm {
-  background: var(--warning);
-}
-
-.res-cpu-fill.hot,
-.res-mem-fill.hot,
-.res-disk-fill.hot {
-  background: var(--danger);
-}
-
-.res-pid-chip {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  background: rgba(238, 241, 247, 0.04);
-  padding: 2px 6px;
-  border-radius: var(--radius-xs);
-  color: var(--text-muted);
 }
 
 /* ---------- App Overview Usage Cards (CPU, RAM, Network Line Graph, Disk) ---------- */
@@ -777,7 +364,7 @@
   width: 100%;
   height: 4px;
   border-radius: var(--radius-full);
-  background: rgba(238, 241, 247, 0.08);
+  background: var(--ink-4);
   overflow: hidden;
   margin-bottom: 8px;
 }
@@ -814,7 +401,7 @@
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   border: 1px solid var(--border-subtle);
-  background: rgba(238, 241, 247, 0.03);
+  background: var(--ink-2);
 }
 
 .app-net-pill strong {
@@ -903,7 +490,7 @@
   line-height: 1.3;
   font-family: var(--font-mono);
   color: var(--text-muted);
-  background: rgba(7, 11, 20, 0.9);
+  background: color-mix(in srgb, var(--bg-card) 90%, transparent);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 2px 6px;
@@ -949,7 +536,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  background: rgba(238, 241, 247, 0.015);
+  background: var(--ink-1);
 }
 
 .deployments-records-title-group {
@@ -973,7 +560,7 @@
   text-transform: none;
   letter-spacing: 0.01em;
   color: var(--text-muted);
-  background: rgba(238, 241, 247, 0.04);
+  background: var(--ink-2);
   border-color: var(--border-subtle);
   font-variant-numeric: tabular-nums;
 }
@@ -987,7 +574,7 @@
 }
 
 .tbl-deployments thead th {
-  background: rgba(238, 241, 247, 0.02);
+  background: var(--ink-1);
   padding: 12px 20px;
   font-size: 12px;
   color: var(--text-dim);
@@ -1026,7 +613,7 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: rgba(238, 241, 247, 0.03);
+  background: var(--ink-2);
   border: 1px solid var(--border-subtle);
   display: inline-flex;
   align-items: center;
@@ -1077,7 +664,7 @@
   font-size: 11px;
   font-weight: 500;
   color: var(--text-muted);
-  background: rgba(238, 241, 247, 0.04);
+  background: var(--ink-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
   padding: 2px 10px;
@@ -1169,34 +756,8 @@
 }
 
 /* Nodes view summary: all six cluster totals on one row when there is room. */
-.stats-grid.nodes-stats-grid {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-
-@media (max-width: 1080px) {
-  .stats-grid.nodes-stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-
-@media (max-width: 680px) {
-  .stats-grid.nodes-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 
 /* Node an app or database runs on (app cards and the Overview app list). */
-.app-node-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  padding: 2px 8px;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.res-workload-sub .app-node-tag {
-  margin-left: 6px;
-}
 
 /* Per-node live network chart on the Nodes view (same chart as the Overview's). */
 .node-net-box {
@@ -1508,41 +1069,36 @@
 /* ==========================================================================
    Uptime page
    ========================================================================== */
-.uptime-group { margin-bottom: 20px; }
-.uptime-group-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 8px; }
-.uptime-group-title span { margin-left: 4px; opacity: 0.7; }
-.uptime-list { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); overflow: hidden; }
-.uptime-row {
-  display: grid;
-  grid-template-columns: minmax(160px, 1.3fr) 110px minmax(180px, 2fr) auto;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 16px;
-}
-.uptime-row + .uptime-row { border-top: 1px solid var(--border-subtle); }
-.uptime-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.uptime-title { font-weight: 600; font-size: 13px; color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.uptime-meta { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.uptime-state { font-size: 12px; font-weight: 600; color: var(--text-muted); min-width: 0; }
-.uptime-state-up { color: var(--success); }
-.uptime-state-down { color: var(--danger); }
-.uptime-state-maintenance, .uptime-state-pending { color: var(--warning); }
-.uptime-detail { font-weight: 400; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .uptime-bar { display: flex; gap: 2px; height: 22px; min-width: 0; }
 .uptime-slot { flex: 1 1 0; min-width: 2px; border-radius: 2px; background: var(--border-subtle); }
 .uptime-slot.is-up { background: var(--success); }
 .uptime-slot.is-partial { background: var(--warning); }
 .uptime-slot.is-down { background: var(--danger); }
-.uptime-pcts { display: flex; gap: 14px; font-family: var(--font-mono); font-size: 12px; color: var(--text-main); }
-.uptime-pcts span { display: flex; flex-direction: column; align-items: flex-end; min-width: 52px; }
-.uptime-pcts small { font-family: inherit; font-size: 10px; color: var(--text-muted); }
+.uptime-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+#uptime-groups .section-title { margin: 20px 0 10px; }
+#uptime-groups .section-title:first-child { margin-top: 0; }
+.uptime-card-big { position: relative; overflow: hidden; min-width: 0; padding: 16px 18px; border: 1px solid var(--border-subtle); border-radius: 20px; background: linear-gradient(180deg, var(--tone-wash), transparent 100px), var(--bg-card); transition: border-color var(--transition-fast); }
+.uptime-card-big.is-link { cursor: pointer; }
+.uptime-card-big.is-link:hover { border-color: var(--tone-line); }
+.uptime-card-big.is-down { --tone: #ff5340 !important; border-color: var(--danger-border); }
+.uptime-card-big > :not(.app-card-mark) { position: relative; }
+.uptime-card-big .app-card-mark { top: -18px; right: -20px; width: 120px; height: 120px; color: var(--tone-soft); }
+.uptime-card-big h3 { display: flex; align-items: center; gap: 9px; }
+.uptime-card-big h3 .status-dot { width: 9px; height: 9px; }
+.uptime-card-big h3 > :last-child { min-width: 0; padding: 0; border: 0; background: none; color: var(--text-main); font: 400 23px/1.1 var(--font-display); letter-spacing: 0.035em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uptime-card-big.is-link h3 button { cursor: pointer; }
+.uptime-card-big p { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-muted); }
+.uptime-card-big.is-down p { color: var(--danger); }
+.uptime-day { display: flex; align-items: baseline; gap: 9px; margin: 12px 0 10px; font-size: 13px; color: var(--text-muted); }
+.uptime-day strong { font: 400 34px/1 var(--font-display); letter-spacing: 0.02em; color: var(--text-main); }
+.uptime-ends b { color: var(--text-main); }
+#view-uptime .view-actions { flex-wrap: nowrap; }
+#uptime-search-input { width: 190px; }
 .uptime-empty { text-align: center; padding: 48px; background: var(--bg-card); border-radius: var(--radius-lg); border: 1px dashed var(--border-medium); color: var(--text-muted); font-size: 13px; }
 .status-dot.idle { background: var(--text-muted); opacity: 0.6; }
 .nav-badge.nav-badge-danger { background: var(--danger); color: #fff; }
-@media (max-width: 860px) {
-  .uptime-row { grid-template-columns: 1fr auto; }
-  .uptime-bar { grid-column: 1 / -1; }
-  .uptime-pcts { grid-column: 1 / -1; justify-content: flex-start; }
+@media (max-width: 760px) {
+  #view-uptime .view-actions { flex-wrap: wrap; }
 }
 
 /* Console input under the app log (logs.js syncConsoleBox): one field, prompt and Send inside,

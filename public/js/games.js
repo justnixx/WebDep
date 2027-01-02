@@ -7,7 +7,7 @@
  * when it starts the process. The install command runs on every deploy, start and restart, which
  * keeps SteamCMD games on the current version (clients must match the server).
  *
- * Commands are POSIX shell: game servers run on Linux nodes.
+ * Commands are POSIX shell: Game servers run on Linux.
  */
 
 import { DEVICONS, icon } from './icons.js';
@@ -122,7 +122,7 @@ export const GAMES = [
   }),
   steamGame({
     id: 'valheim', glyph: 'axe', color: '#7a5230', name: 'Valheim', appId: 896660, protocol: 'UDP', port: 2456, ramMb: 4096,
-    blurb: 'Viking survival. Uses the port and the next one (add it under App Configs > extra ports).',
+    blurb: 'Viking survival. Uses the port and the next one (add it in Admin > Port Config).',
     note: 'The password needs at least 5 characters and must not contain the server name.',
     vars: [NAME, { key: 'WORLD', label: 'World name', default: 'Dedicated' }, { ...PASSWORD, required: true, hint: 'At least 5 characters' }],
     start: (v) => `export SteamAppId=892970 LD_LIBRARY_PATH="./linux64:$LD_LIBRARY_PATH" && ./valheim_server.x86_64 -nographics -batchmode `

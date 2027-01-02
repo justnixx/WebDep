@@ -18,8 +18,11 @@ pub mod uptime;
 pub mod git_credentials;
 pub mod backup_schedules;
 pub(crate) mod module_watch;
+pub(crate) mod long_task;
+pub(crate) mod module_log;
 pub mod db_backups;
 pub mod db_move;
+pub mod serve;
 
 pub use common::AppState;
 
@@ -190,6 +193,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/deployments/:id/logs", get(get_deployment_logs_handler))
         // Live Logs SSE, History & Download
         .route("/api/logs", get(list_logs_handler))
+        .route("/api/panel/logs", get(panel_logs_handler))
         .route("/api/logs/stream", get(logs_sse_handler))
         .route("/api/logs/download", get(logs_download_handler))
         // GitHub Webhooks
@@ -202,9 +206,10 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/audit", get(audit_handler))
         .route("/api/audit/export", get(audit_export_handler))
         .route("/api/system/backups", get(list_db_backups_handler).post(create_db_backup_handler))
-        .route("/api/system/backups/:name", get(download_db_backup_handler))
+        .route("/api/system/backups/:name", get(download_db_backup_handler).delete(delete_db_backup_handler))
         .route("/api/system/postgres", get(postgres_status_handler))
         .route("/api/system/postgres/upgrade", post(postgres_upgrade_handler))
+        .route("/api/system/postgres/old/:name", delete(delete_old_postgres_handler))
         .route("/api/system/notify-test", post(test_webhook_handler))
         .route("/api/cache/stats", get(cache_stats_handler))
         .route("/api/cache/clear", post(cache_clear_handler))
@@ -230,6 +235,8 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/users/:id/sessions", get(user_sessions_handler).delete(revoke_user_sessions_handler))
         .route("/api/users/:id/sessions/:ref", delete(revoke_user_session_handler))
         .route("/api/auth/profile", patch(update_profile_handler).put(update_profile_handler))
+        .route("/api/login-blocks", get(login_blocks_handler))
+        .route("/api/login-blocks/unblock", post(unblock_handler))
         .route("/api/requests", get(list_requests_handler))
         .route("/api/requests/:id", delete(delete_request_handler))
         .route("/api/requests/:id/approve", post(approve_request_handler))
@@ -250,6 +257,9 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/cluster/nodes/:id/evacuate", post(evacuate_cluster_node_handler))
         .route("/api/cluster/nodes/:id", delete(delete_cluster_node_handler).patch(update_cluster_node_handler))
         .route("/api/cluster/modules", get(list_cluster_modules_handler))
+        .route("/api/cluster/modules/logs", get(module_log::list_handler))
+        .route("/api/cluster/modules/logs/:id", get(module_log::read_handler))
+        .route("/api/tasks/:id", get(long_task::task_handler))
         .route("/api/cluster/custom-modules", get(list_custom_modules_handler).post(save_custom_module_handler))
         .route("/api/cluster/custom-modules/:id", delete(delete_custom_module_handler))
         .route("/api/cluster/nodes/:id/ports", get(get_node_ports_handler).post(add_node_ports_handler).patch(set_node_ports_open_handler))
@@ -309,6 +319,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/databases/:id/stop", post(stop_database_handler))
         .route("/api/databases/:id/restart", post(restart_database_handler))
         .route("/api/databases/:id/access", put(update_database_access_handler))
+        .route("/api/databases/:id/certificate", get(database_certificate_handler))
         .route("/api/databases/:id/link", post(link_database_handler))
         .route("/api/databases/:id/unlink", post(unlink_database_handler))
         .route("/api/databases/:id/logs", get(get_database_logs_handler))

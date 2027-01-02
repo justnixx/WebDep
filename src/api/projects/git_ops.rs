@@ -431,9 +431,10 @@ pub(crate) async fn rotate_webhook_secret_handler(
     let mut bytes = [0u8; 24];
     rand::thread_rng().fill_bytes(&mut bytes);
     let new_secret = hex::encode(bytes);
+    let sealed = crate::vault::Vault::seal_setting(&new_secret).map_err(|e| internal_err(&e))?;
 
     sqlx::query("UPDATE projects SET webhook_secret = $1 WHERE id = $2")
-        .bind(&new_secret)
+        .bind(&sealed)
         .bind(id)
         .execute(&state.db)
         .await

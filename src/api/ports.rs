@@ -1,4 +1,4 @@
-//! Admin Panel > Port Config: node port pools, app ports, and extra ports.
+//! Admin > Port Config: node port pools, app ports, and extra ports.
 //!
 //! Routes (admins only):
 //! - `GET    /api/cluster/nodes/:id/ports`           pool, open/closed state, who uses each port
@@ -68,6 +68,15 @@ async fn sync_ports(state: &AppState, node: &crate::cluster::ClusterNode, change
     }
     let (allow, deny) = ports::firewall_targets(&state.db, node.id, &changed).await;
     apply_firewall(state, node, allow, deny).await.err()
+}
+
+/// Brings the firewall in line after a database's access changed, on a server with a port range.
+pub(crate) async fn sync_database_port(state: &AppState, db: &crate::databases::ManagedDatabase) -> Option<String> {
+    let node = database_node(state, db).await.ok()?;
+    if !ports::has_pool(&state.db, node.id).await {
+        return None;
+    }
+    sync_ports(state, &node, vec![db.port]).await
 }
 
 async fn pool_response(state: &AppState, node_id: i64, firewall_note: Option<String>) -> Result<Json<serde_json::Value>, ApiError> {
@@ -284,7 +293,7 @@ pub(crate) async fn set_app_port_handler(
             .await
             .map_err(internal)?
             .ok_or_else(|| bad(ports::no_free_port_message(&node.name)))?,
-        (None, false) => return Err(bad("Choose a port: this node has no port range yet.")),
+        (None, false) => return Err(bad("Choose a port: this server has no port range yet.")),
     };
     if Some(target) == current {
         return Ok(Json(prev));
@@ -341,7 +350,7 @@ pub(crate) async fn set_extra_ports_handler(
         .ok_or_else(|| (StatusCode::NOT_FOUND, "App not found".to_string()))?;
     let node = app_node(&state, &project).await?;
     if !ports::has_pool(&state.db, node.id).await {
-        return Err(bad("Give this node a port range first."));
+        return Err(bad("Set a port range for this server in Admin > Port Config first."));
     }
     let list = if p.ports.trim().is_empty() { Vec::new() } else { ports::parse_port_list(&p.ports).map_err(bad)? };
     if list.len() > 20 {
@@ -453,7 +462,7 @@ pub(crate) async fn set_database_port_handler(
             .await
             .map_err(internal)?
             .ok_or_else(|| bad(ports::no_free_port_message(&node.name)))?,
-        (None, false) => return Err(bad("Choose a port: this node has no port range yet.")),
+        (None, false) => return Err(bad("Choose a port: this server has no port range yet.")),
     };
     if target == current {
         return Ok(Json(serde_json::json!({ "ok": true, "port": current })));
@@ -491,7 +500,7 @@ pub(crate) async fn set_database_extra_ports_handler(
     let db = load_database(&state, id).await?;
     let node = database_node(&state, &db).await?;
     if !ports::has_pool(&state.db, node.id).await {
-        return Err(bad("Give this node a port range first."));
+        return Err(bad("Set a port range for this server in Admin > Port Config first."));
     }
     let list = if p.ports.trim().is_empty() { Vec::new() } else { ports::parse_port_list(&p.ports).map_err(bad)? };
     if list.len() > 20 {

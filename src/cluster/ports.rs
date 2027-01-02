@@ -378,7 +378,7 @@ pub async fn set_open(db: &DbPool, node_id: i64, ports: &[u16], open: bool) -> R
 pub const NO_FREE_PORT: &str = "No free ports available";
 
 pub fn no_free_port_message(node_name: &str) -> String {
-    format!("{NO_FREE_PORT} on {node_name}. Add or open more ports in Admin Panel > Port Config, then try again.")
+    format!("{NO_FREE_PORT} on {node_name}. Add or open more ports in Admin > Port Config, then try again.")
 }
 
 /// Removes ports from a node's list (range or hand-added). Ports an app uses are refused.
@@ -483,7 +483,7 @@ pub async fn suggest_port_except(db: &DbPool, node_id: i64, base: u16, busy: &[u
         }
         port += 1;
     }
-    Err(format!("{NO_FREE_PORT} on this server. Free a port or add a port range in Admin Panel > Port Config, then try again."))
+    Err(format!("{NO_FREE_PORT} on this server. Free a port or add a port range in Admin > Port Config, then try again."))
 }
 
 /// Checks that `port` is an open, unused pool port on the node (for a manual choice).
@@ -510,7 +510,7 @@ pub async fn check_assignable_for(db: &DbPool, node_id: i64, port: u16, owner: O
         .await
         .map_err(|e| e.to_string())?;
     match open {
-        None => return Err(format!("Port {port} isn't in this node's port list. Add it first.")),
+        None => return Err(format!("Port {port} isn't in this server's port list. Add it in Admin > Port Config first.")),
         Some(false) => return Err(format!("Port {port} is closed. Open it first.")),
         Some(true) => {}
     }
@@ -657,11 +657,16 @@ pub async fn set_public(db: &DbPool, node_id: i64, ports: &[u16], public: bool) 
     Ok(changed.into_iter().filter_map(|p| u16::try_from(p).ok()).collect())
 }
 
+/// Whether a pool port is public: marked so, or used by a database that everyone may reach.
+/// Without the second part, a firewall sync would close such a database.
+const PUBLIC_PORT_SQL: &str = "(public OR EXISTS(SELECT 1 FROM databases d WHERE d.port = node_ports.port AND d.access_mode = 'public' \
+     AND COALESCE(d.node_id, (SELECT id FROM nodes WHERE is_local ORDER BY id LIMIT 1)) = node_ports.node_id))";
+
 /// Splits ports into (allow, deny) firewall lists: allowed when open and public; denied
 /// otherwise (including ports no longer in the pool).
 pub async fn firewall_targets(db: &DbPool, node_id: i64, ports: &[u16]) -> (Vec<u16>, Vec<u16>) {
     let rows: Vec<(i32, bool, bool)> =
-        sqlx::query_as("SELECT port, is_open, public FROM node_ports WHERE node_id = $1 AND port = ANY($2)")
+        sqlx::query_as(&format!("SELECT port, is_open, {PUBLIC_PORT_SQL} FROM node_ports WHERE node_id = $1 AND port = ANY($2)"))
             .bind(node_id)
             .bind(ports.iter().map(|p| i32::from(*p)).collect::<Vec<i32>>())
             .fetch_all(db)
@@ -678,7 +683,7 @@ pub async fn firewall_targets(db: &DbPool, node_id: i64, ports: &[u16]) -> (Vec<
 
 /// Every pool port of a node as (allow, deny) for a full firewall sync.
 pub async fn firewall_plan(db: &DbPool, node_id: i64) -> (Vec<u16>, Vec<u16>) {
-    let rows: Vec<(i32, bool, bool)> = sqlx::query_as("SELECT port, is_open, public FROM node_ports WHERE node_id = $1")
+    let rows: Vec<(i32, bool, bool)> = sqlx::query_as(&format!("SELECT port, is_open, {PUBLIC_PORT_SQL} FROM node_ports WHERE node_id = $1"))
         .bind(node_id)
         .fetch_all(db)
         .await
@@ -961,6 +966,21 @@ mod tests {
         let (allow, deny) = firewall_targets(&db, node_id, &[9103]).await;
         assert!(allow.is_empty() && deny == vec![9103]);
         set_open(&db, node_id, &[9103], true).await.unwrap();
+
+        // The port of a database that everyone may reach stays open in a sync; others do not.
+        sqlx::query(
+            "INSERT INTO databases(name, db_name, db_user, db_password, port, node_id, access_mode, created_at, updated_at)
+             VALUES('open', 'a', 'u', 'p', 9104, $1, 'public', 0, 0)",
+        )
+        .bind(node_id)
+        .execute(&db)
+        .await
+        .unwrap();
+        assert_eq!(firewall_targets(&db, node_id, &[9104]).await, (vec![9104], vec![]));
+        assert!(firewall_plan(&db, node_id).await.0.contains(&9104));
+        sqlx::query("UPDATE databases SET access_mode = 'allowlist'").execute(&db).await.unwrap();
+        assert_eq!(firewall_targets(&db, node_id, &[9104]).await, (vec![], vec![9104]));
+        sqlx::query("DELETE FROM databases").execute(&db).await.unwrap();
 
         // Shrinking keeps hand-added ports and drops unused range ports.
         add_ports(&db, node_id, &[9600]).await.unwrap();

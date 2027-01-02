@@ -288,8 +288,9 @@ fn redact_sensitive_settings(map: &mut HashMap<String, String>) {
     }
 }
 
-const DEFAULT_THEME_ID: &str = "midnight-ink";
+const DEFAULT_THEME_ID: &str = "charcoal";
 const ALLOWED_THEME_IDS: &[&str] = &[
+    "charcoal",
     "midnight-ink",
     "obsidian-carbon",
     "nordic-frost",
@@ -360,6 +361,7 @@ pub(crate) async fn update_settings_handler(
     for key in [
         crate::maintenance::AUDIT_RETENTION_SETTING,
         crate::maintenance::BACKUP_KEEP_SETTING,
+        crate::maintenance::MANUAL_BACKUP_KEEP_SETTING,
         crate::maintenance::WEBHOOK_SETTING,
     ] {
         if let Some(v) = payload.get(key) {
@@ -439,7 +441,7 @@ pub(crate) async fn update_settings_handler(
 }
 
 // ---------------------------------------------------------------------------
-// Control database backups (Platform Settings › Maintenance)
+// Control database backups (Admin › Panel Backups)
 // ---------------------------------------------------------------------------
 
 pub(crate) async fn list_db_backups_handler(
@@ -447,7 +449,12 @@ pub(crate) async fn list_db_backups_handler(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     verify_admin(&state, &headers).await?;
-    Ok(Json(serde_json::json!({ "backups": crate::maintenance::list_backups(state.cluster.data_dir()) })))
+    let (keep_daily, keep_manual) = crate::maintenance::backups_to_keep(&state.db).await;
+    Ok(Json(serde_json::json!({
+        "backups": crate::maintenance::list_backups(state.cluster.data_dir()),
+        "keepDaily": keep_daily,
+        "keepManual": keep_manual,
+    })))
 }
 
 pub(crate) async fn create_db_backup_handler(
@@ -458,7 +465,8 @@ pub(crate) async fn create_db_backup_handler(
     let file = crate::maintenance::backup_now(state.cluster.data_dir(), "manual")
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    crate::maintenance::prune_backups(state.cluster.data_dir(), "manual-", 20);
+    let (_, keep) = crate::maintenance::backups_to_keep(&state.db).await;
+    crate::maintenance::prune_backups(state.cluster.data_dir(), "manual-", keep);
     log_audit(&state, &actor.username, "backup.create", Some(&file.name), Some("Backed up the control database")).await;
     Ok(Json(file))
 }
@@ -510,15 +518,21 @@ async fn refuse_while_busy(state: &AppState) -> Result<(), (StatusCode, String)>
     }
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct PostgresMove {
+    to: u32,
+}
+
 /// Backs the panel's database up, then restarts the panel, which moves the data while it starts.
 pub(crate) async fn postgres_upgrade_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Json(PostgresMove { to }): Json<PostgresMove>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let actor = verify_admin(&state, &headers).await?;
     let status = postgres_status(&state).await?;
-    let (Some(from), Some(to)) = (status.version, status.target) else {
-        return Err((StatusCode::CONFLICT, "There is no newer PostgreSQL version to move to.".into()));
+    let Some(from) = status.version.filter(|_| status.targets.contains(&to)) else {
+        return Err((StatusCode::CONFLICT, format!("The panel's data can't be moved to PostgreSQL {to}. Reload the page to see the versions it can move to.")));
     };
     refuse_while_busy(&state).await?;
     let data_dir = state.cluster.data_dir();
@@ -538,6 +552,25 @@ pub(crate) async fn postgres_upgrade_handler(
     crate::pg_upgrade::request(data_dir, to).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     crate::updater::restart_service_delayed(600);
     Ok(Json(serde_json::json!({ "ok": true, "from": from, "to": to, "backup": backup.name })))
+}
+
+/// Deletes the data kept from before a move to another PostgreSQL version, for good.
+pub(crate) async fn delete_old_postgres_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = verify_admin(&state, &headers).await?;
+    if !postgres_status(&state).await?.managed {
+        return Err((StatusCode::CONFLICT, "The panel uses its own DATABASE_URL.".into()));
+    }
+    let (data_dir, copy) = (state.cluster.data_dir().to_path_buf(), name.clone());
+    tokio::task::spawn_blocking(move || crate::pg_upgrade::delete_old_copy(&data_dir, &copy))
+        .await
+        .map_err(|e| crate::api::common::internal_err(&e))?
+        .map_err(|e| (StatusCode::CONFLICT, e))?;
+    log_audit(&state, &actor.username, "system.postgres_delete_old", Some("platform"), Some(&format!("Deleted the old panel data {name}"))).await;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 pub(crate) async fn download_db_backup_handler(
@@ -562,6 +595,25 @@ pub(crate) async fn download_db_backup_handler(
     Ok(res)
 }
 
+/// Deletes one backup of the panel's data, for good.
+pub(crate) async fn delete_db_backup_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = verify_admin(&state, &headers).await?;
+    if !crate::maintenance::is_backup_name(&name) {
+        return Err((StatusCode::BAD_REQUEST, "Unknown backup".into()));
+    }
+    let path = crate::maintenance::backup_dir(state.cluster.data_dir()).join(&name);
+    tokio::fs::remove_file(&path).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => (StatusCode::NOT_FOUND, "Backup not found".to_string()),
+        _ => crate::api::common::internal_err(&e),
+    })?;
+    log_audit(&state, &actor.username, "backup.delete", Some(&name), Some("Deleted a control database backup")).await;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 pub(crate) async fn test_webhook_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -582,11 +634,11 @@ mod tests {
 
     #[test]
     fn test_normalize_theme_id_and_asset_parity() {
-        assert_eq!(ALLOWED_THEME_IDS.len(), 15);
+        assert_eq!(ALLOWED_THEME_IDS.len(), 16);
         assert_eq!(normalize_theme_id("nordic-frost"), "nordic-frost");
         assert_eq!(normalize_theme_id(" DAYLIGHT-CRISP "), "daylight-crisp");
-        assert_eq!(normalize_theme_id("unknown-theme"), "midnight-ink");
-        assert_eq!(normalize_theme_id(""), "midnight-ink");
+        assert_eq!(normalize_theme_id("unknown-theme"), "charcoal");
+        assert_eq!(normalize_theme_id(""), "charcoal");
 
         let css = std::fs::read_to_string("public/css/themes.css").expect("public/css/themes.css");
         let js = std::fs::read_to_string("public/js/themes.js").expect("public/js/themes.js");
@@ -595,8 +647,9 @@ mod tests {
         assert!(html.contains("id=\"settings-theme-grid\""));
 
         for id in ALLOWED_THEME_IDS {
+            // The default theme is what variables.css sets without any selector.
             assert!(
-                css.contains(&format!("data-theme=\"{}\"", id)),
+                *id == DEFAULT_THEME_ID || css.contains(&format!("data-theme=\"{}\"", id)),
                 "Missing CSS selector for theme '{}'",
                 id
             );

@@ -1,72 +1,16 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-#[cfg(windows)]
-use std::process::Stdio;
 use std::time::Duration;
 
 use crate::projects::Project;
 use super::Runtime;
 
-#[cfg(windows)]
-mod win_pid {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> *mut core::ffi::c_void;
-        fn WaitForSingleObject(hHandle: *mut core::ffi::c_void, dwMilliseconds: u32) -> u32;
-        fn GetExitCodeProcess(hProcess: *mut core::ffi::c_void, lpExitCode: *mut u32) -> i32;
-        fn CloseHandle(hObject: *mut core::ffi::c_void) -> i32;
-        fn GetLastError() -> u32;
-    }
-
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    const WAIT_TIMEOUT: u32 = 0x0000_0102;
-    const STILL_ACTIVE: u32 = 259;
-    const ERROR_ACCESS_DENIED: u32 = 5;
-
-    pub fn is_alive(pid: u32) -> bool {
-        unsafe {
-            // SYNCHRONIZE allows WaitForSingleObject(..., 0) to detect signaled/exited processes cleanly
-            // without any ambiguity on exit code 259.
-            let h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if !h.is_null() {
-                let wait = WaitForSingleObject(h, 0);
-                CloseHandle(h);
-                return wait == WAIT_TIMEOUT;
-            }
-            if GetLastError() != ERROR_ACCESS_DENIED {
-                return false;
-            }
-            let h_limited = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if !h_limited.is_null() {
-                let mut code: u32 = 0;
-                let ok = GetExitCodeProcess(h_limited, &mut code);
-                CloseHandle(h_limited);
-                return ok != 0 && code == STILL_ACTIVE;
-            }
-            // ERROR_ACCESS_DENIED on both implies an elevated/protected live process exists.
-            GetLastError() == ERROR_ACCESS_DENIED
-        }
-    }
-}
-
 pub fn is_pid_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
-    #[cfg(unix)]
     unsafe {
         libc::kill(pid as libc::pid_t, 0) == 0
-    }
-    #[cfg(windows)]
-    {
-        win_pid::is_alive(pid)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let mut sys = sysinfo::System::new();
-        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from(pid as usize)]), true);
-        sys.process(sysinfo::Pid::from(pid as usize)).is_some()
     }
 }
 
@@ -75,56 +19,12 @@ pub fn detect_java_exe() -> Option<(PathBuf, PathBuf)> {
     // 1. Check JAVA_HOME environment variable
     if let Ok(jh) = std::env::var("JAVA_HOME") {
         let p = PathBuf::from(&jh);
-        #[cfg(windows)]
-        let exe = p.join("bin").join("java.exe");
-        #[cfg(not(windows))]
         let exe = p.join("bin").join("java");
         if exe.exists() {
             return Some((exe, p));
         }
     }
 
-    #[cfg(windows)]
-    {
-        // 2. Scan standard Windows JDK/JRE directories
-        let search_dirs = [
-            r"C:\Program Files\Eclipse Adoptium",
-            r"C:\Program Files\Java",
-            r"C:\Program Files\Microsoft",
-            r"C:\Program Files\Amazon Corretto",
-            r"C:\Program Files\BellSoft",
-            r"C:\Program Files\Zulu",
-            r"C:\Program Files (x86)\Java",
-        ];
-
-        for root_str in &search_dirs {
-            let root = Path::new(root_str);
-            if let Ok(entries) = std::fs::read_dir(root) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_dir() {
-                        let java_exe = path.join("bin").join("java.exe");
-                        if java_exe.exists() {
-                            return Some((java_exe, path));
-                        }
-                        if let Ok(subentries) = std::fs::read_dir(&path) {
-                            for sub in subentries.flatten() {
-                                let subpath = sub.path();
-                                if subpath.is_dir() {
-                                    let sub_java = subpath.join("bin").join("java.exe");
-                                    if sub_java.exists() {
-                                        return Some((sub_java, subpath));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[cfg(not(windows))]
     {
         // 2. The system's chosen Java: `java` on PATH, through its symlinks (update-alternatives).
         //    An admin who picked a version with update-alternatives gets exactly that one.
@@ -153,14 +53,10 @@ pub fn detect_java_exe() -> Option<(PathBuf, PathBuf)> {
     }
 
     // 3. Scan PATH
-    #[cfg(windows)]
-    let java_name = "java.exe";
-    #[cfg(not(windows))]
     let java_name = "java";
 
     if let Ok(path_var) = std::env::var("PATH") {
-        let separator = if cfg!(windows) { ';' } else { ':' };
-        for part in path_var.split(separator) {
+        for part in path_var.split(':') {
             let candidate = Path::new(part).join(java_name);
             if candidate.exists() {
                 let home = Path::new(part).parent().unwrap_or(Path::new(part)).to_path_buf();
@@ -174,7 +70,6 @@ pub fn detect_java_exe() -> Option<(PathBuf, PathBuf)> {
 
 /// `java` from PATH with its symlinks resolved (`/usr/bin/java` -> `/etc/alternatives/java` ->
 /// `/usr/lib/jvm/java-25-openjdk-arm64/bin/java`), and the Java home above its `bin` folder.
-#[cfg(not(windows))]
 fn path_java_resolved() -> Option<(PathBuf, PathBuf)> {
     let path_var = std::env::var("PATH").ok()?;
     std::env::split_paths(&path_var).find_map(|dir| {
@@ -190,7 +85,6 @@ fn path_java_resolved() -> Option<(PathBuf, PathBuf)> {
 
 /// Major Java version from an install folder name: `java-25-openjdk-arm64` -> 25,
 /// `jdk-21.0.4+7` -> 21, `jdk1.8.0_402` -> 8. `None` when the name has no number.
-#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn java_major_from_dir(name: &str) -> Option<u32> {
     let digits: String = name.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
     let mut parts = digits.split('.').filter(|p| !p.is_empty()).map(|p| p.parse::<u32>().ok());
@@ -203,7 +97,6 @@ pub(crate) fn java_major_from_dir(name: &str) -> Option<u32> {
 }
 
 /// The install with the highest major version (unnumbered folders, like `default-java`, last).
-#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn newest_java_home(installs: &[PathBuf]) -> Option<PathBuf> {
     installs
         .iter()
@@ -219,7 +112,6 @@ fn kill_dry_run() -> bool {
 }
 
 /// Environment of another process, when it can be read.
-#[cfg(unix)]
 fn process_environ(pid: u32) -> Option<Vec<String>> {
     #[cfg(target_os = "linux")]
     {
@@ -244,7 +136,6 @@ fn process_environ(pid: u32) -> Option<Vec<String>> {
     }
 }
 
-#[cfg(unix)]
 fn process_name(pid: u32) -> String {
     if let Ok(s) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
         return s.trim().to_string();
@@ -276,7 +167,6 @@ pub(crate) fn pid_command_contains(pid: u32, needle: &str) -> bool {
 /// pids.txt (possibly reused by unrelated processes), numbers scraped from app output, whatever
 /// holds the port, path matches — is dropped. PID 0/1, WebDep itself and its parent are never
 /// signalled. This keeps a heuristic mistake from killing other services on a shared host.
-#[cfg(unix)]
 fn retain_project_owned_pids(project_id: i64, slug: &str, pids: &HashSet<u32>, tracked: Option<u32>) -> HashSet<u32> {
     let self_pid = std::process::id();
     let parent_pid = unsafe { libc::getppid() } as u32;
@@ -301,11 +191,6 @@ fn retain_project_owned_pids(project_id: i64, slug: &str, pids: &HashSet<u32>, t
         }
     }
     owned
-}
-
-#[cfg(not(unix))]
-fn retain_project_owned_pids(_project_id: i64, _slug: &str, pids: &HashSet<u32>, _tracked: Option<u32>) -> HashSet<u32> {
-    pids.iter().copied().filter(|&p| p > 1 && p != std::process::id()).collect()
 }
 
 pub(crate) async fn kill_project_processes_pure(
@@ -396,7 +281,6 @@ pub(crate) async fn kill_project_processes_pure(
     let pids_to_kill = retain_project_owned_pids(project_id, slug, &pids_to_kill, tracked_pid);
     let dry_run = kill_dry_run();
     for pid in &pids_to_kill {
-        #[cfg(unix)]
         tracing::info!(
             "{} PID {} ({}) for project #{} ({})",
             if dry_run { "[dry run] Would stop" } else { "Stopping" },
@@ -459,26 +343,6 @@ impl Runtime {
         if pid == 0 || pid == std::process::id() {
             return;
         }
-        #[cfg(windows)]
-        {
-            // 1. First taskkill /F /T /PID to take out the entire process tree while parent is still recognized
-            let _ = tokio::process::Command::new("taskkill")
-                .args(["/F", "/T", "/PID", &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
-            // 2. Also taskkill /F /PID directly in case /T fails because the process has no children
-            let _ = tokio::process::Command::new("taskkill")
-                .args(["/F", "/PID", &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
-        }
-        #[cfg(unix)]
         {
             // Never signal init, ourselves, or a value that would wrap to a negative pid_t:
             // kill(-1) addresses every process on the host.
@@ -716,12 +580,6 @@ mod tests {
         assert!(!is_pid_alive(0));
         assert!(is_pid_alive(std::process::id()));
 
-        #[cfg(windows)]
-        let mut child = std::process::Command::new("cmd")
-            .args(["/c", "exit 0"])
-            .spawn()
-            .expect("spawn exit cmd");
-        #[cfg(not(windows))]
         let mut child = std::process::Command::new("true")
             .spawn()
             .expect("spawn true");

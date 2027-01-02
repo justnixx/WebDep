@@ -277,21 +277,57 @@ pub(crate) async fn restart_database_handler(
     run_database_lifecycle(&state, &headers, id, "database.restart", "Restarted database container", state.databases.restart(id)).await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DatabaseAccessPayload {
+    access_mode: String,
+    #[serde(default)]
+    allowed_ips: String,
+    #[serde(default)]
+    domain: String,
+}
+
+/// `PUT /api/databases/:id/access`: who can reach the database, and its domain.
 pub(crate) async fn update_database_access_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     AxPath(id): AxPath<i64>,
+    Json(p): Json<DatabaseAccessPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let db = state.databases.get(id)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
-        .ok_or_else(|| (StatusCode::NOT_FOUND, "Database not found".to_string()))?;
-    let _ = verify_db_access(&state, &headers, &["databases_manage"], &db).await?;
-    Err((
-        StatusCode::FORBIDDEN,
-        "Database network access and domain are locked once created. Delete and recreate the database to change them."
-            .to_string(),
-    ))
+    let (user, db) = get_authorized_database(&state, &headers, &["databases_manage"], id).await?;
+    let access = crate::databases::security::DatabaseAccess::parse(&p.access_mode, &p.allowed_ips, &p.domain)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if super::db_move::is_moving(id) {
+        return Err((StatusCode::CONFLICT, "This database is being moved. Change its access when the move is done.".to_string()));
+    }
+    let result = state.databases.set_access(id, &access).await;
+    state.cache.invalidate_prefix("databases:");
+    state.cache.invalidate_prefix("overview:");
+    let restarted = result.map_err(|e| (StatusCode::CONFLICT, e))?;
+    let firewall_note = super::ports::sync_database_port(&state, &db).await;
+    let who = match access.mode.as_str() {
+        "public" => "everyone".to_string(),
+        "allowlist" => access.allowed_ips.clone(),
+        _ => "only this server".to_string(),
+    };
+    let domain = if access.domain.is_empty() { "none" } else { &access.domain };
+    log_audit(&state, &user.username, "database.access", Some(&database_tag(id)), Some(&format!("Reachable by: {who}. Domain: {domain}"))).await;
+    Ok(Json(serde_json::json!({ "ok": true, "restarted": restarted, "firewallNote": firewall_note })))
+}
+
+/// `GET /api/databases/:id/certificate`: lets a program outside check that it talks to this database.
+pub(crate) async fn database_certificate_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxPath(id): AxPath<i64>,
+) -> Result<axum::response::Response, (StatusCode, String)> {
+    get_authorized_database(&state, &headers, &["databases_manage", "env"], id).await?;
+    let pem = state.databases.public_certificate(id).await.ok_or((
+        StatusCode::NOT_FOUND,
+        "This database has no certificate yet. It gets one when others may reach it and it is started.".to_string(),
+    ))?;
+    let name = format!("attachment; filename=\"database-{id}.crt\"");
+    Ok(([("content-type", "application/x-pem-file".to_string()), ("content-disposition", name)], pem).into_response())
 }
 
 pub(crate) async fn delete_database_handler(
@@ -748,7 +784,7 @@ pub(crate) async fn db_files_rename_handler(
 mod tests {
     use super::{
         classify_pg_log_level, parse_pg_log_timestamp_ms, redact_db_if_unprivileged, redact_pg_url,
-        to_database_response, update_database_access_handler, verify_db_files_write,
+        to_database_response, update_database_access_handler, DatabaseAccessPayload, verify_db_files_write,
     };
     use crate::databases::{
         build_postgres_url, encode_uri_userinfo_component, ManagedDatabase,
@@ -793,7 +829,7 @@ mod tests {
         let redacted = redact_db_if_unprivileged(sample_db(), false);
         assert!(redacted.db_password.is_none());
         assert_eq!(redacted.internal_url, "postgresql://webdep:****@127.0.0.1:5432/app");
-        assert_eq!(redacted.external_url, "postgresql://webdep:****@db.example.com:5432/app?sslmode=prefer");
+        assert_eq!(redacted.external_url, "postgresql://webdep:****@db.example.com:5432/app?sslmode=require");
         assert_eq!(redacted.psql_command, "psql -h db.example.com -p 5432 -U webdep -d app");
 
         let full = redact_db_if_unprivileged(sample_db(), true);
@@ -869,16 +905,16 @@ mod tests {
         );
         assert_eq!(
             ext,
-            format!("postgresql://app_user:{special_enc}@db.example.com:5433/app%2B1?sslmode=prefer")
+            format!("postgresql://app_user:{special_enc}@db.example.com:5433/app%2B1?sslmode=require")
         );
         assert_eq!(
             redact_pg_url(&ext),
-            "postgresql://app_user:****@db.example.com:5433/app%2B1?sslmode=prefer"
+            "postgresql://app_user:****@db.example.com:5433/app%2B1?sslmode=require"
         );
     }
 
     #[tokio::test]
-    async fn test_database_access_and_files_writes_locked_after_creation() {
+    async fn database_access_can_change_but_its_files_are_read_only() {
         let tmp = std::env::temp_dir().join(format!("webdep-db-lock-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
@@ -950,15 +986,48 @@ mod tests {
         assert_eq!(files_err.0, StatusCode::FORBIDDEN);
         assert!(files_err.1.contains("read-only once created"));
 
-        let access_err = update_database_access_handler(
+        let change = |mode: &str, ips: &str, domain: &str| {
+            let p = DatabaseAccessPayload { access_mode: mode.into(), allowed_ips: ips.into(), domain: domain.into() };
+            update_database_access_handler(State(state.clone()), headers.clone(), AxPath(1), axum::Json(p))
+        };
+        let bad = change("allowlist", "everyone", "").await.expect_err("a bad address must be refused");
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+        assert_eq!(state.databases.get(1).await.unwrap().unwrap().access_mode, "local");
+
+        // A stopped database stays stopped; the new rules are used at its next start.
+        let res = change("allowlist", "203.0.113.9", "db.example.com").await.unwrap();
+        assert_eq!(res.0["restarted"], false);
+        let saved = state.databases.get(1).await.unwrap().unwrap();
+        assert_eq!((saved.access_mode.as_str(), saved.allowed_ips.as_str(), saved.status.as_str()), ("allowlist", "203.0.113.9", "stopped"));
+        assert!(saved.external_url.contains("@db.example.com:5432/"));
+        {
+            let _busy = state.databases.hold(1);
+            assert_eq!(change("public", "", "").await.expect_err("busy").0, StatusCode::CONFLICT);
+        }
+        let _ = change("local", "", "").await.unwrap();
+        assert_eq!(state.databases.get(1).await.unwrap().unwrap().allowed_ips, "");
+
+        // A database that can't start with the new rules keeps the old ones.
+        let blocked = tmp.join("not-a-folder");
+        std::fs::write(&blocked, "x").unwrap();
+        sqlx::query("UPDATE databases SET status = 'running', port = 1, data_dir = $1 WHERE id = 1")
+            .bind(blocked.to_string_lossy().to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+        let failed = change("public", "", "db.example.com").await.expect_err("it can't start");
+        assert!(failed.1.contains("The access was not changed"), "{}", failed.1);
+        let kept = state.databases.get(1).await.unwrap().unwrap();
+        assert_eq!((kept.access_mode.as_str(), kept.domain.as_str()), ("local", ""));
+
+        let stranger = update_database_access_handler(
             State(state.clone()),
-            headers,
+            HeaderMap::new(),
             AxPath(1),
+            axum::Json(DatabaseAccessPayload { access_mode: "public".into(), allowed_ips: String::new(), domain: String::new() }),
         )
-        .await
-        .expect_err("DB access updates must be locked after creation");
-        assert_eq!(access_err.0, StatusCode::FORBIDDEN);
-        assert!(access_err.1.contains("locked once created"));
+        .await;
+        assert!(stranger.is_err());
 
         drop(state);
         drop(auth);

@@ -8,8 +8,8 @@ use serde::Deserialize;
 
 use super::common::*;
 use crate::auth::{
-    generate_backup_codes, generate_totp_secret, hash_password,
-    verify_password, verify_totp_code,
+    generate_backup_codes, generate_totp_secret, hash_password_apart,
+    verify_password_apart, verify_totp_code,
 };
 
 #[derive(Deserialize)]
@@ -30,99 +30,105 @@ fn request_host(headers: &HeaderMap) -> String {
         .unwrap_or_default()
 }
 
-/// Wrong passwords allowed for one username from one address before sign-in pauses.
-const LOGIN_MAX_FAILURES: u32 = 5;
-
-/// The lockout answer. The sign-in page reads the seconds ("in N seconds") to show a countdown.
-fn locked_message(seconds: u64) -> String {
-    format!(
-        "Too many wrong passwords, so sign-in is paused for your security. Try again in {seconds} seconds ({} min).",
-        seconds.div_ceil(60)
-    )
+/// The answer for a blocked address. The sign-in page reads the seconds ("in N seconds") to show a
+/// countdown.
+fn blocked_message(seconds: u64) -> String {
+    let time = match seconds.div_ceil(60) {
+        m if m < 60 => format!("{m} min"),
+        m => format!("{} h", m.div_ceil(60)),
+    };
+    format!("Too many wrong passwords from your address, so it is blocked. Try again in {seconds} seconds ({time}).")
 }
+
+fn blocked(seconds: u64) -> (StatusCode, String) {
+    (StatusCode::TOO_MANY_REQUESTS, blocked_message(seconds))
+}
+
+const MAX_LOGIN_LEN: usize = 1024;
 
 pub(crate) async fn login_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(payload): Json<LoginPayload>,
 ) -> Result<Response, (StatusCode, String)> {
+    // Longer than any account or password can be: nothing to look up, and nothing to remember.
+    if payload.username.len() > MAX_LOGIN_LEN || payload.password.len() > MAX_LOGIN_LEN {
+        return Err((StatusCode::BAD_REQUEST, "The username or password is too long.".to_string()));
+    }
     // Always revoke any pre-existing session cookie when starting a new login attempt
     if let Some(old_sid) = extract_session_id(&headers) {
         state.auth.delete_session(&old_sid).await;
     }
 
-    // Sync Main Admin login ID & password from .env (supports live editing .env without server restart)
-    state.auth.ensure_admin().await;
-
-    // Failures are counted per username AND address, so someone else cannot lock an account out by
-    // failing sign-ins from their own address. A per-address limit covers guessing across many
-    // usernames, and a high per-username limit only slows down guessing spread over many addresses.
+    // Wrong passwords block the address they come from, never the account (see `auth::blocks`).
     let ip = client_ip(&headers);
     let name = payload.username.trim().to_lowercase();
-    let uname_key = format!("login:{name}|{ip}");
-    let ip_key = format!("loginip:{ip}");
-    let user_key = format!("loginuser:{name}");
-    for key in [&uname_key, &ip_key, &user_key] {
-        if let Some(rem) = state.auth.check_lockout(key) {
-            return Err((StatusCode::TOO_MANY_REQUESTS, locked_message(rem)));
-        }
+    if let Some(seconds) = state.auth.address_blocked_for(&ip).await {
+        return Err(blocked(seconds));
     }
-    let note_failure = |state: &AppState| {
-        state.auth.record_failure_limit(&ip_key, 30, 600);
-        state.auth.record_failure_limit(&user_key, 100, 60);
-        state.auth.record_failure_limit(&uname_key, LOGIN_MAX_FAILURES, 600)
-    };
+    if !state.auth.take_login_try(&ip, &name) {
+        // Its last tries are being checked at this moment.
+        return Err(blocked(60));
+    }
+
+    // Sync Main Admin login ID & password from .env (supports live editing .env without server
+    // restart). After the checks above, because it can mean checking a password.
+    state.auth.ensure_admin().await;
+
     // Same answer whether or not the username exists, so it never tells which accounts are real.
-    let wrong_password = |state: &AppState| {
-        let left = LOGIN_MAX_FAILURES.saturating_sub(state.auth.failure_count(&uname_key));
+    let wrong_password = || async {
+        use crate::auth::blocks::Blocked;
+        if let Some(how) = state.auth.block_after_wrong_password(&ip, &name).await {
+            let (time, answer) = match how {
+                Blocked::Seconds(s) => (format!("for {} minutes", s.div_ceil(60)), blocked(s)),
+                Blocked::UntilLifted => ("from the whole panel".to_string(), (StatusCode::FORBIDDEN, SHUT_OUT.to_string())),
+            };
+            log_audit(&state, "panel", "auth.lockout", Some(&name), Some(&format!("Blocked {ip} {time} after wrong passwords"))).await;
+            return answer;
+        }
+        let left = state.auth.login_tries_left(&ip);
         (
             StatusCode::UNAUTHORIZED,
-            format!(
-                "Wrong username or password. {left} attempt{} left before sign-in is paused for 10 minutes.",
-                if left == 1 { "" } else { "s" }
-            ),
+            format!("Wrong username or password. {left} attempt{} left before your address is blocked.", if left == 1 { "" } else { "s" }),
         )
     };
 
     let Some((user, hash)) = state.auth.get_user_by_username(payload.username.trim()).await else {
-        let locked = note_failure(&state);
+        verify_password_apart(&payload.password, None).await;
         // Explain only to someone who knows the request's password.
-        match super::accounts::request_status_for_login(&state, &payload.username, &payload.password).await.as_deref() {
+        let request = super::accounts::request_status_for_login(&state, &payload.username, &payload.password).await;
+        if request.is_some() {
+            state.auth.right_password(&ip, &name);
+        }
+        match request.as_deref() {
             Some("pending") => {
                 return Err((StatusCode::FORBIDDEN, "Your account request is waiting for admin approval.".to_string()))
             }
             Some("rejected") => return Err((StatusCode::FORBIDDEN, "Your account request was declined.".to_string())),
             _ => {}
         }
-        if let Some(lock_s) = locked {
-            return Err((StatusCode::TOO_MANY_REQUESTS, locked_message(lock_s)));
-        }
-        return Err(wrong_password(&state));
+        return Err(wrong_password().await);
     };
 
-    let user_2fa_key = format!("2fa_user:{}", user.id);
-    if let Some(rem) = state.auth.check_lockout(&user_2fa_key) {
+    if !verify_password_apart(&payload.password, Some(&hash)).await {
+        return Err(wrong_password().await);
+    }
+
+    state.auth.right_password(&ip, &name);
+
+    // Only somebody with the right password gets here, or learns about it.
+    if let Some(rem) = state.auth.check_lockout(&format!("2fa_user:{}", user.id)) {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             format!("Account temporarily locked due to failed 2FA attempts ({} seconds remaining).", rem),
         ));
     }
 
-    if !verify_password(&payload.password, &hash) {
-        if let Some(lock_s) = note_failure(&state) {
-            log_audit(&state, &user.username, "auth.lockout", Some(&user.username), Some(&format!("Sign-ins from {ip} blocked after repeated failed password attempts"))).await;
-            return Err((StatusCode::TOO_MANY_REQUESTS, locked_message(lock_s)));
-        }
-        return Err(wrong_password(&state));
-    }
-
-    state.auth.clear_failures(&uname_key);
-
     // The main admin has signed in with the password from `.env` (the first-login password or
     // one typed there to reset it): from now on keep only its hash there.
     if user.is_main_admin {
         let (_, env_pass, _) = crate::config::Config::read_dotenv_admin();
-        if !env_pass.is_empty() && !crate::config::Config::is_password_hash(&env_pass) && verify_password(&env_pass, &hash) {
+        if !env_pass.is_empty() && !crate::config::Config::is_password_hash(&env_pass) && verify_password_apart(&env_pass, Some(&hash)).await {
             crate::config::Config::sync_dotenv_admin(None, Some(&hash));
         }
     }
@@ -165,6 +171,12 @@ pub(crate) async fn verify_2fa_login_handler(
     headers: HeaderMap,
     Json(payload): Json<Verify2faLoginPayload>,
 ) -> Result<Response, (StatusCode, String)> {
+    if payload.mfa_token.len() > MAX_LOGIN_LEN {
+        return Err((StatusCode::UNAUTHORIZED, "2FA session expired. Please sign in again.".to_string()));
+    }
+    if let Some(seconds) = state.auth.address_blocked_for(&client_ip(&headers)).await {
+        return Err(blocked(seconds));
+    }
     let lock_key = format!("2fa:{}", payload.mfa_token);
     if let Some(rem) = state.auth.check_lockout(&lock_key) {
         return Err((
@@ -477,9 +489,7 @@ pub(crate) async fn change_password_handler(
         .await
         .ok_or_else(|| (StatusCode::UNAUTHORIZED, "User not found".to_string()))?;
 
-    if !verify_password(&payload.current, &current_hash) {
-        return Err((StatusCode::BAD_REQUEST, "Current password is incorrect".to_string()));
-    }
+    check_own_password(&state, user.id, &payload.current, &current_hash, "Current password is incorrect").await?;
 
     if user.totp_enabled {
         let code = payload.totp_code.as_deref().unwrap_or("").trim();
@@ -508,7 +518,8 @@ pub(crate) async fn change_password_handler(
         ));
     }
 
-    let next_hash = hash_password(&payload.next)
+    let next_hash = hash_password_apart(&payload.next)
+        .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Failed to hash password".to_string()))?;
 
     sqlx::query("UPDATE users SET password_hash = $1, must_change_password = FALSE WHERE id = $2")

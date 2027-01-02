@@ -61,7 +61,7 @@
   border-radius: var(--radius-sm);
   color: var(--text-muted);
   text-decoration: none;
-  background: rgba(238, 241, 247, 0.03);
+  background: var(--ink-2);
   border: 1px solid transparent;
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
   cursor: pointer;
@@ -102,7 +102,7 @@
 }
 
 .file-copy-path-btn:hover {
-  background: rgba(238, 241, 247, 0.06);
+  background: var(--ink-3);
   color: var(--text-main);
   border-color: var(--border-subtle);
 }
@@ -165,7 +165,7 @@
 }
 
 .file-tr:hover {
-  background: rgba(238, 241, 247, 0.035);
+  background: var(--ink-2);
 }
 
 .file-tr:last-child {
@@ -242,7 +242,7 @@
 }
 
 .file-btn-action:hover {
-  background: rgba(238, 241, 247, 0.06);
+  background: var(--ink-3);
   border-color: var(--border-medium);
   color: var(--text-main);
 }
@@ -297,7 +297,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: rgba(238, 241, 247, 0.05);
+  background: var(--ink-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 4px 12px;
@@ -318,7 +318,7 @@
   padding: 2px 6px;
   font-size: 10.5px;
   font-family: var(--font-mono);
-  background: rgba(238, 241, 247, 0.06);
+  background: var(--ink-3);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-xs);
   color: var(--text-dim);

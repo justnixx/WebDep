@@ -105,7 +105,7 @@ fn updates_on(node: &ClusterNode, releases: &ReleaseMap) -> Vec<(String, String)
         .filter(|m| m.installed)
         .filter_map(|m| {
             let name = catalog.iter().find(|c| c.id == m.id)?.name.clone();
-            let newer = module_releases::newer_release(&m.version, module_releases::releases_for(releases, &m.id, &m.version));
+            let newer = module_releases::newer_release(&module_releases::installed_version(&m.id, &m.version), module_releases::releases_for(releases, &m.id, &m.version));
             let version = newer.map(|r| r.version.clone()).or_else(|| (!m.update_available.is_empty()).then(|| m.update_available.clone()))?;
             Some((name, version))
         })
@@ -126,7 +126,7 @@ async fn announce(state: &AppState) {
             current.insert(key);
         }
         if !fresh.is_empty() {
-            state.logs.add(None, None, "system", "info", &format!("New module versions for '{}': {}. See VPS Modules.", node.name, fresh.join(", ")));
+            state.logs.add(None, None, "system", "info", &format!("New module versions for '{}': {}. See Admin > Modules.", node.name, fresh.join(", ")));
         }
     }
     if current != watch.announced {

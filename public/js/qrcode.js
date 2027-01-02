@@ -261,5 +261,4 @@ export function generateQrMatrix(text) {
 }
 
 window.renderTotpQrSvg = renderTotpQrSvg;
-window.generateQrMatrix = generateQrMatrix;
 

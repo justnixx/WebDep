@@ -1,5 +1,5 @@
 /**
- * WebDep Predefined Platform Theme Manager (15 Curated Presets)
+ * WebDep Predefined Platform Theme Manager (16 presets)
  * Instant client-side application + localStorage caching + platform default sync.
  */
 
@@ -7,10 +7,11 @@ import { state, escapeHtml } from './state.js';
 import { api, toast } from './api.js';
 
 export const THEME_STORAGE_KEY = 'webdep.theme';
-export const DEFAULT_THEME_ID = 'midnight-ink';
+export const DEFAULT_THEME_ID = 'charcoal';
 
-// [id, name, category, [canvas, sidebar, card, accent, text]]; the browser bar uses the canvas colour.
+// [id, name, category, [canvas, edge, card, accent, text]]; the browser bar uses the canvas colour.
 const THEME_ROWS = [
+  ['charcoal', 'Charcoal', 'Dark • Cyan', ['#0e0f12', '#0b0c0e', '#16181c', '#45b8e0', '#eceae7']],
   ['midnight-ink', 'Midnight Ink', 'Dark • Cobalt', ['#0b101d', '#070b14', '#111829', '#4f8ef7', '#eef1f7']],
   ['obsidian-carbon', 'Obsidian Carbon', 'OLED • Cyan', ['#090a0d', '#050608', '#111318', '#38bdf8', '#f1f5f9']],
   ['nordic-frost', 'Nordic Frost', 'Dark • Glacier', ['#1a1f29', '#131720', '#222836', '#88c0d0', '#eceff4']],
@@ -28,12 +29,12 @@ const THEME_ROWS = [
   ['soft-linen', 'Soft Linen', 'Light • Dimmed', ['#e7e2d8', '#ddd7cb', '#efebe3', '#4f7f7a', '#38342f']],
 ];
 
-export const PLATFORM_THEMES = THEME_ROWS.map(([id, name, category, [canvas, sidebar, card, accent, text]]) => ({
+export const PLATFORM_THEMES = THEME_ROWS.map(([id, name, category, [canvas, edge, card, accent, text]]) => ({
   id,
   name,
   category,
   metaColor: canvas,
-  preview: { canvas, sidebar, card, accent, text },
+  preview: { canvas, card, accent, text },
 }));
 
 export function resolveTheme(themeId) {
@@ -146,8 +147,8 @@ export function renderThemePicker() {
           data-theme-id="${escapeHtml(t.id)}"
           aria-pressed="${isMatch ? 'true' : 'false'}"
           title="Apply ${escapeHtml(t.name)} theme (${escapeHtml(t.category)})">
-          <span class="theme-swatch-dot" style="background: ${p.canvas};" aria-hidden="true">
-            <span class="theme-swatch-dot-accent" style="background: ${p.accent};"></span>
+          <span class="theme-swatch-view" style="background: ${p.canvas};" aria-hidden="true">
+            <i style="background: ${p.card};"></i><i style="background: ${p.accent};"></i>
           </span>
           <span class="theme-swatch-label">
             <span class="theme-swatch-name">${escapeHtml(t.name)}</span>
@@ -175,5 +176,4 @@ export function renderThemePicker() {
 }
 
 // Expose helpers for inline handlers if needed
-window.selectPlatformTheme = selectPlatformTheme;
 window.resetPlatformTheme = () => selectPlatformTheme(DEFAULT_THEME_ID);

@@ -1,7 +1,7 @@
 //! Housekeeping owned by Web-Core: audit retention, scheduled control-database backups, and
 //! webhook notifications.
 //!
-//! Settings (Platform Settings › Maintenance):
+//! Settings (without a page of their own, except the backups):
 //! - `audit_retention_days` (default 365; 0 keeps everything)
 //! - `db_backup_keep` daily backups to keep (default 7; 0 turns daily backups off)
 //! - `notify_webhook_url` (empty: no notifications). Discord and Slack webhooks work as-is:
@@ -15,10 +15,13 @@ use crate::db::DbPool;
 
 pub const AUDIT_RETENTION_SETTING: &str = "audit_retention_days";
 pub const BACKUP_KEEP_SETTING: &str = "db_backup_keep";
+/// How many backups made by hand are kept.
+pub const MANUAL_BACKUP_KEEP_SETTING: &str = "db_manual_backup_keep";
 pub const WEBHOOK_SETTING: &str = "notify_webhook_url";
 
 const DEFAULT_AUDIT_RETENTION_DAYS: i64 = 365;
 const DEFAULT_BACKUP_KEEP: usize = 7;
+const DEFAULT_MANUAL_BACKUP_KEEP: usize = 20;
 const DAY_MS: i64 = 86_400_000;
 
 async fn setting(db: &DbPool, key: &str) -> Option<String> {
@@ -43,14 +46,18 @@ pub fn validate_setting(key: &str, value: &str) -> Result<(), String> {
             Ok(n) if (0..=60).contains(&n) => Ok(()),
             _ => Err("Keep 0 to 60 daily backups (0 turns daily backups off).".into()),
         },
+        MANUAL_BACKUP_KEEP_SETTING => match v.parse::<i64>() {
+            Ok(n) if (1..=60).contains(&n) => Ok(()),
+            _ => Err("Keep 1 to 60 backups made by hand.".into()),
+        },
         WEBHOOK_SETTING if v.is_empty() || is_valid_webhook(v) => Ok(()),
-        WEBHOOK_SETTING => Err("The webhook must be an http(s) URL.".into()),
+        WEBHOOK_SETTING => Err("The webhook must be an https:// address.".into()),
         _ => Ok(()),
     }
 }
 
 pub fn is_valid_webhook(url: &str) -> bool {
-    (url.starts_with("https://") || url.starts_with("http://"))
+    url.starts_with("https://")
         && url.len() <= 500
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
@@ -138,8 +145,7 @@ pub async fn backup_now(data_dir: &Path, kind: &str) -> Result<BackupFile, Strin
     let raw = tokio::fs::read_to_string(&conn_path).await.map_err(|e| format!("Can't read {}: {e}", conn_path.display()))?;
     let cfg: crate::pg_control::ControlPgConfig = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let bins = crate::databases::binaries::PgBinaries::newest_tools()?;
-    let ext = if cfg!(windows) { ".exe" } else { "" };
-    let pg_dump = bins.psql.with_file_name(format!("pg_dump{ext}"));
+    let pg_dump = bins.psql.with_file_name("pg_dump");
     if !pg_dump.is_file() {
         return Err("pg_dump wasn't found next to the PostgreSQL tools.".into());
     }
@@ -179,12 +185,16 @@ pub fn prune_backups(data_dir: &Path, prefix: &str, keep: usize) {
     }
 }
 
+/// How many daily backups (0 turns them off) and backups made by hand are kept.
+pub async fn backups_to_keep(db: &DbPool) -> (usize, usize) {
+    let daily = setting(db, BACKUP_KEEP_SETTING).await.and_then(|v| v.parse().ok());
+    let manual = setting(db, MANUAL_BACKUP_KEEP_SETTING).await.and_then(|v| v.parse().ok());
+    (daily.unwrap_or(DEFAULT_BACKUP_KEEP), manual.unwrap_or(DEFAULT_MANUAL_BACKUP_KEEP))
+}
+
 /// Takes the daily backup when the newest one is a day old (or missing).
 pub async fn daily_backup_if_due(db: &DbPool, data_dir: &Path) {
-    let keep = setting(db, BACKUP_KEEP_SETTING)
-        .await
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DEFAULT_BACKUP_KEEP);
+    let (keep, _) = backups_to_keep(db).await;
     if keep == 0 || std::env::var("DATABASE_URL").is_ok_and(|v| !v.trim().is_empty()) {
         return;
     }
@@ -214,11 +224,15 @@ fn last_sent() -> &'static Mutex<HashMap<String, i64>> {
 }
 
 /// Sends `text` to the configured webhook (fire and forget). Uses `curl`, which ships with
-/// Linux servers and Windows 10+, so the panel needs no HTTP client of its own.
+/// Linux servers, so the panel needs no HTTP client of its own.
 pub async fn notify(db: &DbPool, event: &str, text: String) {
-    let Some(url) = setting(db, WEBHOOK_SETTING).await.filter(|u| is_valid_webhook(u)) else {
+    let Some(url) = setting(db, WEBHOOK_SETTING).await.filter(|u| !u.trim().is_empty()) else {
         return;
     };
+    if !is_valid_webhook(&url) {
+        tracing::warn!("Notification not sent: the webhook address must start with https://");
+        return;
+    }
     send_webhook(url, event.to_string(), text);
 }
 
@@ -239,7 +253,7 @@ pub fn send_webhook(url: String, event: String, text: String) {
     tokio::spawn(async move {
         let body = serde_json::json!({ "content": text, "text": text, "event": event }).to_string();
         let child = tokio::process::Command::new("curl")
-            .args(["-sS", "--max-time", "10", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", "--url"])
+            .args(["-sS", "--proto", "=https", "--max-time", "10", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", "--url"])
             .arg(&url)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
@@ -277,7 +291,7 @@ pub async fn check_port_pools(db: &DbPool) {
                 &format!("ports-low-{id}"),
                 6 * 3_600_000,
                 "ports.low",
-                format!("WebDep: {label} has only {free} free port(s) left out of {open} open. Add or open more in Admin Panel > Port Config."),
+                format!("WebDep: {label} has only {free} free port(s) left out of {open} open. Add or open more in Admin > Port Config."),
             )
             .await;
         }
@@ -293,8 +307,12 @@ mod tests {
         assert!(validate_setting(AUDIT_RETENTION_SETTING, "90").is_ok());
         assert!(validate_setting(AUDIT_RETENTION_SETTING, "-1").is_err());
         assert!(validate_setting(BACKUP_KEEP_SETTING, "61").is_err());
+        assert!(validate_setting(BACKUP_KEEP_SETTING, "0").is_ok());
+        assert!(validate_setting(MANUAL_BACKUP_KEEP_SETTING, "5").is_ok());
+        assert!(validate_setting(MANUAL_BACKUP_KEEP_SETTING, "0").is_err());
         assert!(validate_setting(WEBHOOK_SETTING, "").is_ok());
         assert!(validate_setting(WEBHOOK_SETTING, "https://hooks.example.test/x").is_ok());
+        assert!(validate_setting(WEBHOOK_SETTING, "http://hooks.example.test/x").is_err());
         assert!(validate_setting(WEBHOOK_SETTING, "-o /etc/passwd").is_err());
         assert!(validate_setting(WEBHOOK_SETTING, "https://a b").is_err());
     }

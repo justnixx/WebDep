@@ -113,10 +113,6 @@ function setMeterWidth(id, pct) {
   }
 }
 
-const _apiStandaloneScratch = {
-  _splineBuf: null,
-};
-
 function ensureSplineScratch(stateObj, needed) {
   let buf = stateObj._splineBuf;
   if (!buf) {
@@ -262,54 +258,6 @@ function evalMonotoneYAtXArrays(xs, ys, n, m, xTarget) {
   return evalHermiteSegment(xs[lo], ys[lo], m[lo], xs[lo + 1], ys[lo + 1], m[lo + 1], xTarget);
 }
 
-function computeMonotoneTangents(pts) {
-  const n = pts.length;
-  const out = new Array(n).fill(0);
-  if (n < 2) return out;
-  const buf = ensureSplineScratch(_apiStandaloneScratch, n);
-  for (let i = 0; i < n; i++) {
-    buf.xs[i] = pts[i].x;
-    buf.ysIn[i] = pts[i].y;
-  }
-  fillMonotoneTangentsArrays(buf.xs, buf.ysIn, n, buf.mIn, buf.d, buf.dx);
-  for (let i = 0; i < n; i++) out[i] = buf.mIn[i];
-  return out;
-}
-
-function buildCubicPaths(pts, m, baseBottom = PLOT_BOTTOM) {
-  const n = pts.length;
-  if (n === 0) return { line: '', area: '' };
-  const buf = ensureSplineScratch(_apiStandaloneScratch, n);
-  for (let i = 0; i < n; i++) {
-    buf.xs[i] = pts[i].x;
-    buf.ysIn[i] = pts[i].y;
-  }
-  return buildCubicPathsArrays(buf.xs, buf.ysIn, n, m, baseBottom, buf.parts);
-}
-
-function evalMonotoneYAtX(pts, m, xTarget) {
-  const n = pts.length;
-  if (n === 0) return PLOT_BOTTOM;
-  if (n === 1 || xTarget <= pts[0].x) return pts[0].y;
-  if (xTarget >= pts[n - 1].x) return pts[n - 1].y;
-
-  let lo = 0;
-  for (let i = 0; i < n - 1; i++) {
-    if (xTarget >= pts[i].x && xTarget <= pts[i + 1].x) {
-      lo = i;
-      break;
-    }
-  }
-  return evalHermiteSegment(
-    pts[lo].x,
-    pts[lo].y,
-    m[lo],
-    pts[lo + 1].x,
-    pts[lo + 1].y,
-    m[lo + 1],
-    xTarget
-  );
-}
 
 function stopNetChartRaf() {
   if (_netState.rafId !== null) {
@@ -568,31 +516,25 @@ function renderSmoothNetFrame(cfg, netState, nowPerf) {
     buf.ysOut[1] = yOutLast;
     count = 2;
   } else {
-    const firstX = ((visible[0].ts - viewStart) / windowMs) * svgW;
-    const lead = firstX > 0.5 ? 1 : 0;
+    // Without a measurement for the left part, the line starts where the measurements do. Carrying the
+    // first value back to the edge drew a flat line that never happened.
     const lastVisX = ((visible[visLen - 1].ts - viewStart) / windowMs) * svgW;
     const tail = lastVisX < svgW - 0.5 ? 1 : 0;
-    count = lead + visLen + tail;
+    count = visLen + tail;
     if (count > buf.cap) {
       ensureSplineScratch(netState, count);
     }
     const { xs, ysIn, ysOut } = buf;
     for (let i = 0; i < visLen; i++) {
       const s = visible[i];
-      const idx = lead + i;
-      xs[idx] = ((s.ts - viewStart) / windowMs) * svgW;
+      xs[i] = ((s.ts - viewStart) / windowMs) * svgW;
       const inRatio = s.inboundBps / maxRate;
       const outRatio = s.outboundBps / maxRate;
-      ysIn[idx] = yZeroIn - (inRatio < 1 ? inRatio : 1) * inUsableH;
-      ysOut[idx] = yZeroOut - (outRatio < 1 ? outRatio : 1) * outUsableH;
-    }
-    if (lead === 1) {
-      xs[0] = 0;
-      ysIn[0] = ysIn[1];
-      ysOut[0] = ysOut[1];
+      ysIn[i] = yZeroIn - (inRatio < 1 ? inRatio : 1) * inUsableH;
+      ysOut[i] = yZeroOut - (outRatio < 1 ? outRatio : 1) * outUsableH;
     }
     if (tail === 1) {
-      const lastIdx = lead + visLen - 1;
+      const lastIdx = visLen - 1;
       xs[lastIdx + 1] = svgW;
       ysIn[lastIdx + 1] = ysIn[lastIdx];
       ysOut[lastIdx + 1] = ysOut[lastIdx];
@@ -953,4 +895,4 @@ document.addEventListener('visibilitychange', () => {
 
 window.stopAppUsagePoller = stopAppUsagePoller;
 
-export { loadAppUsageCards, resetAppUsageCards, stopAppUsagePoller, formatBytesShort, formatRate, setText, setElText, computeMonotoneTangents, buildCubicPaths, evalMonotoneYAtX, syncPerfOffset, renderSmoothNetFrame };
+export { loadAppUsageCards, resetAppUsageCards, stopAppUsagePoller, formatBytesShort, formatRate, setText, setElText, syncPerfOffset, renderSmoothNetFrame };

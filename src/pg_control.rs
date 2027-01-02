@@ -13,8 +13,8 @@ use crate::databases::security::{
 
 pub const DEFAULT_CONTROL_PG_PORT: u16 = 5431;
 
-/// A migration's text with `\r\n` turned into `\n`. sqlx checksums the exact text, so a Windows
-/// checkout that rewrites line endings would otherwise give a different checksum than the Linux build
+/// A migration's text with `\r\n` turned into `\n`. sqlx checksums the exact text, so a
+/// checkout that rewrites line endings would otherwise give a different checksum than the build
 /// that applied the migration ("migration N was previously applied but has been modified").
 fn lf(sql: &'static str) -> std::borrow::Cow<'static, str> {
     if sql.contains('\r') {
@@ -70,6 +70,20 @@ fn build_migrator() -> sqlx::migrate::Migrator {
                 Cow::Borrowed("backup_schedules"),
                 MigrationType::Simple,
                 lf(include_str!("../migrations/0006_backup_schedules.sql")),
+                false,
+            ),
+            Migration::new(
+                7,
+                Cow::Borrowed("login_blocks"),
+                MigrationType::Simple,
+                lf(include_str!("../migrations/0007_login_blocks.sql")),
+                false,
+            ),
+            Migration::new(
+                8,
+                Cow::Borrowed("database_encryption"),
+                MigrationType::Simple,
+                lf(include_str!("../migrations/0008_database_encryption.sql")),
                 false,
             ),
         ]),
@@ -209,9 +223,8 @@ async fn backup_before_migrate(
         warn!("Skipping the pre-upgrade database backup (WEBDEP_SKIP_DB_BACKUP is set)");
         return Ok(());
     }
-    let ext = if cfg!(windows) { ".exe" } else { "" };
     let tools = PgBinaries::newest_tools()?;
-    let pg_dump = tools.psql.with_file_name(format!("pg_dump{ext}"));
+    let pg_dump = tools.psql.with_file_name("pg_dump");
     if !pg_dump.is_file() {
         warn!("pg_dump not found next to psql; upgrading the control database without a backup");
         return Ok(());
@@ -284,7 +297,6 @@ pub(crate) async fn init_cluster(
     let pwfile_path = control_dir.join(".init_pw");
     tokio::fs::write(&pwfile_path, format!("{}\n", cfg.password)).await.map_err(|e| e.to_string())?;
     ensure_pg_permissions(control_dir, Some(pgdata_dir));
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         // Owner-only: ensure_pg_permissions above already chowned it to the user initdb runs as.
@@ -458,7 +470,6 @@ pub async fn ensure_local_pg_with_port(
         };
         let serialized = serde_json::to_string_pretty(&new_cfg)?;
         tokio::fs::write(&conn_json_path, serialized).await?;
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = tokio::fs::set_permissions(&conn_json_path, std::fs::Permissions::from_mode(0o600)).await;

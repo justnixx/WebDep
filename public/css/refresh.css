@@ -11,8 +11,9 @@
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .btn:focus-visible, .form-control:focus-visible { outline-offset: 1px; }
 
-/* ---------- Native selects: one consistent chevron across themes ---------- */
-select.form-control {
+/* ---------- Native selects, and text fields with suggestions: one chevron across themes ---------- */
+select.form-control,
+.form-control.has-suggestions {
   -webkit-appearance: none;
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a93a6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
@@ -20,7 +21,6 @@ select.form-control {
   background-position: right 10px center;
   background-size: 14px;
   padding-right: 32px !important;
-  cursor: pointer;
 }
 
 /* ---------- Header ---------- */
@@ -34,49 +34,10 @@ select.form-control {
 /* ---------- Action menu ---------- */
 
 /* ---------- Workspace header ---------- */
-.ws-banner { overflow: visible; }
-.ws-banner-header { align-items: center; }
-.ws-actions-toolbar { gap: 8px; }
-.ws-actions-toolbar .badge { display: inline-flex; align-items: center; gap: 5px; height: 28px; }
-.ws-actions-toolbar .badge svg { width: 12px; height: 12px; }
-.ws-btn-stop:hover { color: var(--danger-light) !important; }
 
 /* Pipeline stage labels were 10px: hard to read. */
 .water-pipeline-wrapper.compact .water-node-name { font-size: 12px !important; font-weight: 500 !important; }
 .water-pipeline-wrapper.compact .water-node-sub { font-size: 11px !important; }
-
-/* ---------- Settings ---------- */
-.project-card.settings-card .project-info-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.project-card.settings-card .project-card-actions { margin-top: auto; flex-wrap: wrap; gap: 8px; }
-
-/* ---------- Mobile: restore the navigation drawer behind "More" ---------- */
-@media (max-width: 900px) {
-  .sidebar {
-    display: flex !important;
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: var(--sidebar-w);
-    max-width: 84vw;
-    z-index: 60;
-    /* `translate` (not `transform`): the intro animation leaves an inline transform on the sidebar,
-       and the drawer slide animates transform, so the resting position lives on its own property. */
-    translate: -105% 0;
-    box-shadow: 12px 0 32px rgba(0, 0, 0, 0.35);
-  }
-  .sidebar.mobile-open { translate: 0 0; }
-  .sidebar-backdrop { display: none !important; }
-  .sidebar-backdrop.active { display: block !important; z-index: 59; }
-
-  .top-header .breadcrumbs { min-width: 0; overflow: hidden; }
-  .top-header .breadcrumbs * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  
-  .server-pill #server-status-text { display: none; }
-
-  .ws-banner-header { align-items: flex-start; }
-  .ws-actions-toolbar { justify-content: space-between; }
-}
 
 /* ---------- VPS Modules matrix ---------- */
 .modules-fleet-list {
@@ -84,16 +45,7 @@ select.form-control {
   flex-direction: column;
 }
 
-.modules-node-card {
-  padding: 16px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.modules-node-card + .modules-node-card {
-  border-top: 1px solid var(--border-subtle);
-}
+.modules-node-card { margin-bottom: 16px; padding: 18px 20px 20px; }
 
 .modules-node-header {
   display: flex;
@@ -101,11 +53,6 @@ select.form-control {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-}
-
-.modules-not-installed {
-  font-size: 11px;
-  color: var(--text-dim);
 }
 
 .modules-node-meta {
@@ -118,136 +65,70 @@ select.form-control {
   color: var(--text-dim);
 }
 
-.modules-node-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-  gap: 10px;
-}
+/* One card per module, in the colour of its logo (the tints come from look.css) */
+.modules-node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 12px; }
+.modules-group { margin: 18px 0 10px; font: 600 14px var(--font-menu); color: var(--text-muted); }
+.modules-tile { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; min-width: 0; min-height: 150px; padding: 16px; border-radius: 16px; background: linear-gradient(110deg, var(--tone-fill), transparent 75%), var(--ink-2); }
+.modules-tile:not(.is-installed) .modules-tile-top > svg { opacity: 0.55; }
+.modules-tile-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 11px; min-width: 0; }
+.modules-tile-top > svg { flex: none; color: var(--tone-soft); }
+.modules-tile-name { flex: 1 1 90px; min-width: 0; }
+.modules-tile-name strong { display: block; overflow-wrap: anywhere; font: 400 20px/1.1 var(--font-display); letter-spacing: 0.035em; text-transform: uppercase; color: var(--text-main); }
+.modules-latest { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.45; color: var(--text-muted); }
+.modules-latest.is-new, .modules-updates-found { color: var(--success); font-weight: 600; }
+.modules-tile-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 34px; }
+.modules-tile-status .btn-sm { padding: 5px 10px; font-size: 12.5px; }
+.modules-tile .module-version { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 13.5px var(--font-mono); color: var(--text-main); }
+.modules-tile-status .btn-sm:first-child { flex: 1; }
+.modules-uninstall-btn:hover:not(:disabled) { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger); }
 
-.modules-tile {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-  transition: border-color var(--transition-fast), background-color var(--transition-fast);
-  min-width: 0;
-}
-
-.modules-tile:hover {
-  border-color: var(--border-medium);
-}
-
-.modules-tile-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
-}
-
-.modules-tile-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-main);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.modules-tile-status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
-}
-
-.modules-tile-status .module-version {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
-.modules-tile-status .btn-sm {
-  width: 100%;
-  justify-content: center;
-  padding: 4px 10px;
-  font-size: 11.5px;
-}
-
-.modules-tile-status .modules-uninstall-btn {
-  width: auto;
-  flex-shrink: 0;
-  padding: 2px 7px;
-  font-size: 10.5px;
-  color: var(--text-dim);
-  border-color: var(--border-subtle);
-}
-
-.modules-tile-status .modules-uninstall-btn:hover:not(:disabled) {
-  color: var(--danger-light, #fca5a5);
-  border-color: var(--danger-border, rgba(239, 68, 68, 0.4));
-  background: var(--danger-bg, rgba(239, 68, 68, 0.12));
-}
-
-/* "Update available" pill next to a module's name */
+/* "Update to 4.1.0" pill under a module's name */
 .modules-update-btn {
-  flex-shrink: 1;
-  min-width: 0;
-  padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--info-border, rgba(59, 130, 246, 0.4));
-  background: var(--info-bg, rgba(59, 130, 246, 0.12));
-  color: var(--info-light, #93c5fd);
-  font-family: inherit;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1.6;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  display: block; max-width: 100%; margin-top: 2px; padding: 1px 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; border-radius: 99px;
+  background: var(--success-bg); color: var(--success); font-size: 12px; font-weight: 600; cursor: pointer;
 }
-.modules-update-btn:hover:not(:disabled):not(.is-static) {
-  background: var(--info-border, rgba(59, 130, 246, 0.25));
-}
+.modules-update-btn:hover:not(:disabled):not(.is-static) { background: var(--success-border); }
 .modules-update-btn:disabled { opacity: 0.6; cursor: progress; }
 .modules-update-btn.is-static { cursor: default; }
-.modules-tile-status .modules-versions-btn { width: auto; flex-shrink: 0; padding: 2px 8px; font-size: 10.5px; }
-.modules-latest { font-size: 11px; line-height: 1.35; color: var(--text-dim); }
-.modules-latest.is-new, .modules-updates-found { color: var(--info-light, #93c5fd); font-weight: 600; }
 
 /* Versions window */
-.module-versions-heading { margin: 0 0 8px; font-size: 12.5px; font-weight: 600; color: var(--text-main); }
-.module-versions-list + .module-versions-heading,
-.module-versions-empty + .module-versions-heading { margin-top: 20px; }
-.module-versions-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
-.module-version-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; }
-.module-version-row + .module-version-row { border-top: 1px solid var(--border-subtle); }
-.module-version-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.module-version-number { font: 600 13px/1.4 var(--font-mono); color: var(--text-main); }
-.module-version-note, .module-versions-empty { font-size: 11.5px; color: var(--text-dim); overflow-wrap: anywhere; }
+.module-versions-window { max-width: 660px; background: linear-gradient(160deg, var(--tone-wash), transparent 230px), var(--bg-card); }
+.module-versions-title { display: flex; align-items: center; gap: 14px; }
+.module-versions-title > span { line-height: 0; }
+.module-versions-heading { display: block; margin: 20px 0 9px; font: 600 14px var(--font-menu); color: var(--text-muted); }
+#module-versions-body > .module-versions-heading:first-child { margin-top: 0; }
+.module-versions-list, .module-versions-grid { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.module-versions-grid { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); }
+.module-version-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 12px 15px; border: 1px solid var(--border-subtle); border-radius: 15px; background: var(--ink-1); }
+.module-version-row.is-active { border-color: var(--tone-line); background: var(--tone-fill); }
+.module-version-info { min-width: 0; }
+.module-version-box { display: flex; flex-direction: column; min-width: 0; padding: 13px; border: 1px solid var(--border-subtle); border-radius: 15px; background: linear-gradient(110deg, var(--tone-wash), transparent 55%), var(--ink-1); }
+.module-version-box:hover { border-color: var(--tone-line); }
+.module-version-box .module-version-note { margin-bottom: 13px; }
+.module-version-box .btn { margin-top: auto; }
+.module-version-number { display: block; font: 400 24px/1.1 var(--font-display); letter-spacing: 0.03em; color: var(--text-main); }
+.module-version-note, .module-versions-empty { display: block; font-size: 12.5px; line-height: 1.45; color: var(--text-muted); overflow-wrap: anywhere; }
+.module-version-note b { font-weight: 600; color: var(--success); }
 .module-versions-empty { margin: 0; }
-.module-versions-list + .module-versions-empty { margin-top: 14px; }
-.module-version-tag { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-medium); font-size: 10.5px; color: var(--text-normal); }
-.module-version-tag.is-new { border-color: var(--info-border, rgba(59, 130, 246, 0.4)); color: var(--info-light, #93c5fd); }
-.module-version-actions { display: flex; gap: 6px; }
+.module-versions-grid + .module-versions-empty { margin-top: 13px; }
+.module-version-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.module-version-other { margin-top: 4px; }
+.module-version-other-row { display: flex; gap: 8px; margin-bottom: 7px; }
+.module-version-other-row input { flex: 1; min-width: 0; }
 
 @media (max-width: 640px) {
-  .modules-node-card { padding: 12px 14px; }
-  .modules-node-grid { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 8px; }
-  /* The name and "Update available" do not fit side by side: the label goes below. */
-  .modules-tile-top { flex-wrap: wrap; justify-content: flex-start; }
-  .modules-tile-name { max-width: 100%; }
-  .modules-update-btn { flex-shrink: 0; }
+  .modules-node-card { padding: 14px 12px; }
+  .modules-node-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .modules-tile { padding: 12px 10px; }
+  .modules-tile-top { gap: 6px 8px; }
+  .modules-tile-top > svg { width: 28px; height: 28px; }
+  .modules-tile-name { flex-basis: 60px; }
+  .modules-tile-name strong { font-size: 18px; }
+  .modules-tile .modules-latest { font-size: 11.5px; white-space: normal; }
+  .modules-tile .modules-update-btn { padding: 1px 7px; font-size: 11px; }
+  .modules-tile-status { gap: 5px; }
+  .modules-tile-status .btn-sm { padding: 5px 8px; font-size: 12px; }
+  .modules-tile .module-version { font-size: 12.5px; }
 }
 
 button.preset-chip { font-family: inherit; line-height: 1.5; }
@@ -268,9 +149,7 @@ button.preset-chip { font-family: inherit; line-height: 1.5; }
 /* Grids of cards never grow wider than the screen: `1fr` alone lets a card's longest unbreakable
    content (a URL, a command) push the column past the viewport. */
 @media (max-width: 900px) {
-  .settings-cards-grid,
-  .projects-grid,
-  .nodes-grid {
+  .projects-grid, .nodes-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .project-card,
@@ -282,10 +161,6 @@ button.preset-chip { font-family: inherit; line-height: 1.5; }
 }
 
 /* Tablet: two columns where a desktop page has three or more. */
-@media (min-width: 681px) and (max-width: 1080px) {
-  .settings-cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .settings-cards-grid .settings-card-wide { grid-column: 1 / -1; }
-}
 
 /* Page headers: title on its own line, actions wrap underneath instead of squeezing the title. */
 @media (max-width: 680px) {
@@ -402,146 +277,6 @@ button.preset-chip { font-family: inherit; line-height: 1.5; }
     min-width: 0;
     width: 100%;
   }
-  /* Overview app list: a compact card instead of one labelled line per column.
-       [icon] name ............ ● status
-              type · node ....... :port
-       CPU 0.4%     RAM 307 MB   Disk 106 MB   (thin meters)
-     The whole card opens the workload, so the type pill, PID and "Go to list" button are dropped. */
-  table.tbl-resource-breakdown tr:not(:has(td[colspan])) {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-areas:
-      "name name status"
-      "name name port"
-      "cpu  mem  disk";
-    column-gap: 16px;
-    row-gap: 0;
-    align-items: center;
-    padding: 14px 16px !important;
-  }
-  table.tbl-resource-breakdown td {
-    padding: 0 !important;
-    border: 0 !important;
-    min-width: 0;
-  }
-  table.tbl-resource-breakdown td::before {
-    content: none !important;
-  }
-  table.tbl-resource-breakdown td,
-  table.tbl-resource-breakdown td > * {
-    max-width: 100%;
-  }
-  table.tbl-resource-breakdown .res-col-kind,
-  table.tbl-resource-breakdown .res-col-action,
-  table.tbl-resource-breakdown .res-pid-chip {
-    display: none !important;
-  }
-
-  table.tbl-resource-breakdown .res-col-name { grid-area: name; }
-  table.tbl-resource-breakdown .res-workload-title {
-    gap: 10px;
-    min-width: 0;
-  }
-  table.tbl-resource-breakdown .res-workload-title > div:last-child {
-    min-width: 0;
-  }
-  table.tbl-resource-breakdown .res-workload-icon svg {
-    width: 20px;
-    height: 20px;
-  }
-  table.tbl-resource-breakdown .res-workload-name {
-    font-size: 14px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  table.tbl-resource-breakdown .res-workload-sub {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 2px;
-    font-size: 11.5px;
-    white-space: nowrap;
-    overflow: hidden;
-  }
-  /* Node, commit and domain read as plain muted text instead of bordered pills. */
-  table.tbl-resource-breakdown .res-workload-sub > * {
-    margin: 0 !important;
-    padding: 0 !important;
-    border: 0 !important;
-    background: none !important;
-    font-size: 11.5px !important;
-    color: var(--text-dim);
-    flex-shrink: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  table.tbl-resource-breakdown .res-workload-sub > * + *::before {
-    content: "\00b7";
-    margin-right: 6px;
-    color: var(--text-dim);
-  }
-  table.tbl-resource-breakdown .res-workload-sub svg {
-    display: none;
-  }
-
-  table.tbl-resource-breakdown .res-col-status {
-    grid-area: status;
-    justify-content: flex-end;
-    align-self: end;
-    white-space: nowrap;
-    gap: 0;
-  }
-  table.tbl-resource-breakdown .res-col-port {
-    grid-area: port;
-    justify-content: flex-end;
-    align-self: start;
-    margin-top: 2px;
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    color: var(--text-dim);
-    white-space: nowrap;
-    gap: 0;
-  }
-  table.tbl-resource-breakdown .res-col-port::before {
-    content: ":" !important;
-  }
-  table.tbl-resource-breakdown .res-col-port.no-port {
-    visibility: hidden;
-  }
-
-  table.tbl-resource-breakdown .res-col-cpu { grid-area: cpu; }
-  table.tbl-resource-breakdown .res-col-mem { grid-area: mem; }
-  table.tbl-resource-breakdown .res-col-disk { grid-area: disk; }
-  table.tbl-resource-breakdown .res-col-metric {
-    display: block;
-    text-align: left !important;
-    margin-top: 12px;
-  }
-  table.tbl-resource-breakdown .res-col-metric::before {
-    display: block;
-    margin-bottom: 2px;
-    font-size: 10.5px;
-    color: var(--text-dim);
-  }
-  table.tbl-resource-breakdown .res-col-cpu::before { content: "CPU" !important; }
-  table.tbl-resource-breakdown .res-col-mem::before { content: "RAM" !important; }
-  table.tbl-resource-breakdown .res-col-disk::before { content: "Disk" !important; }
-  table.tbl-resource-breakdown .res-metric-cell {
-    width: 100%;
-    gap: 5px;
-  }
-  table.tbl-resource-breakdown .res-metric-head {
-    font-size: 12.5px;
-    white-space: nowrap;
-  }
-  table.tbl-resource-breakdown .res-metric-head span:last-child {
-    display: none;
-  }
-  table.tbl-resource-breakdown .res-mini-bar {
-    height: 3px;
-  }
 }
 
 /* Filter pill rows (All / Websites / Services...) scroll sideways inside their own row on phones
@@ -567,24 +302,8 @@ button.preset-chip { font-family: inherit; line-height: 1.5; }
   }
 }
 
-/* Overview usage summary: two per row on phones instead of four stacked lines. */
-@media (max-width: 680px) {
-  .resource-summary-bar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 12px;
-    padding: 12px 14px;
-  }
-  .resource-summary-bar .res-summary-val {
-    font-size: 11.5px;
-  }
-}
-
 /* Portrait tablets: table cards two per row. */
 @media (min-width: 681px) and (max-width: 900px) {
-  /* Usage summary: one even row of four instead of three plus a stray fourth. */
-  .resource-summary-bar {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
   table.table tbody {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -602,3 +321,22 @@ button.preset-chip { font-family: inherit; line-height: 1.5; }
     border-right: none;
   }
 }
+
+/* VPS Modules: saved and live install logs */
+.module-runs { list-style: none; margin: 0; padding: 0; }
+.module-run + .module-run { border-top: 1px solid var(--border-subtle); }
+.module-run-head {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; padding: 12px 16px;
+  background: none; border: 0; color: var(--text-main); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.module-run-head:hover { background: var(--bg-hover, rgba(255, 255, 255, 0.03)); }
+.module-run-title { font-weight: 500; }
+.module-run-meta { color: var(--text-dim); font-size: 12px; }
+.module-run-meta:last-child { margin-left: auto; }
+.module-run-body { padding: 0 16px 14px; }
+.module-run-body pre {
+  margin: 0 0 8px; max-height: 360px; overflow: auto; padding: 12px; background: var(--bg-terminal);
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-md); font-family: var(--font-mono); font-size: 11.5px;
+  line-height: 1.5; color: var(--text-normal); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.module-runs-more { margin: 4px 16px 14px; }

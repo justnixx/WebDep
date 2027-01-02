@@ -9,7 +9,9 @@ use tokio::process::Command;
 use tracing::{info, warn};
 
 use super::security::{read_pg_pid, to_clean_path_str};
+use super::versions::{self, EngineCopy};
 use super::EngineSpec;
+use crate::cluster::module_releases::compare;
 
 /// Subnet of the WireGuard mesh between nodes.
 const MESH_NET: &str = "10.200.0.0/255.255.0.0";
@@ -89,19 +91,25 @@ pub fn redis_index(db_name: &str) -> u8 {
     db_name.trim().parse::<u8>().ok().filter(|n| *n < 16).unwrap_or(0)
 }
 
-/// Connection URL of a database.
-pub fn build_url(engine: Engine, user: &str, pass: &str, host: &str, port: u16, db_name: &str, external: bool) -> String {
+/// Connection URL of a database. `encrypted` for one from outside, which is refused without TLS.
+pub fn build_url(engine: Engine, user: &str, pass: &str, host: &str, port: u16, db_name: &str, encrypted: bool) -> String {
     let (u, p) = (super::encode_uri_userinfo_component(user), super::encode_uri_userinfo_component(pass));
     match engine {
-        Engine::Postgres => super::build_postgres_url(user, pass, host, port, db_name, external),
-        Engine::MariaDb => format!("mysql://{u}:{p}@{host}:{port}/{}", super::encode_uri_userinfo_component(db_name)),
-        Engine::Redis => format!("redis://{u}:{p}@{host}:{port}/{}", redis_index(db_name)),
+        Engine::Postgres => super::build_postgres_url(user, pass, host, port, db_name, encrypted),
+        Engine::MariaDb => {
+            let tls = if encrypted { "?ssl-mode=REQUIRED" } else { "" };
+            format!("mysql://{u}:{p}@{host}:{port}/{}{tls}", super::encode_uri_userinfo_component(db_name))
+        }
+        Engine::Redis => format!("{}://{u}:{p}@{host}:{port}/{}", if encrypted { "rediss" } else { "redis" }, redis_index(db_name)),
     }
 }
 
 /// The command line a person would type to open this database (never contains the password).
-pub fn client_command(engine: Engine, host: &str, port: u16, user: &str, db_name: &str) -> String {
+pub fn client_command(engine: Engine, host: &str, port: u16, user: &str, db_name: &str, encrypted: bool) -> String {
     match engine {
+        Engine::Postgres if encrypted => format!("psql \"host={host} port={port} user={user} dbname={db_name} sslmode=require\""),
+        Engine::MariaDb if encrypted => format!("mariadb --ssl -h {host} -P {port} -u {user} -p {db_name}"),
+        Engine::Redis if encrypted => format!("redis-cli --tls --cacert certificate.crt --sni localhost -h {host} -p {port} --user {user} -n {}", redis_index(db_name)),
         Engine::Postgres => format!("psql -h {host} -p {port} -U {user} -d {db_name}"),
         Engine::MariaDb => format!("mariadb -h {host} -P {port} -u {user} -p {db_name}"),
         Engine::Redis => format!("redis-cli -h {host} -p {port} --user {user} -n {}", redis_index(db_name)),
@@ -124,14 +132,6 @@ pub fn redact_url(url: &str) -> String {
 // Finding the native binaries
 // ---------------------------------------------------------------------------------------------
 
-fn exe(name: &str) -> String {
-    if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_string()
-    }
-}
-
 /// Looks for the first of `names` in `$ENV_DIR`, then on `PATH`, then in the usual install folders.
 fn find_tool(names: &[&str], env_dir: &str, extra_dirs: &[&str]) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -141,26 +141,12 @@ fn find_tool(names: &[&str], env_dir: &str, extra_dirs: &[&str]) -> Option<PathB
         }
     }
     if let Ok(path) = std::env::var("PATH") {
-        let sep = if cfg!(windows) { ';' } else { ':' };
-        dirs.extend(path.split(sep).filter(|p| !p.trim().is_empty()).map(|p| PathBuf::from(p.trim())));
+        dirs.extend(path.split(':').filter(|p| !p.trim().is_empty()).map(|p| PathBuf::from(p.trim())));
     }
     dirs.extend(extra_dirs.iter().map(PathBuf::from));
-    #[cfg(windows)]
-    {
-        for base in [r"C:\Program Files", r"C:\Program Files (x86)"] {
-            if let Ok(rd) = std::fs::read_dir(base) {
-                for e in rd.flatten() {
-                    let n = e.file_name().to_string_lossy().to_ascii_lowercase();
-                    if n.starts_with("mariadb") || n.starts_with("redis") || n.starts_with("valkey") {
-                        dirs.push(e.path().join("bin"));
-                    }
-                }
-            }
-        }
-    }
     for name in names {
         for d in &dirs {
-            let p = d.join(exe(name));
+            let p = d.join(name);
             if p.is_file() {
                 return Some(p);
             }
@@ -187,32 +173,67 @@ pub struct MariaBins {
     pub install_db: PathBuf,
     pub client: PathBuf,
     pub dump: PathBuf,
+    /// Where a version installed by the panel has its files; the system's copy knows its own.
+    pub basedir: Option<PathBuf>,
 }
 
+/// What to say when an engine is missing on this server.
+pub(super) fn not_installed(engine: Engine) -> String {
+    match engine {
+        Engine::MariaDb => "MariaDB was not found on this server. Install it first in Admin > Modules.",
+        Engine::Redis => "Redis was not found on this server. Install it first in Admin > Modules.",
+        Engine::Postgres => "PostgreSQL was not found on this server. Install it first in Admin > Modules.",
+    }
+    .to_string()
+}
+
+/// The server program that was not installed by the panel.
+pub(super) fn system_server(engine: Engine) -> Option<PathBuf> {
+    match engine {
+        Engine::MariaDb => find_tool(&["mariadbd", "mysqld"], "MARIADB_BIN_DIR", UNIX_DIRS),
+        Engine::Redis => find_tool(&["redis-server", "valkey-server"], "REDIS_BIN_DIR", UNIX_DIRS),
+        Engine::Postgres => None,
+    }
+}
+
+/// The MariaDB for new databases.
 pub fn detect_mariadb() -> Result<MariaBins, String> {
-    let missing = || "MariaDB was not found on this server. Install it first (for example 'sudo apt install -y mariadb-server').".to_string();
-    let server = find_tool(&["mariadbd", "mysqld"], "MARIADB_BIN_DIR", UNIX_DIRS).ok_or_else(missing)?;
+    mariadb_bins(&versions::copies(Engine::MariaDb).into_iter().next().ok_or_else(|| not_installed(Engine::MariaDb))?)
+}
+
+/// The MariaDB whose client and dump tools work with every installed version.
+pub fn mariadb_tools() -> Result<MariaBins, String> {
+    mariadb_bins(&versions::newest(Engine::MariaDb).ok_or_else(|| not_installed(Engine::MariaDb))?)
+}
+
+fn mariadb_bins(copy: &EngineCopy) -> Result<MariaBins, String> {
+    let server = copy.server.clone();
+    if let Some(home) = &copy.home {
+        let usr = home.join("usr");
+        let tool = |name: &str| usr.join("bin").join(name);
+        return Ok(MariaBins { server, install_db: tool("mariadb-install-db"), client: tool("mariadb"), dump: tool("mariadb-dump"), basedir: Some(usr) });
+    }
     let install_db = find_tool(&["mariadb-install-db", "mysql_install_db"], "MARIADB_BIN_DIR", UNIX_DIRS).ok_or_else(|| {
         "MariaDB's mariadb-install-db tool was not found. WebDep supports MariaDB (and MySQL 5.7), not MySQL 8.".to_string()
     })?;
     let client = find_tool(&["mariadb", "mysql"], "MARIADB_BIN_DIR", UNIX_DIRS).ok_or_else(|| "The MariaDB client (mariadb) was not found.".to_string())?;
     let dump = find_tool(&["mariadb-dump", "mysqldump"], "MARIADB_BIN_DIR", UNIX_DIRS).ok_or_else(|| "mariadb-dump was not found next to MariaDB.".to_string())?;
-    Ok(MariaBins { server, install_db, client, dump })
+    Ok(MariaBins { server, install_db, client, dump, basedir: None })
 }
 
-/// The Redis (or Valkey) server binary, which must be version 6 or newer (ACL users).
+/// The Redis (or Valkey) server for new databases.
 pub fn detect_redis() -> Result<PathBuf, String> {
-    let server = find_tool(&["redis-server", "valkey-server"], "REDIS_BIN_DIR", UNIX_DIRS)
-        .ok_or_else(|| "Redis was not found on this server. Install it first (for example 'sudo apt install -y redis-server').".to_string())?;
-    if let Ok(out) = std::process::Command::new(&server).arg("--version").output() {
-        let text = String::from_utf8_lossy(&out.stdout);
-        if let Some(major) = text.split("v=").nth(1).and_then(|v| v.split('.').next()).and_then(|m| m.trim().parse::<u32>().ok()) {
-            if major < 6 {
-                return Err(format!("Redis {major} is too old: WebDep needs Redis 6 or newer for user accounts."));
-            }
-        }
+    let copy = versions::copies(Engine::Redis).into_iter().next().ok_or_else(|| not_installed(Engine::Redis))?;
+    check_redis_version(&copy)?;
+    Ok(copy.server)
+}
+
+/// User accounts need version 6 or newer.
+fn check_redis_version(copy: &EngineCopy) -> Result<(), String> {
+    if !copy.version.is_empty() && compare(&copy.version, "6").is_lt() {
+        return Err(format!("Redis {} is too old: WebDep needs Redis 6 or newer for user accounts.", copy.version));
     }
-    Ok(server)
+    Ok(())
 }
 
 /// Checks the tools an engine needs on this server (used before a database is moved here).
@@ -231,7 +252,6 @@ pub fn check_tools(engine: Engine) -> Result<(), String> {
 /// Extra server argument when the panel runs as root but no dedicated OS user is used: MariaDB
 /// refuses to run as root unless told so explicitly.
 fn root_user_arg() -> Option<&'static str> {
-    #[cfg(unix)]
     {
         if super::binaries::is_running_as_root() {
             let has_pg_user = std::process::Command::new("id").arg("postgres").output().map(|o| o.status.success()).unwrap_or(false);
@@ -258,21 +278,15 @@ async fn rotate_log(log_file: &Path) {
     }
 }
 
-#[cfg(unix)]
-fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+pub(super) fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
     f.write_all(content.as_bytes())
 }
 
-#[cfg(not(unix))]
-fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
-    std::fs::write(path, content)
-}
-
 /// Starts a server that stays in the foreground, detached from the panel: its own session, the
-/// database's cgroup (Linux) or job (Windows) for CPU and memory limits, and no console.
+/// database's cgroup for CPU and memory limits, and no console.
 fn spawn_server(mut cmd: Command, id: i64, cpu: i32, memory_mb: i32) -> Result<(), String> {
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::null());
@@ -316,19 +330,7 @@ fn spawn_server(mut cmd: Command, id: i64, cpu: i32, memory_mb: i32) -> Result<(
             warn!("[DB #{id}] Resource limits not applied: {e}. The database runs without limits.");
         }
     }
-    #[cfg_attr(not(windows), allow(unused_variables))]
-    let child = cmd.spawn().map_err(|e| format!("Couldn't start the database server: {e}"))?;
-    #[cfg(windows)]
-    {
-        if cpu > 0 || memory_mb > 0 {
-            if let Some(handle) = child.raw_handle() {
-                if let Err(e) = crate::runtime::limits::apply_to_process(handle, cpu, memory_mb) {
-                    warn!("[DB #{id}] Resource limits not applied: {e}. The database runs without limits.");
-                }
-            }
-        }
-    }
-    drop(child);
+    cmd.spawn().map_err(|e| format!("Couldn't start the database server: {e}"))?;
     Ok(())
 }
 
@@ -355,16 +357,8 @@ async fn tcp_open(port: u16) -> bool {
 }
 
 fn terminate_pid(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        // SAFETY: kill(2) with a pid number and a valid signal.
-        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) == 0 }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        false
-    }
+    // SAFETY: kill(2) with a pid number and a valid signal.
+    unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) == 0 }
 }
 
 /// The address Redis may listen on besides loopback: this node's WireGuard mesh address.
@@ -434,9 +428,11 @@ fn mariadb_host_pattern(cidr: &str) -> Option<String> {
     }
 }
 
+const INSIDE_HOSTS: [&str; 4] = ["localhost", "127.0.0.1", "::1", MESH_NET];
+
 /// Client hosts the database user may connect from, by access mode (like PostgreSQL's pg_hba).
 pub fn mariadb_hosts(access_mode: &str, allowed_ips: &str) -> Vec<String> {
-    let mut hosts: Vec<String> = ["localhost", "127.0.0.1", "::1", MESH_NET].iter().map(|s| s.to_string()).collect();
+    let mut hosts: Vec<String> = INSIDE_HOSTS.iter().map(|s| s.to_string()).collect();
     if access_mode == "public" {
         hosts.push("%".to_string());
     } else if access_mode == "allowlist" {
@@ -477,7 +473,9 @@ pub fn mariadb_init_sql(spec: &EngineSpec, hosts: &[String], previous_hosts: &[S
     }
     for h in hosts {
         let host = sql_str(h);
-        sql.push_str(&format!("CREATE USER {user}@{host} IDENTIFIED BY PASSWORD {hash};\n"));
+        // From outside only with encryption; this server and the private network are left out.
+        let tls = if INSIDE_HOSTS.contains(&h.as_str()) { "" } else { " REQUIRE SSL" };
+        sql.push_str(&format!("CREATE USER {user}@{host} IDENTIFIED BY PASSWORD {hash}{tls};\n"));
         if spec.is_superuser {
             sql.push_str(&format!("GRANT ALL PRIVILEGES ON *.* TO {user}@{host} WITH GRANT OPTION;\n"));
         } else {
@@ -500,7 +498,6 @@ fn mariadb_socket(db_dir: &Path, id: i64) -> PathBuf {
 
 pub async fn start_mariadb(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + Sync)) -> Result<String, String> {
     let (id, port, db_dir) = (spec.id, spec.port, spec.db_dir.as_path());
-    let bins = detect_mariadb()?;
     let data_dir = db_dir.join("data");
     let log_file = db_dir.join(Engine::MariaDb.log_file());
 
@@ -512,6 +509,9 @@ pub async fn start_mariadb(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send +
         }
     }
     let _ = tokio::fs::remove_file(data_dir.join("engine.pid")).await;
+    let copy = versions::for_database(Engine::MariaDb, db_dir)?;
+    let bins = mariadb_bins(&copy)?;
+    let basedir = bins.basedir.as_ref().map(|b| format!("--basedir={}", to_clean_path_str(b)));
 
     log("info", &format!("[DB #{id}] Preparing isolated MariaDB sandbox for '{}' on port {port}...", spec.db_name));
     let _ = tokio::fs::create_dir_all(&data_dir).await;
@@ -523,6 +523,7 @@ pub async fn start_mariadb(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send +
         log("info", &format!("[DB #{id}] Initialising the MariaDB data directory..."));
         let data_arg = format!("--datadir={}", to_clean_path_str(&data_dir));
         let mut args: Vec<String> = vec!["--no-defaults".into(), data_arg, "--auth-root-authentication-method=normal".into(), "--skip-test-db".into()];
+        args.extend(basedir.clone());
         if let Some(u) = root_user_arg() {
             args.push(u.to_string());
         }
@@ -557,6 +558,7 @@ pub async fn start_mariadb(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send +
     // anything file-related (and the accounts have no FILE privilege anyway).
     let secure_dir = db_dir.join("secure-files");
     let _ = tokio::fs::create_dir_all(&secure_dir).await;
+    let certificate = super::encryption::prepare(spec)?;
     super::binaries::ensure_pg_permissions(db_dir, Some(&data_dir));
     let socket = mariadb_socket(db_dir, id);
     let mut args: Vec<String> = vec![
@@ -577,6 +579,15 @@ pub async fn start_mariadb(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send +
         "--skip-symbolic-links".into(),
         format!("--secure-file-priv={}", to_clean_path_str(&secure_dir)),
     ];
+    if let Some(base) = &bins.basedir {
+        args.push(format!("--plugin-dir={}", to_clean_path_str(&base.join("lib/mysql/plugin"))));
+    }
+    if let Some(files) = &certificate {
+        args.push(format!("--ssl-cert={}", to_clean_path_str(&files.cert)));
+        args.push(format!("--ssl-key={}", to_clean_path_str(&files.key)));
+        args.push("--tls-version=TLSv1.2,TLSv1.3".into());
+    }
+    args.extend(basedir);
     if let Some(u) = root_user_arg() {
         args.push(u.to_string());
     }
@@ -600,6 +611,10 @@ pub async fn start_mariadb(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send +
         };
         return Err(format!("{reason} Log: {tail}"));
     };
+    versions::remember(Engine::MariaDb, db_dir, &copy);
+    if certificate.is_some() {
+        super::encryption::mark_running(db_dir);
+    }
     log("info", &format!("[DB #{id}] MariaDB engine running (PID: {pid}) on port {port}. Ready for connections."));
     Ok(format!("pid-{pid}"))
 }
@@ -613,17 +628,19 @@ fn sha256_hex(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
-/// The redis.conf of a database. Passwords appear only as SHA-256 hashes.
-pub fn redis_config(spec: &EngineSpec, data_dir: &Path, db_dir: &Path, mesh_ip: Option<&str>) -> String {
-    let bind = match spec.access_mode.as_str() {
-        "public" | "allowlist" => "* -::*".to_string(),
-        _ => match mesh_ip {
-            Some(ip) => format!("127.0.0.1 -::1 {ip}"),
-            None => "127.0.0.1 -::1".to_string(),
-        },
+/// The redis.conf of a database for server `version`, which refuses to start on a setting or right
+/// it doesn't know. Passwords appear only as SHA-256 hashes.
+pub fn redis_config(spec: &EngineSpec, data_dir: &Path, db_dir: &Path, mesh_ip: Option<&str>, version: &str) -> String {
+    let at_least = |v: &str| version.is_empty() || compare(version, v).is_ge();
+    // Never an outside address: connections from there are encrypted, see `encryption::open_door`.
+    let bind = match mesh_ip {
+        // "-": start without this address while the private network is not up (Redis 6.2 and newer).
+        Some(ip) => format!("127.0.0.1 -::1 {}{ip}", if at_least("6.2") { "-" } else { "" }),
+        None => "127.0.0.1 -::1".to_string(),
     };
     let user = if spec.db_user.trim().is_empty() { "default" } else { spec.db_user.trim() };
     let hash = sha256_hex(&spec.db_password);
+    let channels = if at_least("6.2") { "&* " } else { "" };
     let rights = if spec.is_superuser { "+@all" } else { "+@all -@admin" };
     let mut conf = String::new();
     conf.push_str("# Managed by WebDep. Rewritten at every start; edit nothing here.\n");
@@ -632,20 +649,21 @@ pub fn redis_config(spec: &EngineSpec, data_dir: &Path, db_dir: &Path, mesh_ip: 
     conf.push_str(&format!("pidfile \"{}\"\n", to_clean_path_str(&data_dir.join("engine.pid")).replace('\\', "/")));
     conf.push_str(&format!("logfile \"{}\"\n", to_clean_path_str(&db_dir.join(Engine::Redis.log_file())).replace('\\', "/")));
     conf.push_str("databases 16\nsave 3600 1 300 100 60 10000\nappendonly yes\nappendfsync everysec\n");
-    conf.push_str("enable-debug-command no\nenable-protected-configs no\nenable-module-command no\n");
+    if at_least("7.0") {
+        conf.push_str("enable-debug-command no\nenable-protected-configs no\nenable-module-command no\n");
+    }
     if spec.memory_mb > 0 {
         conf.push_str(&format!("maxmemory {}mb\nmaxmemory-policy noeviction\n", (spec.memory_mb * 8 / 10).max(8)));
     }
     if user != "default" {
         conf.push_str("user default off\n");
     }
-    conf.push_str(&format!("user {user} on #{hash} ~* &* {rights}\n"));
+    conf.push_str(&format!("user {user} on #{hash} ~* {channels}{rights}\n"));
     conf
 }
 
 pub async fn start_redis(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + Sync)) -> Result<String, String> {
     let (id, port, db_dir) = (spec.id, spec.port, spec.db_dir.as_path());
-    let server = detect_redis()?;
     let data_dir = db_dir.join("data");
     let log_file = db_dir.join(Engine::Redis.log_file());
 
@@ -656,17 +674,21 @@ pub async fn start_redis(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + S
         }
     }
     let _ = tokio::fs::remove_file(data_dir.join("engine.pid")).await;
+    let copy = versions::for_database(Engine::Redis, db_dir)?;
+    check_redis_version(&copy)?;
 
     log("info", &format!("[DB #{id}] Preparing isolated Redis sandbox on port {port}..."));
     let _ = tokio::fs::create_dir_all(&data_dir).await;
     let conf_path = db_dir.join("redis.conf");
-    write_private(&conf_path, &redis_config(spec, &data_dir, db_dir, mesh_address().as_deref())).map_err(|e| format!("Couldn't write redis.conf: {e}"))?;
+    write_private(&conf_path, &redis_config(spec, &data_dir, db_dir, mesh_address().as_deref(), &copy.version)).map_err(|e| format!("Couldn't write redis.conf: {e}"))?;
+    super::encryption::close_door(db_dir);
+    let certificate = super::encryption::prepare(spec)?;
     super::binaries::ensure_pg_permissions(db_dir, Some(&data_dir));
     rotate_log(&log_file).await;
 
     log("info", &format!("[DB #{id}] Spawning isolated Redis engine process on port {port}..."));
     let conf_str = to_clean_path_str(&conf_path);
-    let cmd = super::binaries::make_isolated_pg_command(&server, &[&conf_str], db_dir);
+    let cmd = super::binaries::make_isolated_pg_command(&copy.server, &[&conf_str], db_dir);
     spawn_server(cmd, id, spec.cpu, spec.memory_mb)?;
 
     let (user, pass) = (spec.db_user.clone(), spec.db_password.clone());
@@ -684,6 +706,14 @@ pub async fn start_redis(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + S
         };
         return Err(format!("{reason} Log: {tail}"));
     };
+    versions::remember(Engine::Redis, db_dir, &copy);
+    if certificate.is_some() {
+        if let Err(e) = super::encryption::open_door(spec).await {
+            stop_server(Engine::Redis, db_dir, port).await;
+            return Err(format!("Redis could not be opened to others: {e}"));
+        }
+        super::encryption::mark_running(db_dir);
+    }
     log("info", &format!("[DB #{id}] Redis engine running (PID: {pid}) on port {port}. Ready for connections."));
     Ok(format!("pid-{pid}"))
 }
@@ -703,6 +733,9 @@ pub async fn start_other(engine: Engine, spec: &EngineSpec, log: &(dyn Fn(&str, 
 
 /// Stops a MariaDB or Redis server gracefully (SIGTERM flushes data), then kills leftovers.
 pub async fn stop_server(engine: Engine, db_dir: &Path, port: u16) {
+    if engine == Engine::Redis {
+        super::encryption::close_door(db_dir);
+    }
     let data_dir = db_dir.join("data");
     let pid = read_pg_pid(&data_dir);
     if let Some(pid) = pid.filter(|p| super::security::is_process_alive(*p)) {
@@ -757,6 +790,7 @@ mod tests {
             db_dir: PathBuf::from("/tmp/db-7"),
             cpu: 0,
             memory_mb: 0,
+            tls: None,
         }
     }
 
@@ -781,7 +815,11 @@ mod tests {
         let r = build_url(Engine::Redis, "u", "pw", "h", 6379, "3", false);
         assert_eq!(r, "redis://u:pw@h:6379/3");
         assert_eq!(build_url(Engine::Redis, "u", "pw", "h", 6379, "99", false), "redis://u:pw@h:6379/0");
-        assert!(!client_command(Engine::MariaDb, "h", 3306, "u", "shop").contains("pass"));
+        assert!(!client_command(Engine::MariaDb, "h", 3306, "u", "shop", false).contains("pass"));
+        // From outside every address asks for encryption.
+        assert!(build_url(Engine::Redis, "u", "pw", "h", 6379, "3", true).starts_with("rediss://"));
+        assert!(build_url(Engine::MariaDb, "u", "pw", "h", 3306, "shop", true).ends_with("/shop?ssl-mode=REQUIRED"));
+        assert!(build_url(Engine::Postgres, "u", "pw", "h", 5432, "shop", true).ends_with("/shop?sslmode=require"));
     }
 
     #[test]
@@ -798,6 +836,9 @@ mod tests {
         assert!(sql.contains("DROP USER IF EXISTS 'shop_user'@'10.9.9.9'"));
         assert!(sql.contains("GRANT ALL PRIVILEGES ON `shop`.* TO 'shop_user'@'localhost'"));
         assert!(!sql.contains("*.*"));
+        let account = |h: &str| sql.lines().find(|l| l.starts_with("CREATE USER") && l.contains(&format!("@'{h}'"))).unwrap().to_string();
+        assert!(account("203.0.113.9").ends_with("REQUIRE SSL;") && account("192.168.1.0/255.255.255.0").ends_with("REQUIRE SSL;"));
+        assert!(!account("127.0.0.1").contains("SSL") && !account(MESH_NET).contains("SSL"));
         let mut su = spec();
         su.is_superuser = true;
         assert!(mariadb_init_sql(&su, &hosts, &[], "x").contains("ON *.* TO"));
@@ -810,17 +851,19 @@ mod tests {
         let mut s = spec();
         s.engine = "redis".into();
         s.db_name = "0".into();
-        let conf = redis_config(&s, Path::new("/d/data"), Path::new("/d"), Some("10.200.0.1"));
+        let conf = redis_config(&s, Path::new("/d/data"), Path::new("/d"), Some("10.200.0.1"), "8.2.1");
         assert!(!conf.contains("p@ss"));
         assert!(conf.contains(&format!("#{}", sha256_hex("p@ss'w\\ord"))));
-        assert!(conf.contains("bind 127.0.0.1 -::1 10.200.0.1"));
+        assert!(conf.contains("bind 127.0.0.1 -::1 -10.200.0.1"));
+        assert!(redis_config(&s, Path::new("/d/data"), Path::new("/d"), Some("10.200.0.1"), "6.0.16").contains("-::1 10.200.0.1"));
         assert!(conf.contains("user default off"));
         assert!(conf.contains("+@all -@admin"));
         s.access_mode = "public".into();
         s.is_superuser = true;
         s.memory_mb = 100;
-        let conf = redis_config(&s, Path::new("/d/data"), Path::new("/d"), None);
-        assert!(conf.contains("bind * -::*"));
+        let conf = redis_config(&s, Path::new("/d/data"), Path::new("/d"), None, "6.0.16");
+        assert!(!conf.contains("enable-debug-command") && !conf.contains("&*"), "Redis 6.0 knows neither");
+        assert!(conf.contains("bind 127.0.0.1 -::1\n"), "never listens outside by itself");
         assert!(conf.contains("maxmemory 80mb"));
         assert!(!conf.contains("-@admin"));
     }
@@ -859,6 +902,7 @@ mod live_tests {
             db_dir: dir.to_path_buf(),
             cpu: 0,
             memory_mb: 0,
+            tls: None,
         }
     }
 

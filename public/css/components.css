@@ -69,7 +69,6 @@
 }
 
 /* ---------- Stats ---------- */
-.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
 
 .stat-card {
   background: var(--bg-card);
@@ -110,7 +109,6 @@
 .card-title { font-size: 14px; font-weight: 500; color: var(--text-main); display: flex; align-items: center; gap: 8px; }
 .card-body { padding: 20px; }
 
-
 /* ---------- Badges / pills ---------- */
 .badge {
   display: inline-flex;
@@ -124,6 +122,7 @@
   font-variant-numeric: tabular-nums;
 }
 .badge-success { background: var(--success-bg); color: var(--success-light); border: 1px solid var(--success-border); }
+.badge-restarting { background: var(--restart-bg); color: var(--restart); border: 1px solid color-mix(in srgb, var(--restart) 36%, transparent); }
 .badge-warning { background: var(--warning-bg); color: var(--warning-light); border: 1px solid var(--warning-border); }
 .badge-danger { background: var(--danger-bg); color: var(--danger-light); border: 1px solid var(--danger-border); }
 .badge-neutral { background: var(--ink-2); color: var(--text-muted); border: 1px solid var(--border-subtle); }
@@ -170,7 +169,6 @@
 .filter-pills .pill:hover { color: var(--text-main); }
 .filter-pills .pill.active { background: var(--bg-card-hover); color: var(--text-main); }
 
-
 /* ---------- Tables ---------- */
 .table-responsive {
   width: 100%;
@@ -193,7 +191,6 @@
 .table tr:last-child td { border-bottom: none; }
 .table td strong { color: var(--text-main); font-weight: 500; }
 .env-table input.form-control { min-width: 140px; }
-
 
 /* ---------- Forms ---------- */
 .form-group { margin-bottom: 16px; display: flex; flex-direction: column; gap: 8px; }
@@ -307,7 +304,6 @@ select option, .form-control option { background-color: var(--bg-card) !importan
 
 input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; flex-shrink: 0; }
 
-
 /* ---------- Toasts ---------- */
 .toast-container { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 200; pointer-events: none; }
 .toast {
@@ -330,7 +326,6 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .toast.toast-error { border-left-color: var(--danger); }
 .toast.toast-info { border-left-color: var(--info); }
 .toast.toast-warning { border-left-color: var(--warning); }
-
 
 /* ---------- Pagination ---------- */
 .pagination-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-dim); }
@@ -358,5 +353,4 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .page-btn:hover:not(:disabled) { background: var(--ink-3); color: var(--text-main); }
 .page-btn.active { background: var(--bg-card-hover); border-color: var(--border-medium); color: var(--text-main); }
 .page-btn:disabled { opacity: 0.35; cursor: not-allowed; }
-
 

@@ -34,7 +34,7 @@ async function loadReleasesView() {
     const releases = await api(`/api/projects/${p.id}/releases`, { noCache: true });
     if (!isOpen()) return;
     if (!releases.length) {
-      tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; padding: 24px;">No releases created yet.</td></tr>';
+      setHtmlIfChanged(tbody, '<tr><td colspan="9" style="text-align: center; padding: 24px;">No releases created yet.</td></tr>');
       const bar = document.getElementById('releases-pagination');
       if (bar) bar.innerHTML = '';
       return;
@@ -92,15 +92,15 @@ async function loadRollbacksView() {
     const live = releases.find((r) => r.live);
 
     if (live) {
-      liveInfo.innerHTML = `Release #${live.id} &bull; Commit <span class="sha-pill">${shortSha(live.sha)}</span> &bull; <em>"${escapeHtml(live.message || 'No commit message')}"</em> &bull; Deployed ${formatRelativeTime(live.deployed_at || live.created_at)}`;
+      setHtmlIfChanged(liveInfo, `Release #${live.id} &bull; Commit <span class="sha-pill">${shortSha(live.sha)}</span> &bull; <em>"${escapeHtml(live.message || 'No commit message')}"</em> &bull; Deployed ${formatRelativeTime(live.deployed_at || live.created_at)}`);
     } else {
-      liveInfo.textContent = 'No live release active currently.';
+      setHtmlIfChanged(liveInfo, 'No live release active currently.');
     }
 
     const eligible = releases.filter((r) => !r.live && r.status === 'succeeded' && r.available);
 
     if (!eligible.length) {
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; padding: 24px;">No earlier successful releases available for rollback yet. Releases are retained automatically.</td></tr>';
+      setHtmlIfChanged(tbody, '<tr><td colspan="7" style="text-align: center; padding: 24px;">No earlier successful releases available for rollback yet. Releases are retained automatically.</td></tr>');
       const bar = document.getElementById('rollbacks-pagination');
       if (bar) bar.innerHTML = '';
       return;
@@ -130,7 +130,7 @@ async function loadRollbacksView() {
 async function rollbackToRelease(projectId, releaseId) {
   const ok = await showConfirmDialog({
     title: `Instant Rollback to Release #${releaseId}`,
-    message: `Are you sure you want to rollback to Release #${releaseId}?\n\nWebDep will atomically switch the active release junction, preserve your environment variables, and restart the website.`,
+    message: `Are you sure you want to rollback to Release #${releaseId}?\n\nWebDep will atomically switch the active release, preserve your environment variables, and restart the website.`,
     confirmText: `Rollback to #${releaseId}`,
     danger: true,
   });

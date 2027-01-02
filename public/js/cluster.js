@@ -20,9 +20,11 @@ import {
   closeModal,
   showConfirmDialog,
   showPromptDialog,
-  getAppNodeLabel,
+  releaseVersionLabel,
 } from './state.js';
 import { api, toast } from './api.js';
+import { appCell, appMark, appTone, emptyRow } from './admin_pages.js';
+import { openAppPorts, saveExtraPorts } from './app_ports.js';
 import { nodeNetChartHtml, syncNodeNetCharts, stopNodeNetCharts } from './node_net_charts.js';
 
 function formatBytesHuman(bytes) {
@@ -60,10 +62,11 @@ function nodeWorkloadSummary(n) {
 
 export { matchesNodeFilter, getNodeDisplayName };
 
+/** [major, minor, patch, beta]. A release comes after all of its betas. */
 function versionParts(v) {
   // Bounded digit runs keep the match linear on odd input.
-  const m = /(\d{1,9})\.(\d{1,9})\.(\d{1,9})/.exec(String(v || ''));
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  const m = /(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-beta\.(\d{1,9}))?/.exec(String(v || ''));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? Number(m[4]) : Infinity] : null;
 }
 
 /** True when a worker runs an older WebDep than this panel (newer commands may not work on it). */
@@ -71,12 +74,11 @@ export function nodeIsOlder(n) {
   const a = versionParts(n?.nodeVersion);
   const b = versionParts(state.coreVersion);
   if (!a || !b || n?.isLocal) return false;
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < 4; i += 1) {
     if (a[i] !== b[i]) return a[i] < b[i];
   }
   return false;
 }
-window.nodeIsOlder = nodeIsOlder;
 
 async function loadCoreVersion() {
   if (state.coreVersion) return;
@@ -147,8 +149,8 @@ export function renderNodesView(enrollTokens = null) {
   if (statStorage) statStorage.textContent = totalDisk > 0 ? formatBytesHuman(totalDisk) : '--';
   if (statStorageMeta) {
     statStorageMeta.textContent = totalDisk > 0
-      ? `${formatBytesHuman(Math.max(0, totalDisk - usedDisk))} free`
-      : 'Total disk across nodes';
+      ? `${formatBytesHuman(Math.max(0, totalDisk - usedDisk))} of it free`
+      : 'Storage';
   }
 
   const addBtn = document.getElementById('add-node-header-btn');
@@ -166,11 +168,11 @@ export function renderNodesView(enrollTokens = null) {
       container,
       `
         <div style="grid-column: 1 / -1; text-align: center; padding: 48px; background: var(--bg-card); border-radius: var(--radius-lg); border: 1px dashed var(--border-medium);">
-          <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">No Web-Nodes enrolled yet</p>
+          <p style="font-size: 16px; font-weight: 600; margin-bottom: 8px;">No servers yet</p>
           <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">
-            Start WebDep on a worker VPS with a single-use enrollment token to join the private WireGuard mesh.
+            Add a VPS with one command. It joins through a private network.
           </p>
-          ${isMainAdmin ? '<button class="btn btn-primary" onclick="openAddNodeModal()">+ Add Worker Node</button>' : ''}
+          ${isMainAdmin ? '<button class="btn btn-primary" onclick="openAddNodeModal()">Add server</button>' : ''}
         </div>
       `,
     );
@@ -222,8 +224,8 @@ export function renderNodesView(enrollTokens = null) {
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span class="status-dot ${statusDot}"></span>
                 <strong style="font-size: 15px; color: var(--text-main);">${escapeHtml(nodeLabel(n))}</strong>
-                ${n.displayName ? `<span style="font-size: 11.5px; color: var(--text-dim); font-family: var(--font-mono);" title="Node's own name">${escapeHtml(n.name)}</span>` : ''}
-                ${n.isLocal ? '<span class="badge badge-info" style="font-size: 10.5px;">Control Node</span>' : '<span class="badge badge-neutral" style="font-size: 10.5px;">Worker</span>'}
+                ${n.displayName ? `<span style="font-size: 11.5px; color: var(--text-dim); font-family: var(--font-mono);" title="The server's own name">${escapeHtml(n.name)}</span>` : ''}
+                ${n.isLocal ? '<span class="badge badge-info" style="font-size: 10.5px;">Panel</span>' : '<span class="badge badge-neutral" style="font-size: 10.5px;">Worker</span>'}
                 ${statusBadge}
               </div>
               <div class="node-card-meta">
@@ -233,7 +235,7 @@ export function renderNodesView(enrollTokens = null) {
               </div>
             </div>
             <div style="text-align: right; font-size: 11.5px; color: var(--text-dim); white-space: nowrap;">
-              <div style="color: var(--text-muted); font-family: var(--font-mono);">v${escapeHtml(n.nodeVersion || '--')}${nodeIsOlder(n) ? ' <span class="badge badge-warning" title="This worker runs an older WebDep than the panel. Use Update Fleet.">Update needed</span>' : ''}</div>
+              <div style="color: var(--text-muted); font-family: var(--font-mono);">${escapeHtml(releaseVersionLabel(n.nodeVersion) || '--')}${nodeIsOlder(n) ? ' <span class="badge badge-warning" title="This worker runs an older WebDep than the panel. Use "Update all".">Update needed</span>' : ''}</div>
               <div>${n.lastSeenAt ? `Seen ${formatRelativeTime(n.lastSeenAt)}` : 'Never seen'}</div>
             </div>
           </div>
@@ -268,15 +270,15 @@ export function renderNodesView(enrollTokens = null) {
             </div>
             <div style="display: flex; gap: 6px; flex-wrap: wrap;">
               ${isMainAdmin ? `
-                <button class="btn btn-secondary btn-sm" onclick="renameClusterNode(${n.id})" title="Set the name shown for this node in the panel">Rename</button>
+                <button class="btn btn-secondary btn-sm" onclick="renameClusterNode(${n.id})" title="Set the name shown for this server">Rename</button>
               ` : ''}
               ${showDrain ? `
-                <button class="btn btn-secondary btn-sm" onclick="toggleNodeDrain(${n.id}, ${isDraining ? 'false' : 'true'})" title="${isDraining ? 'Allow new deployments on this node again' : 'Stop new deployments landing on this node; running apps keep running'}">
+                <button class="btn btn-secondary btn-sm" onclick="toggleNodeDrain(${n.id}, ${isDraining ? 'false' : 'true'})" title="${isDraining ? 'Allow new deployments on this server again' : 'Stop new deployments landing on this server; running apps keep running'}">
                   ${isDraining ? 'Unfreeze' : 'Freeze'}
                 </button>
               ` : ''}
               ${showEvacuate ? `
-                <button class="btn btn-secondary btn-sm" onclick="evacuateClusterNode(${n.id}, ${jsArg(nodeLabel(n))})" title="Freeze this node and move all its apps to other online nodes">Evacuate</button>
+                <button class="btn btn-secondary btn-sm" onclick="evacuateClusterNode(${n.id}, ${jsArg(nodeLabel(n))})" title="Freeze this server and move all its apps to other servers">Evacuate</button>
               ` : ''}
               ${isMainAdmin && !n.isLocal ? `
                 <button class="btn btn-danger btn-sm" onclick="removeClusterNode(${n.id}, ${jsArg(nodeLabel(n))})">Remove</button>
@@ -296,7 +298,7 @@ export function renderNodesView(enrollTokens = null) {
     if (!enrollTokens.length) {
       setHtmlIfChanged(
         tokensEl,
-        '<div style="padding: 20px; color: var(--text-dim); font-size: 13px;">No enrollment tokens generated yet. Click <strong>+ Add Node</strong> to create a single-use join command.</div>',
+        '<div style="padding: 20px; color: var(--text-dim); font-size: 13px;">No join tokens yet. <strong>Add server</strong> creates one.</div>',
       );
     } else {
       const rows = enrollTokens.slice(0, 8).map((t) => {
@@ -357,7 +359,7 @@ export async function openAddNodeModal() {
   if (labelEl) labelEl.value = `VPS-${nextNum}`;
   if (regionEl && !regionEl.value.trim()) regionEl.value = 'mumbai-IND';
   if (targetIpEl) targetIpEl.value = '';
-  if (coreUrlEl) coreUrlEl.value = window.location.origin;
+  if (coreUrlEl) coreUrlEl.value = window.location.protocol === 'https:' ? window.location.origin : '';
   if (sugEl) sugEl.innerHTML = '';
   showAddNodeStep('form');
   openModal('modal-add-node');
@@ -369,7 +371,7 @@ export async function openAddNodeModal() {
     const host = window.location.hostname;
     const openedViaDomain = host !== 'localhost' && !/^[\d.]+$/.test(host) && !host.includes(':');
     if (coreUrlEl) {
-      coreUrlEl.value = openedViaDomain ? window.location.origin : (info.suggestedPanelUrl || window.location.origin);
+      coreUrlEl.value = openedViaDomain && window.location.protocol === 'https:' ? window.location.origin : (info.suggestedPanelUrl || '');
     }
     if (sugEl) {
       sugEl.innerHTML = '';
@@ -386,11 +388,7 @@ export async function openAddNodeModal() {
         sugEl.appendChild(btn);
       };
 
-      const portSuffix = info.port ? `:${info.port}` : '';
-      const proto = info.requestUrl && info.requestUrl.startsWith('https://') ? 'https' : 'http';
-      if (info.publicIp) addChip(`Public IP (${escapeHtml(info.publicIp)})`, `${proto}://${info.publicIp}${portSuffix}`);
-      if (info.lanIp && info.lanIp !== info.publicIp) addChip(`LAN IP (${escapeHtml(info.lanIp)})`, `${proto}://${info.lanIp}${portSuffix}`);
-      if (info.requestUrl) addChip(`This browser (${escapeHtml(info.requestUrl)})`, info.requestUrl);
+      if (info.requestUrl?.startsWith('https://')) addChip(`This browser (${escapeHtml(info.requestUrl)})`, info.requestUrl);
     }
   } catch (_) {
     if (sugEl) sugEl.innerHTML = '';
@@ -425,7 +423,7 @@ export async function deleteEnrollToken(tokenId, isActive) {
     title: isActive ? 'Revoke join token' : 'Delete join token',
     message: isActive
       ? 'Revoke this join token? Any join command made with it stops working right away.'
-      : 'Remove this token from the list? Nodes that already joined are not affected.',
+      : 'Remove this token from the list? Servers that already joined are not affected.',
     confirmText: isActive ? 'Revoke' : 'Delete',
     danger: isActive,
   });
@@ -448,8 +446,14 @@ export async function generateNodeEnrollToken() {
   const btn = document.getElementById('generate-node-token-btn');
 
   if (!label) {
-    toast('Enter a node name.', 'warning');
+    toast('Enter a name for the server.', 'warning');
     document.getElementById('add-node-label')?.focus();
+    return;
+  }
+  // Everything between the servers would be readable on the way; the panel refuses it too.
+  if (!/^https:\/\/[^/\s]+/i.test(coreUrl) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?$/i.test(coreUrl)) {
+    toast("Enter this panel's https:// address, like https://panel.yourdomain.com.", 'warning');
+    document.getElementById('add-node-core-url')?.focus();
     return;
   }
   const portMinRaw = (document.getElementById('add-node-port-min')?.value || '').trim();
@@ -482,18 +486,10 @@ export async function generateNodeEnrollToken() {
     const freshEl = document.getElementById('add-node-fresh-cmd');
     const svcEl = document.getElementById('add-node-service-cmd');
     const cmdEl = document.getElementById('add-node-join-cmd');
-    const psEl = document.getElementById('add-node-ps-cmd');
     const tokEl = document.getElementById('add-node-raw-token');
     if (freshEl) freshEl.value = res.freshVpsCommand || '';
     if (svcEl) svcEl.value = res.serviceCommand || '';
     if (cmdEl) cmdEl.value = res.joinCommand || '';
-    if (psEl) {
-      const idx = Math.max(2, (state.nodes || []).length + 1);
-      const safeDir = `C:\\tmp\\webdep-node${idx}`;
-      const port = 4690 + idx;
-      const flags = (res.joinCommand || '').replace(/^webdep\s+/, '');
-      psEl.value = `mkdir ${safeDir} -Force | Out-Null; cd ${safeDir}; Set-Content .env @("DATA_DIR=${safeDir}\\data", "PORT=${port}"); $env:WEBDEP_NODE_P2P_BIND="127.0.0.1"; $env:WEBDEP_NODE_P2P_PORT="0"; webdep.exe ${flags}`;
-    }
     if (tokEl) tokEl.textContent = res.token || '';
     const ttlMin = Math.round(ttlSeconds / 60);
     setText('add-node-result-title', `Join command for ${label}`);
@@ -527,10 +523,10 @@ export async function toggleNodeDrain(nodeId, drain) {
       method: 'POST',
       body: { draining: Boolean(drain) },
     });
-    toast(drain ? `Node #${nodeId} frozen: no new deployments will be placed on it` : `Node #${nodeId} unfrozen: accepting new deployments`, 'success');
+    toast(drain ? 'Server frozen: no new apps are placed on it.' : 'Server unfrozen: it takes new apps again.', 'success');
     await loadNodesView(true);
   } catch (err) {
-    toast(`Failed updating node state: ${err.message}`, 'error');
+    toast(`Could not change the server: ${err.message}`, 'error');
   }
 }
 
@@ -538,16 +534,16 @@ export async function renameClusterNode(nodeId) {
   const node = (state.nodes || []).find((n) => Number(n.id) === Number(nodeId));
   if (!node) return;
   const value = await showPromptDialog({
-    title: 'Rename node',
-    message: `Name shown for this node in the panel. Leave empty to use its own name (${node.name}). Letters, digits, spaces and - _ . ( ) # only, up to 48 characters.`,
-    placeholder: 'Node name',
+    title: 'Rename server',
+    message: `Name shown for this server in the panel. Leave empty to use its own name (${node.name}). Letters, digits, spaces and - _ . ( ) # only, up to 48 characters.`,
+    placeholder: 'Server name',
     defaultValue: node.displayName || '',
     confirmText: 'Save',
   });
   if (value === null) return;
   try {
     await api(`/api/cluster/nodes/${nodeId}`, { method: 'PATCH', body: { displayName: value.trim() } });
-    toast(value.trim() ? `Node renamed to "${value.trim()}"` : `Node name reset to "${node.name}"`, 'success');
+    toast(value.trim() ? `Server renamed to "${value.trim()}"` : `Server name reset to "${node.name}"`, 'success');
     await loadNodesView(true);
   } catch (err) {
     toast(`Rename failed: ${err.message}`, 'error');
@@ -556,10 +552,10 @@ export async function renameClusterNode(nodeId) {
 
 export async function removeClusterNode(nodeId, nodeName) {
   const ok = await showConfirmDialog({
-    title: 'Remove Worker Node',
-    message: `Remove "${nodeName}" from the cluster mesh? Workloads assigned to this node must be moved or deleted first.`,
+    title: 'Remove server',
+    message: `Remove "${nodeName}" from the panel? Move or delete its apps first.`,
     danger: true,
-    confirmText: 'Remove Node',
+    confirmText: 'Remove server',
   });
   if (!ok) return;
 
@@ -568,7 +564,7 @@ export async function removeClusterNode(nodeId, nodeName) {
     if (String(state.selectedNodeFilter) === String(nodeId)) {
       state.selectedNodeFilter = 'all';
     }
-    toast(`Removed node "${nodeName}"`, 'success');
+    toast(`Removed server "${nodeName}"`, 'success');
     await loadNodesView(true);
   } catch (err) {
     toast(`Failed removing node: ${err.message}`, 'error');
@@ -590,7 +586,7 @@ const SHIFT_STEPS = [
 ];
 
 const SHIFT_STAGE_META = {
-  preflight: { pct: 12, step: 0, label: 'Checking nodes & reserving port', tone: 'active' },
+  preflight: { pct: 12, step: 0, label: 'Checking both servers and reserving a port', tone: 'active' },
   pending: { pct: 12, step: 0, label: 'Queued for live shift', tone: 'active' },
   packing: { pct: 28, step: 1, label: 'Packing app files & container data', tone: 'active' },
   transferring: { pct: 48, step: 1, label: 'Streaming P2P archive to target VPS', tone: 'active' },
@@ -794,14 +790,14 @@ export async function openMoveToNodeModal(projectId, targetNodeId = null) {
   await loadNodes(true);
 
   const titleEl = document.getElementById('shift-modal-title');
-  if (titleEl) titleEl.textContent = `Move "${proj.name}" to Node`;
+  if (titleEl) titleEl.textContent = `Move ${proj.name}`;
 
   const sel = document.getElementById('shift-target-node-select');
   const candidates = (state.nodes || []).filter((n) => n.status === 'online' && Number(n.id) !== Number(proj.node_id));
   if (sel) {
     sel.innerHTML = candidates.length
       ? candidates.map((n) => `<option value="${n.id}">${escapeHtml(nodeLabel(n))} (${escapeHtml(n.region || 'default')} &bull; ${escapeHtml(n.meshIp || 'Worker')})</option>`).join('')
-      : '<option value="">No other healthy online nodes available</option>';
+      : '<option value="">No other server is online</option>';
     if (targetNodeId && candidates.some((n) => Number(n.id) === Number(targetNodeId))) sel.value = String(targetNodeId);
   }
 
@@ -824,7 +820,7 @@ export async function confirmStartProjectShift() {
   const targetNodeId = Number(document.getElementById('shift-target-node-select')?.value || 0);
   const skipDns = Boolean(document.getElementById('shift-skip-dns-checkbox')?.checked);
   if (!pid || !targetNodeId) {
-    toast('Select an online destination Web-Node first.', 'warning');
+    toast('Choose a server first.', 'warning');
     return;
   }
   const btn = document.getElementById('shift-start-btn');
@@ -1039,8 +1035,8 @@ export async function triggerFleetUpdate() {
   }
   const ok = await showConfirmDialog({
     title: 'Coordinated Fleet Update',
-    message: 'Upgrade all connected remote Web-Nodes first, then upgrade and restart Web-Core?',
-    confirmText: 'Update Fleet',
+    message: 'Update all other servers first, then this panel? Your apps keep running.',
+    confirmText: 'Update all',
   });
   if (!ok) return;
   try {
@@ -1053,7 +1049,6 @@ export async function triggerFleetUpdate() {
 
 window.loadNodes = loadNodes;
 window.loadNodesView = loadNodesView;
-window.renderNodesView = renderNodesView;
 window.openAddNodeModal = openAddNodeModal;
 window.generateNodeEnrollToken = generateNodeEnrollToken;
 window.deleteEnrollToken = deleteEnrollToken;
@@ -1070,7 +1065,6 @@ window.confirmStartProjectShift = confirmStartProjectShift;
 window.checkShiftDns = checkShiftDns;
 window.completeShiftCutover = completeShiftCutover;
 window.abortShiftMigration = abortShiftMigration;
-window.closeAddNodeModal = () => closeModal('modal-add-node');
 
 // ============================================================================
 // Admin panel: IP addresses and Move apps
@@ -1114,7 +1108,6 @@ const ipsUi = {
   selected: new Set(),
   selectMode: false,
   stateFilter: 'all',
-  settingsOpen: false,
 };
 
 async function loadNodePool(nodeId) {
@@ -1138,33 +1131,22 @@ function projectById(id) {
 
 function renderIpAddresses(nid) {
   const list = ipsAddrs.get(nid) || [];
-  return `<div class="ipx-addrs">
-    <div class="ipx-section-title">IP addresses <span class="acct-muted">${list.length}</span></div>
-    <p class="acct-muted" style="margin:0 0 8px">Add the public IPs this VPS has, then choose one per website or service below. Apps without a choice are served on every IP.</p>
+  return `<div class="card pad">
+    <h2 class="card-heading">IP addresses</h2>
+    <p class="page-note">For a server with several public IPs: add them, then choose one per app with Edit ports. Apps without a choice use every IP.</p>
     <div class="ipx-addr-list">${list.map((a) => `<div class="ipx-addr">
         <span class="ipx-addr-ip">${escapeHtml(a.ip)}</span>
         ${a.label ? `<span class="acct-muted">${escapeHtml(a.label)}</span>` : ''}
         <span class="badge ${a.apps.length ? 'badge-info' : 'badge-neutral'}" title="${escapeHtml(a.apps.map((x) => x.name).join(', '))}">${a.apps.length} app${a.apps.length === 1 ? '' : 's'}</span>
         <button type="button" class="btn btn-secondary btn-sm btn-icon" data-ipx-act="ip-remove" data-ip-id="${a.id}" title="Remove ${escapeHtml(a.ip)}" ${a.apps.length ? 'disabled' : ''}>&times;</button>
-      </div>`).join('') || '<span class="acct-muted">None added yet.</span>'}</div>
-    <div class="ipx-inline" style="margin-top:8px">
+      </div>`).join('') || ''}</div>
+    <div class="ipx-inline">
       <input type="text" class="form-control" id="ip-add-${nid}" placeholder="IP address" autocomplete="off" aria-label="IP address to add">
       <input type="text" class="form-control" id="ip-label-${nid}" placeholder="Label (optional)" autocomplete="off" aria-label="Label for the IP address">
       <button class="btn btn-secondary btn-sm" data-ipx-act="ip-add">Add IP</button>
     </div>
   </div>`;
 }
-
-function appIpSelect(appId, nid) {
-  const list = ipsAddrs.get(nid) || [];
-  const current = projectById(appId)?.bind_ip || '';
-  if (!list.length && !current) return '<span class="acct-muted">Every IP</span>';
-  const opts = [`<option value="">Every IP</option>`]
-    .concat(list.map((a) => `<option value="${escapeHtml(a.ip)}" ${a.ip === current ? 'selected' : ''}>${escapeHtml(a.ip)}${a.label ? ` (${escapeHtml(a.label)})` : ''}</option>`));
-  if (current && !list.some((a) => a.ip === current)) opts.push(`<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}</option>`);
-  return `<select class="form-control ipx-ip-select" data-app="${appId}" aria-label="IP the app is served on">${opts.join('')}</select>`;
-}
-
 
 /** in-use | extra | free | closed */
 function portState(p) {
@@ -1227,7 +1209,7 @@ function renderPortMap(ports) {
   const q = (document.getElementById('ips-search')?.value || '').trim().toLowerCase();
   const f = ipsUi.stateFilter;
   if (!ports.length) {
-    return '<div class="ipx-empty">No ports yet. Open <strong>Port settings</strong> to set a range for this node.</div>';
+    return '<div class="empty-state"><h3>No ports yet</h3><p>Set a port range below. Apps then get their port from it.</p></div>';
   }
   return `<div class="ipx-grid" role="grid" aria-label="Ports">${ports.map((p) => {
     const st = portState(p);
@@ -1247,14 +1229,7 @@ function renderPortMap(ports) {
   }).join('')}</div>`;
 }
 
-function appActionButtons(appId, running, others) {
-  return `<button class="btn btn-sm ${running ? 'ipx-btn-stop' : 'ipx-btn-start'}" data-ipx-act="${running ? 'app-stop' : 'app-start'}" data-app="${appId}">${running ? 'Stop' : 'Start'}</button>
-    ${others.length ? `<select class="form-control ipx-move" data-app="${appId}" aria-label="Move to another node">
-      <option value="">Move to node</option>${others.map((t) => `<option value="${t.id}">${escapeHtml(nodeLabel(t))}</option>`).join('')}
-    </select>` : ''}`;
-}
-
-function renderDetail(ports, others) {
+function renderDetail(ports) {
   const picked = ports.filter((p) => ipsUi.selected.has(p.port));
   if (!picked.length) {
     return `<div class="ipx-detail-empty">
@@ -1292,56 +1267,51 @@ function renderDetail(ports, others) {
         <div class="acct-person-sub">${kindLabel(u.kind)} &middot; ${u.running ? 'Running' : 'Stopped'}${u.role === 'extra' ? ' &middot; extra port' : ''}</div>
       </div>
       ${u.role === 'main' && u.access ? `<p class="ipx-access"><strong>${escapeHtml((ACCESS_TEXT[u.access] || u.access).split(':')[0])}</strong>: ${escapeHtml((ACCESS_TEXT[u.access] || '').split(': ')[1] || '')}. Change it in the app's settings.</p>` : ''}
-      ${u.role === 'main'
-        ? `<div class="ipx-detail-actions">
-            <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="5" autocomplete="off" class="form-control ipx-port-pick" id="ipx-port-pick" placeholder="New port" aria-label="New port">
-            <button class="btn btn-secondary btn-sm" data-ipx-act="app-port" data-app="${u.id}" data-kind="${u.kind}">Change port</button>
-          </div>
-          <p class="acct-muted">Type a free port, or leave it empty to use the next free one. Updates its firewall and domain routes.</p>`
-        : '<p class="acct-muted">Change extra ports in Admin Panel &rsaquo; App Configs.</p>'}`;
+      <div class="ipx-detail-actions"><button type="button" class="btn btn-secondary btn-sm" data-ipx-act="app-ports" data-key="${u.kind}:${u.id}">Change its ports</button></div>`;
   } else {
-    body = `<div class="ipx-detail-actions">
+    const apps = appsOnServer(ports);
+    body = `${p.open && p.inPool && apps.length ? `<div class="form-group"><label class="form-label" for="ipx-give">Give it to an app</label>
+      <div class="input-row"><select id="ipx-give" class="form-control">${apps.map((a) => `<option value="${a.kind}:${a.id}">${escapeHtml(a.name)}</option>`).join('')}</select><button type="button" class="btn btn-primary" data-ipx-act="give">Give</button></div></div>` : ''}
+      <div class="ipx-detail-actions">
         ${p.open ? '<button class="btn btn-secondary btn-sm" data-ipx-act="close-one">Close port</button>' : '<button class="btn btn-secondary btn-sm" data-ipx-act="open-one">Open port</button>'}
         ${p.public ? '<button class="btn btn-secondary btn-sm" data-ipx-act="private-one">Make private</button>' : '<button class="btn btn-secondary btn-sm" data-ipx-act="public-one">Make public</button>'}
         <button class="btn btn-sm ipx-btn-remove" data-ipx-act="remove-one">Remove port</button>
       </div>
       <p class="ipx-access"><strong>${p.public ? 'Public' : 'Private'}</strong>: ${p.public ? 'anyone on the internet can reach it while it is open' : 'only this VPS, Caddy, and the mesh can reach it'}.</p>
-      <p class="acct-muted">${p.open ? 'The next new or moved app on this node takes the lowest free port.' : 'Closed ports are blocked in the firewall and never handed out.'} Removing takes the port off this node's list; saving the range again adds range ports back.</p>`;
+      <p class="acct-muted">${p.open ? 'The next new or moved app on this server takes the lowest free port.' : 'Closed ports are blocked in the firewall and never handed out.'} Removing takes the port off this server's list; saving the range again adds range ports back.</p>`;
   }
   return `<div class="ipx-detail-head"><span class="ipx-detail-port">${p.port}</span><span class="badge ${badge[0]}">${badge[1]}</span></div>
     ${p.manual ? '<p class="acct-muted" style="margin:2px 0 8px">Added by hand</p>' : ''}${!p.inPool ? '<p class="acct-muted" style="margin:2px 0 8px">Outside the port range</p>' : ''}
     ${body}`;
 }
 
-function renderAppsTable(ports, others) {
+/** Every app with a port here: `{ kind, id, name, running, main, extra, ip }`, by main port. */
+function appsOnServer(ports) {
   const apps = new Map();
   ports.forEach((p) => {
     if (!p.usedBy) return;
     const key = `${p.usedBy.kind}:${p.usedBy.id}`;
-    const row = apps.get(key) || { ...p.usedBy, main: null, extra: [] };
+    const row = apps.get(key) || { ...p.usedBy, main: null, extra: [], ip: p.usedBy.kind === 'database' ? '' : projectById(p.usedBy.id)?.bind_ip || '' };
     if (p.usedBy.role === 'extra') row.extra.push(p.port); else row.main = p.port;
     row.running = row.running || p.usedBy.running;
     apps.set(key, row);
   });
+  return [...apps.values()].sort((a, b) => (a.main || 0) - (b.main || 0));
+}
+
+function renderApps(ports) {
   const q = (document.getElementById('ips-search')?.value || '').trim().toLowerCase();
-  const list = [...apps.values()]
-    .filter((a) => !q || a.name.toLowerCase().includes(q) || String(a.main).includes(q))
-    .sort((a, b) => (a.main || 0) - (b.main || 0));
+  const list = appsOnServer(ports).filter((a) => !q || a.name.toLowerCase().includes(q) || [a.main, ...a.extra].some((p) => String(p).includes(q)));
   if (!list.length) return '';
-  return `<div class="ipx-apps">
-    <div class="ipx-section-title">Apps on this node <span class="acct-muted">${list.length}</span></div>
-    <div class="table-responsive"><table class="table acct-table">
-      <thead><tr><th>App</th><th>Port</th><th>IP</th><th>Extra ports</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
-      <tbody>${list.map((a) => `<tr>
-        <td><div class="acct-person-name">${escapeHtml(a.name)}</div><div class="acct-person-sub">${kindLabel(a.kind)}</div></td>
-        <td>${a.main ? `<button type="button" class="ipx-port-link" data-ipx-jump="${a.main}">${a.main}</button>` : '-'}</td>
-        <td>${a.kind !== 'database' ? appIpSelect(a.id, Number(ipsUi.nodeId)) : '<span class="acct-muted">-</span>'}</td>
-        <td>${a.extra.length ? a.extra.map((x) => `<button type="button" class="ipx-port-link" data-ipx-jump="${x}">${x}</button>`).join(' ') : '<span class="acct-muted">None</span>'}</td>
-        <td>${a.running ? '<span class="badge badge-success">Running</span>' : '<span class="badge badge-neutral">Stopped</span>'}</td>
-        <td><div class="acct-actions">${a.kind !== 'database' ? appActionButtons(a.id, a.running, others) : '<span class="acct-muted">Ports: App Configs</span>'}</div></td>
-      </tr>`).join('')}</tbody>
-    </table></div>
-  </div>`;
+  const jump = (p) => `<button type="button" class="ipx-port-link" data-ipx-jump="${p}">${p}</button>`;
+  const hasIps = (ipsAddrs.get(Number(ipsUi.nodeId)) || []).length > 0;
+  return `<h2 class="section-title ipx-apps-title">Apps on this server</h2>
+    <div class="setting-grid">${list.map((a) => `<section class="setting-card" style="--tone:${appTone(a.kind, a.id)}">
+      <header>${appMark(a.kind, a.id)}<div><h3>${escapeHtml(a.name)}</h3><p>${kindLabel(a.kind)} · ${a.running ? 'Running' : 'Stopped'}</p></div><button type="button" class="btn btn-secondary btn-sm" data-ipx-act="app-ports" data-key="${a.kind}:${a.id}">Edit ports</button></header>
+      <div class="kv"><span>Main port</span><b>${a.main ? jump(a.main) : '–'}</b></div>
+      <div class="kv"><span>More ports</span><b class="ipx-more">${a.extra.length ? a.extra.map(jump).join('') : 'None'}</b></div>
+      ${hasIps && a.kind !== 'database' ? `<div class="kv"><span>IP address</span><b>${escapeHtml(a.ip || 'Every IP')}</b></div>` : ''}
+    </section>`).join('')}</div>`;
 }
 
 function renderFirewallBanner(pool, data) {
@@ -1358,34 +1328,22 @@ function renderFirewallBanner(pool, data) {
 }
 
 function renderPortSettings(nid, pool, data) {
-  return `<details class="ipx-settings" ${ipsUi.settingsOpen ? 'open' : ''} data-ipx-settings>
-    <summary>Port settings</summary>
-    <div class="ipx-settings-body">
-      <div class="ipx-field">
-        <label class="form-label">Port range</label>
-        <div class="ipx-inline">
-          <input type="number" class="form-control" id="pool-min-${nid}" min="1024" max="65535" value="${pool.portMin ?? ''}" placeholder="Lowest port">
-          <span class="acct-muted">to</span>
-          <input type="number" class="form-control" id="pool-max-${nid}" min="1024" max="65535" value="${pool.portMax ?? ''}" placeholder="Highest port">
-          <button class="btn btn-primary btn-sm" data-ipx-act="range">Save range</button>
-        </div>
-        <p class="acct-muted">New ports are handed to apps lowest first and stay private (only Caddy and other nodes reach them) until you make them public. Ports dropped from the range are removed unless an app uses them.</p>
-      </div>
-      <div class="ipx-field">
-        <label class="form-label">Add ports outside the range</label>
-        <div class="ipx-inline">
-          <input type="text" class="form-control" id="pool-add-${nid}" placeholder="Ports or ranges to add">
-          <button class="btn btn-secondary btn-sm" data-ipx-act="add">Add ports</button>
-        </div>
-      </div>
-      <div class="ipx-field">
-        <label class="form-label">Firewall</label>
-        <div class="ipx-inline">${data.firewallManaged
-          ? '<button class="btn btn-secondary btn-sm" data-ipx-act="sync">Sync firewall</button><span class="acct-muted">Apply open and closed ports to this VPS again.</span>'
-          : '<span class="acct-muted">Firewall changes are turned off on this panel (WEBDEP_MANAGE_FIREWALL).</span>'}</div>
-      </div>
+  return `<div class="card pad">
+    <h2 class="card-heading">Port range</h2>
+    <p class="page-note">Apps get the lowest free port. New ports stay private until you make them public.</p>
+    <div class="ipx-inline">
+      <input type="number" class="form-control" id="pool-min-${nid}" min="1024" max="65535" value="${pool.portMin ?? ''}" placeholder="From" aria-label="Lowest port">
+      <span class="acct-muted">to</span>
+      <input type="number" class="form-control" id="pool-max-${nid}" min="1024" max="65535" value="${pool.portMax ?? ''}" placeholder="To" aria-label="Highest port">
+      <button class="btn btn-primary" data-ipx-act="range">Save range</button>
     </div>
-  </details>`;
+    <label class="form-label" for="pool-add-${nid}">Ports outside the range</label>
+    <div class="ipx-inline">
+      <input type="text" class="form-control" id="pool-add-${nid}" placeholder="25565, 27015-27020">
+      <button class="btn btn-secondary" data-ipx-act="add">Add ports</button>
+    </div>
+    <div class="kv ipx-firewall"><span>${data.firewallManaged ? 'Firewall: apply open and closed ports again' : 'Firewall changes are turned off on this panel (WEBDEP_MANAGE_FIREWALL)'}</span>${data.firewallManaged ? '<button class="btn btn-secondary btn-sm" data-ipx-act="sync">Sync firewall</button>' : ''}</div>
+  </div>`;
 }
 
 export async function loadIpsView(reloadPools = true) {
@@ -1397,7 +1355,7 @@ export async function loadIpsView(reloadPools = true) {
   }
   const nodes = state.nodes || [];
   if (!nodes.length) {
-    body.innerHTML = '<p class="acct-muted">No nodes yet.</p>';
+    body.innerHTML = '<p class="acct-muted">No servers yet.</p>';
     return;
   }
   const n = currentIpsNode();
@@ -1405,45 +1363,39 @@ export async function loadIpsView(reloadPools = true) {
   const data = ipsPools.get(nid) || {};
   const pool = data.pool || { ports: [] };
   const ports = pool.ports || [];
-  const others = nodes.filter((t) => t.status === 'online' && Number(t.id) !== nid);
   const c = poolCounts(ports);
   ipsUi.selected = new Set([...ipsUi.selected].filter((p) => ports.some((x) => x.port === p)));
   const pill = (key, label, count) => `<button type="button" class="pill ${ipsUi.stateFilter === key ? 'active' : ''}" data-ipx-filter="${key}">${label} <span class="ipx-pill-count">${count}</span></button>`;
 
+  const count = (state, value, label) => `<div><strong>${value}</strong><span class="ipx-key is-${state}"></span>${label}</div>`;
+  const online = n.status === 'online';
+
   body.innerHTML = `
     ${nodes.length > 1 ? renderNodeChips(nodes) : ''}
-    ${data.error ? `<p class="acct-muted">${escapeHtml(data.error)}</p>` : `
-    <div class="project-card ipx-node">
-      <div class="ipx-head">
-        <div>
-          <div class="ipx-node-name">${escapeHtml(nodeLabel(n))}${n.isLocal ? ' <span class="acct-muted">(Core)</span>' : ''}
-            <span class="badge ${n.status === 'online' ? 'badge-success' : 'badge-danger'}">${n.status === 'online' ? 'Online' : escapeHtml(n.status || 'Offline')}</span></div>
-          <div class="acct-muted">IP ${escapeHtml(nodeIpLabel(n))}${pool.portMin ? ` &middot; Range ${pool.portMin}&ndash;${pool.portMax}` : ' &middot; No port range'}</div>
-        </div>
-        <div class="ipx-stats">
-          <div><strong>${c.used}</strong><span>In use</span></div>
-          <div><strong>${c.extra}</strong><span>Extra</span></div>
-          <div><strong>${c.free}</strong><span>Free</span></div>
-          <div><strong>${c.closed}</strong><span>Closed</span></div>
-        </div>
+    ${data.error ? `<p class="card pad page-note">${escapeHtml(data.error)}</p>` : `
+    <div class="card hero-card">
+      <div class="hero-card-main">
+        <div class="card-heading-row"><h2 class="ipx-server">${escapeHtml(nodeLabel(n))}</h2><span class="badge ${online ? 'badge-success' : 'badge-danger'}">${online ? 'Online' : escapeHtml(n.status || 'Offline')}</span></div>
+        <p class="page-note">IP ${escapeHtml(nodeIpLabel(n))} &middot; ${pool.portMin ? `Ports ${pool.portMin} to ${pool.portMax}` : 'No port range yet'}</p>
+        ${renderFirewallBanner(pool, data)}
+      </div>
+    </div>
+    <div class="strip">${count('used', c.used, 'In use')}${count('extra', c.extra, 'Extra')}${count('free', c.free, 'Free')}${count('closed', c.closed, 'Closed')}</div>
+    <div class="card pad ipx-node">
+      <div class="ipx-toolbar">
+        <h2 class="card-heading">Ports</h2>
+        <div class="filter-pills">${pill('all', 'All', c.total)}${pill('used', 'In use', c.used + c.extra)}${pill('free', 'Free', c.free)}${pill('closed', 'Closed', c.closed)}</div>
+        <button type="button" class="btn ${ipsUi.selectMode ? 'btn-primary' : 'btn-secondary'}" data-ipx-act="toggle-select" aria-pressed="${ipsUi.selectMode}">${ipsUi.selectMode ? 'Selecting' : 'Select several'}</button>
       </div>
       ${renderUsageBar(c)}
-      ${renderFirewallBanner(pool, data)}
-      ${renderPortSettings(nid, pool, data)}
-      ${renderIpAddresses(nid)}
-      <div class="ipx-toolbar">
-        <div class="filter-pills">${pill('all', 'All', c.total)}${pill('used', 'In use', c.used + c.extra)}${pill('free', 'Free', c.free)}${pill('closed', 'Closed', c.closed)}</div>
-        <div class="ipx-toolbar-right">
-          <div class="ipx-legend" aria-hidden="true"><span class="is-used"></span>In use<span class="is-extra"></span>Extra<span class="is-free"></span>Free<span class="is-closed"></span>Closed<i class="ipx-globe">&#9679;</i>Public</div>
-          <button type="button" class="btn btn-sm ${ipsUi.selectMode ? 'btn-primary' : 'btn-secondary'}" data-ipx-act="toggle-select" aria-pressed="${ipsUi.selectMode}">${ipsUi.selectMode ? 'Selecting' : 'Select'}</button>
-        </div>
-      </div>
-      <div class="ipx-main">
+      ${ports.length ? `<div class="ipx-main">
         <div class="ipx-map">${renderPortMap(ports)}</div>
-        <aside class="ipx-detail" aria-live="polite">${renderDetail(ports, others)}</aside>
-      </div>
-      ${renderAppsTable(ports, others)}
-    </div>`}`;
+        <aside class="ipx-detail" aria-live="polite">${renderDetail(ports)}</aside>
+      </div>` : renderPortMap(ports)}
+    </div>
+    ${renderApps(ports)}
+    <h2 class="section-title ipx-apps-title">Server</h2>
+    <div class="grid-2 ipx-setup">${renderPortSettings(nid, pool, data)}${renderIpAddresses(nid)}</div>`}`;
 }
 
 async function portRequest(nodeId, method, path, body) {
@@ -1460,7 +1412,6 @@ async function runIpxAction(act, el) {
   const ports = ipsPools.get(nid)?.pool?.ports || [];
   const picked = ports.filter((p) => ipsUi.selected.has(p.port));
   const one = picked[0];
-  const appId = Number(el.dataset.app || 0);
   switch (act) {
     case 'toggle-select':
       ipsUi.selectMode = !ipsUi.selectMode;
@@ -1490,7 +1441,7 @@ async function runIpxAction(act, el) {
       await portRequest(nid, 'PATCH', '/ports', { ports: String(one.port), open: act === 'open-one' });
       return toast(`Port ${one.port} ${act === 'open-one' ? 'opened' : 'closed'}.`, 'success');
     case 'remove-one': {
-      const ok = await showConfirmDialog({ title: `Remove port ${one.port}`, message: `Take port ${one.port} off this node's list and close it in the firewall?`, confirmText: 'Remove port', danger: true });
+      const ok = await showConfirmDialog({ title: `Remove port ${one.port}`, message: `Take port ${one.port} off this server's list and close it in the firewall?`, confirmText: 'Remove port', danger: true });
       if (!ok) return undefined;
       await portRequest(nid, 'DELETE', `/ports/${one.port}`);
       ipsUi.selected.delete(one.port);
@@ -1499,7 +1450,7 @@ async function runIpxAction(act, el) {
     case 'bulk-remove': {
       const targets = picked.filter((p) => !p.usedBy).map((p) => p.port);
       if (!targets.length) return undefined;
-      const ok = await showConfirmDialog({ title: `Remove ${targets.length} ports`, message: `Take ${targets.length} port${targets.length === 1 ? '' : 's'} off this node's list and close ${targets.length === 1 ? 'it' : 'them'} in the firewall? Ports in use are kept.`, confirmText: 'Remove ports', danger: true });
+      const ok = await showConfirmDialog({ title: `Remove ${targets.length} ports`, message: `Take ${targets.length} port${targets.length === 1 ? '' : 's'} off this server's list and close ${targets.length === 1 ? 'it' : 'them'} in the firewall? Ports in use are kept.`, confirmText: 'Remove ports', danger: true });
       if (!ok) return undefined;
       await portRequest(nid, 'POST', '/ports/remove', { ports: targets.join(',') });
       targets.forEach((p) => ipsUi.selected.delete(p));
@@ -1540,23 +1491,23 @@ async function runIpxAction(act, el) {
       toast('IP address removed.', 'success');
       return loadIpsView(false);
     }
-    case 'app-port': {
-      const typed = (document.getElementById('ipx-port-pick')?.value || '').trim();
-      if (typed && !/^\d{1,5}$/.test(typed)) return toast('Enter a port number.', 'warning');
-      const pick = Number(typed || 0);
-      const base = el.dataset.kind === 'database' ? `/api/databases/${appId}` : `/api/projects/${appId}`;
-      const res = await api(`${base}/port`, { method: 'PUT', body: { port: pick || null } });
-      const moved = Number(res?.port || pick || 0);
-      if (moved) ipsUi.selected = new Set([moved]);
-      toast(moved ? `Moved to port ${moved}.` : 'Port changed.', 'success');
-      if (res && res.linkedAppNeedsRestart) toast('Restart the linked app to use the new database port.', 'warning');
+    case 'app-ports': {
+      const app = appsOnServer(ports).find((a) => `${a.kind}:${a.id}` === el.dataset.key);
+      const hasRange = ports.some((p) => p.inPool);
+      openAppPorts(app, {
+        free: hasRange ? ports.filter((p) => p.inPool && p.open && !p.usedBy).map((p) => p.port) : null,
+        ips: ipsAddrs.get(nid) || [],
+        saved: () => loadIpsView(true),
+      });
+      return undefined;
+    }
+    case 'give': {
+      const key = document.getElementById('ipx-give').value;
+      const app = appsOnServer(ports).find((a) => `${a.kind}:${a.id}` === key);
+      await saveExtraPorts(app, [...app.extra, one.port].sort((a, b) => a - b));
+      toast(`Port ${one.port} now belongs to ${app.name}.${app.kind !== 'database' && app.running ? ' Restart it to use the port.' : ''}`, 'success');
       return loadIpsView(true);
     }
-    case 'app-stop':
-    case 'app-start':
-      await api(`/api/projects/${appId}/${act === 'app-stop' ? 'stop' : 'start'}`, { method: 'POST' });
-      toast(act === 'app-stop' ? 'App stopped.' : 'App started.', 'success');
-      return loadIpsView(true);
     default:
       return undefined;
   }
@@ -1605,25 +1556,6 @@ document.getElementById('ips-view-body')?.addEventListener('click', async (e) =>
   return undefined;
 });
 
-// Enter in the port box applies the change, like clicking Change port.
-document.getElementById('ips-view-body')?.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || e.target.id !== 'ipx-port-pick') return;
-  e.preventDefault();
-  e.target.closest('.ipx-detail-actions')?.querySelector('[data-ipx-act="app-port"]')?.click();
-});
-
-document.getElementById('ips-view-body')?.addEventListener('toggle', (e) => {
-  if (e.target.matches?.('[data-ipx-settings]')) ipsUi.settingsOpen = e.target.open;
-}, true);
-
-document.getElementById('ips-view-body')?.addEventListener('change', (e) => {
-  const sel = e.target.closest('.ipx-move');
-  if (!sel || !sel.value) return;
-  const target = Number(sel.value);
-  const appId = Number(sel.dataset.app);
-  sel.value = '';
-  void openMoveToNodeModal(appId, target);
-});
 document.getElementById('ips-search')?.addEventListener('input', debounce(() => void loadIpsView(false), 200));
 
 export async function loadMovesView() {
@@ -1645,14 +1577,14 @@ export async function loadMovesView() {
     const node = nodesById.get(appNodeId(p));
     const running = p.app_status === 'running';
     return `<tr>
-      <td><div class="acct-person-name">${escapeHtml(p.name)}</div><div class="acct-person-sub">${escapeHtml(p.slug || '')}</div></td>
-      <td><span class="badge badge-neutral">${p.project_kind === 'service' ? 'Service' : 'Website'}</span></td>
+      <td>${appCell('project', p.id, p.name)}</td>
+      <td>${p.project_kind === 'service' ? 'Service' : 'Website'}</td>
       <td>${node ? escapeHtml(nodeLabel(node)) : '<span class="acct-muted">Unknown</span>'}</td>
       <td><code>${escapeHtml(String(p.assigned_port || p.port || '-'))}</code></td>
       <td>${running ? '<span class="badge badge-success">Running</span>' : '<span class="badge badge-neutral">Stopped</span>'}</td>
       <td><div class="acct-actions">${otherOnline(p)
         ? `<button class="btn btn-secondary btn-sm" onclick="openMoveToNodeModal(${p.id})">Move</button>`
-        : '<span class="acct-muted" title="Add or bring another node online to move apps">No other node</span>'}</div></td>
+        : '<span class="acct-muted" title="Add or bring another server online to move apps">No other server</span>'}</div></td>
     </tr>`;
   });
   const dbRows = dbs.map((d) => {
@@ -1660,8 +1592,8 @@ export async function loadMovesView() {
     const targets = (state.nodes || []).filter((n) => n.status === 'online' && Number(n.id) !== appNodeId(d));
     const busy = dbMoves.has(Number(d.id));
     return `<tr>
-      <td><div class="acct-person-name">${escapeHtml(d.name)}</div><div class="acct-person-sub">${escapeHtml(d.dbName || '')}</div></td>
-      <td><span class="badge badge-neutral">Database</span></td>
+      <td>${appCell('database', d.id, d.name)}</td>
+      <td>Database</td>
       <td>${node ? escapeHtml(nodeLabel(node)) : '<span class="acct-muted">Unknown</span>'}</td>
       <td><code>${escapeHtml(String(d.port || '-'))}</code></td>
       <td>${d.status === 'running' ? '<span class="badge badge-success">Running</span>' : '<span class="badge badge-neutral">Stopped</span>'}</td>
@@ -1669,11 +1601,13 @@ export async function loadMovesView() {
         ? `<span class="acct-muted">${escapeHtml(dbMoves.get(Number(d.id)))}</span>`
         : targets.length
           ? `<button class="btn btn-secondary btn-sm" onclick="openMoveDatabaseModal(${d.id})">Move</button>`
-          : '<span class="acct-muted" title="Add or bring another node online to move databases">No other node</span>'}</div></td>
+          : '<span class="acct-muted" title="Add or bring another server online to move databases">No other server</span>'}</div></td>
     </tr>`;
   });
   const rows = appRows.concat(dbRows);
-  tbody.innerHTML = rows.length ? rows.join('') : `<tr><td colspan="6" class="acct-empty">${q ? 'Nothing matches your search.' : 'No websites, services or databases yet.'}</td></tr>`;
+  tbody.innerHTML = rows.length ? rows.join('') : (q
+    ? emptyRow(6, 'search', 'Nothing found', 'Try another name, server or address.')
+    : emptyRow(6, 'box', 'Nothing to move yet', 'Your websites, services and databases are listed here.'));
 }
 
 /** databaseId -> what the move is doing right now. */
@@ -1689,7 +1623,7 @@ function openMoveDatabaseModal(dbId) {
   document.getElementById('move-db-title').textContent = `Move "${db.name}" to Node`;
   document.getElementById('move-db-node').innerHTML = targets.length
     ? targets.map((n) => `<option value="${n.id}">${escapeHtml(nodeLabel(n))} (${escapeHtml(n.region || 'default')})</option>`).join('')
-    : '<option value="">No other healthy online nodes available</option>';
+    : '<option value="">No other server is online</option>';
   openModal('modal-move-database');
 }
 
@@ -1728,7 +1662,7 @@ async function moveDatabase(dbId, nodeId) {
 
 document.getElementById('move-db-confirm')?.addEventListener('click', () => {
   const nodeId = Number(document.getElementById('move-db-node')?.value || 0);
-  if (!movingDbId || !nodeId) return toast('Select an online destination node first.', 'warning');
+  if (!movingDbId || !nodeId) return toast('Choose a server first.', 'warning');
   closeModal('modal-move-database');
   void moveDatabase(movingDbId, nodeId);
 });
@@ -1762,16 +1696,3 @@ window.handleNoFreePort = handleNoFreePort;
 window.loadIpsView = loadIpsView;
 window.loadMovesView = loadMovesView;
 
-document.getElementById('ips-view-body')?.addEventListener('change', async (e) => {
-  const sel = e.target.closest('.ipx-ip-select');
-  if (!sel) return;
-  sel.disabled = true;
-  try {
-    await api(`/api/projects/${sel.dataset.app}/ip`, { method: 'PUT', body: { ip: sel.value } });
-    toast(sel.value ? `Now served on ${sel.value}. Caddy updated.` : 'Now served on every IP. Caddy updated.', 'success');
-    await loadIpsView(true);
-  } catch (err) {
-    toast(err.message, 'error');
-    await loadIpsView(false);
-  }
-});

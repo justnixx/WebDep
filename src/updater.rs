@@ -201,11 +201,10 @@ fn display_asset_name() -> &'static str {
 
 /// Resolves the live executable path safely.
 fn resolve_active_exe_path() -> PathBuf {
-    let exe_name = if cfg!(windows) { "webdep.exe" } else { "webdep" };
     if let Ok(exe) = std::env::current_exe() {
         return normalize_exe_path(exe);
     }
-    Path::new("target").join("release").join(exe_name)
+    Path::new("target").join("release").join("webdep")
 }
 
 /// The path the service actually launches. After an update the running process keeps its old
@@ -1155,7 +1154,6 @@ pub fn perform_binary_swap_sync(
             e
         ));
     }
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&staged_new, std::fs::Permissions::from_mode(0o700));
@@ -1220,7 +1218,6 @@ pub fn perform_binary_swap_sync(
 pub fn restart_node_service_delayed(delay_ms: u64) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-        #[cfg(unix)]
         {
             let is_node_systemd = tokio::process::Command::new("systemctl")
                 .args(["is-active", "--quiet", "webdep-node"])
@@ -1248,23 +1245,6 @@ pub fn restart_node_service_delayed(delay_ms: u64) {
             }
             std::process::exit(0);
         }
-        #[cfg(windows)]
-        {
-            if let Ok(cwd) = std::env::current_dir() {
-                let bin = resolve_active_exe_path();
-                if tokio::fs::try_exists(&bin).await.unwrap_or(false) {
-                    let mut cmd = tokio::process::Command::new(bin);
-                    cmd.arg("--node")
-                        .current_dir(&cwd)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null());
-                    cmd.creation_flags(0x00000008 | 0x00000200);
-                    let _ = cmd.spawn();
-                }
-            }
-            std::process::exit(0);
-        }
     });
 }
 
@@ -1272,7 +1252,6 @@ pub fn restart_service_delayed(delay_ms: u64) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
 
-        #[cfg(unix)]
         {
             let is_core_systemd = tokio::process::Command::new("systemctl")
                 .args(["is-active", "--quiet", "webdep-core"])
@@ -1344,22 +1323,6 @@ pub fn restart_service_delayed(delay_ms: u64) {
             std::process::exit(0);
         }
 
-        #[cfg(windows)]
-        {
-            if let Ok(cwd) = std::env::current_dir() {
-                let bin = resolve_active_exe_path();
-                if tokio::fs::try_exists(&bin).await.unwrap_or(false) {
-                    let mut cmd = tokio::process::Command::new(bin);
-                    cmd.current_dir(&cwd)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null());
-                    cmd.creation_flags(0x00000008 | 0x00000200);
-                    let _ = cmd.spawn();
-                }
-            }
-            std::process::exit(0);
-        }
     });
 }
 

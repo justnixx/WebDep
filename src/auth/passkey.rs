@@ -25,6 +25,8 @@ pub struct PasskeyInfo {
     pub last_used_at: Option<i64>,
 }
 
+const MAX_CHALLENGES: usize = 5_000;
+
 impl Auth {
     pub fn create_passkey_challenge(&self, user_id: Option<i64>) -> (String, String) {
         let now = Self::now_secs();
@@ -33,7 +35,13 @@ impl Auth {
         rand::thread_rng().fill_bytes(&mut raw_challenge);
         let challenge_b64 = b64url_encode(&raw_challenge);
         if let Ok(mut map) = self.passkey_challenges.lock() {
-            map.retain(|_, (_, _, exp)| *exp > now);
+            // A flood replaces older challenges instead of growing the table.
+            if map.len() >= MAX_CHALLENGES {
+                map.retain(|_, (_, _, exp)| *exp > now);
+                if map.len() >= MAX_CHALLENGES {
+                    map.clear();
+                }
+            }
             map.insert(challenge_id.clone(), (user_id, challenge_b64.clone(), now + 300));
         }
         (challenge_id, challenge_b64)

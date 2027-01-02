@@ -9,13 +9,14 @@
 #     curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- core
 #
 #   Node only (extra VPS joining an existing dashboard):
-#     curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- node --join http://<CORE_IP>:4600 --token <TOKEN>
+#     curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- node --join https://<PANEL_DOMAIN> --token <TOKEN>
 #
 # Options:
 #   --dir <path>        Install folder (default: /opt/webdep)
 #   --branch <name>     Git branch to install (default: main)
 #   --repo <owner/name> GitHub repository to install from (default: justnixx/WebDep)
 #   --domain <name>     Serve the panel on this domain over HTTPS (the menu asks for it)
+#                       The menu also asks for the admin username and password.
 #   --join <url>        Node: Core panel URL
 #   --token <token>     Node: enrollment token from the panel (Cluster -> Add Node)
 #   --name <name>       Node: display name        --region <region>   Node: region label
@@ -47,6 +48,10 @@ NODE_ARGS=()
 JOIN_URL=""
 JOIN_TOKEN=""
 DOMAIN="${WEBDEP_DOMAIN:-}"
+PANEL_IP=""
+ADMIN_USER=""
+ADMIN_PASS=""
+PASS_MADE=0
 
 say()  { printf '\033[1;36m[webdep]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[webdep]\033[0m %s\n' "$*" >&2; }
@@ -99,6 +104,83 @@ ask() {
         read -r -u 3 -p "  ${__q}: " __ans || true
     fi
     printf -v "$__var" '%s' "${__ans:-$__def}"
+}
+
+# ask_hidden <var> <question> — like ask, but nothing typed is shown.
+ask_hidden() {
+    local __var="$1" __ans="" __tty
+    # Echo is switched off on fd 3 itself: 'read -s' alone does not do that in every bash version.
+    __tty=$(stty -g <&3 2>/dev/null || true)
+    if [[ -n "$__tty" ]]; then
+        # shellcheck disable=SC2064  # the saved settings as they are now
+        trap "stty '$__tty' <&3; echo; exit 130" INT TERM
+        stty -echo <&3
+    fi
+    IFS= read -r -s -u 3 -p "  ${2}: " __ans || true
+    if [[ -n "$__tty" ]]; then
+        stty "$__tty" <&3
+        trap - INT TERM
+    fi
+    echo ""
+    printf -v "$__var" '%s' "$__ans"
+}
+
+# True when this folder already has an admin login, which an update must never change.
+has_login() { grep -qE '^ADMIN_PASSWORD=.' "${INSTALL_DIR}/.env" 2>/dev/null; }
+
+# 20 letters and digits that are hard to mix up. Reads a fixed amount, so it always ends.
+make_password() {
+    local chars
+    chars=$(head -c 2048 /dev/urandom | LC_ALL=C tr -dc 'A-HJ-NP-Za-km-z2-9')
+    printf '%s' "${chars:0:20}"
+}
+
+# Asks for the admin login, with the same rules as the panel (src/api/users.rs).
+ask_login() {
+    local again=""
+    echo "  Choose how you sign in to the panel."
+    while true; do
+        ask ADMIN_USER "Admin username" "admin"
+        [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.-]{3,32}$ ]] && break
+        warn "Use 3-32 characters: letters, numbers, dot, dash or underscore."
+    done
+    while true; do
+        ask_hidden ADMIN_PASS "Admin password, hidden while you type (Enter to generate one)"
+        if [[ -z "$ADMIN_PASS" ]]; then
+            ADMIN_PASS=$(make_password)
+            [[ "${#ADMIN_PASS}" -eq 20 ]] || die "Could not generate a password."
+            PASS_MADE=1
+            return 0
+        fi
+        if [[ "${#ADMIN_PASS}" -lt 8 ]]; then warn "Use at least 8 characters."; continue; fi
+        # The panel trims .env values, replaces "admin123" and takes "$argon2..." for a stored hash.
+        if [[ "$ADMIN_PASS" == [[:space:]]* || "$ADMIN_PASS" == *[[:space:]] || "$ADMIN_PASS" == *[[:cntrl:]]* ]]; then
+            warn "Do not start or end it with a space."; continue
+        fi
+        if [[ "$ADMIN_PASS" == "admin123" || "$ADMIN_PASS" == '$argon2'* ]]; then warn "Please choose another password."; continue; fi
+        ask_hidden again "Type it again"
+        [[ "$again" == "$ADMIN_PASS" ]] && return 0
+        warn "The two passwords are not the same. Try again."
+    done
+}
+
+# Puts the chosen login into .env before the panel starts for the first time. Once the admin has
+# signed in, the panel replaces the password there with its hash.
+save_login() {
+    local src=.env tmp=".env.new.$$" line
+    [[ -f .env ]] || src=.env.example
+    ( umask 077; : > "$tmp" )
+    {
+        printf 'ADMIN_USERNAME=%s\n' "$ADMIN_USER"
+        # Quoted: the panel takes off one pair of quotes and keeps everything inside as it is.
+        printf "ADMIN_PASSWORD='%s'\n" "$ADMIN_PASS"
+        if [[ -f "$src" ]]; then
+            while IFS= read -r line || [[ -n "$line" ]]; do
+                case "$line" in ADMIN_USERNAME=*|ADMIN_PASSWORD=*) ;; *) printf '%s\n' "$line" ;; esac
+            done < "$src"
+        fi
+    } > "$tmp"
+    mv -f "$tmp" .env
 }
 
 # The install folder: what --dir says, else what the installed service points at.
@@ -306,19 +388,29 @@ if [[ -z "$ROLE" ]] && ( : </dev/tty ) 2>/dev/null; then
         *) die "Invalid choice '${choice}'." ;;
     esac
     if [[ "$ROLE" != "node" && -z "$DOMAIN" ]]; then
-        echo "  A domain gives the panel HTTPS. Point its DNS A record at this server."
+        echo "  Panel address: a domain gives the panel HTTPS. Point its DNS A record at this server."
+        echo "  Without one the panel only opens through an SSH tunnel, never unencrypted."
         while true; do
-            ask reply "Domain for the panel (Enter to skip)" ""
+            ask reply "Panel address, e.g. panel.yourdomain.com (Enter to add one later)" ""
             [[ -n "$reply" ]] || break
+            if [[ "$reply" =~ ^(http://)?(([0-9]{1,3}\.){3}[0-9]{1,3})(:[0-9]+)?/?$ ]]; then
+                PANEL_IP="${BASH_REMATCH[2]}"
+                break
+            fi
             DOMAIN=$(clean_domain "$reply") && break
             warn "'${reply}' is not a domain name. Example of the shape: panel.yourdomain.com"
         done
     fi
     ask INSTALL_DIR "Install folder" "$INSTALL_DIR"
-    if [[ "$ROLE" == "node" ]]; then
+    if [[ "$ROLE" != "node" ]]; then
+        if has_login; then
+            say "This panel already has an admin login. It stays as it is."
+        else
+            ask_login
+        fi
+    else
         echo "  (Get the URL and token from your dashboard: Nodes -> + Add Node)"
-        # Example text only; the panel listens on plain HTTP until a domain with HTTPS is configured.
-        [[ -n "$JOIN_URL" ]]   || ask JOIN_URL "Dashboard URL (e.g. http://1.2.3.4:4600)"  # NOSONAR
+        [[ -n "$JOIN_URL" ]]   || ask JOIN_URL "Dashboard URL (e.g. https://panel.yourdomain.com)"
         [[ -n "$JOIN_TOKEN" ]] || ask JOIN_TOKEN "Join token"
         ask node_name "Name for this server (optional)" "$(hostname)"
         [[ -n "$node_name" ]] && NODE_ARGS+=(--name "$node_name")
@@ -376,6 +468,7 @@ fi
 
 cd "$INSTALL_DIR"
 export WEBDEP_REPO="$REPO"
+[[ -z "$ADMIN_USER" ]] || save_login
 
 case "$ROLE" in
     both) bash ./start.sh --service </dev/null ;;
@@ -387,13 +480,27 @@ echo ""
 say "Installed in ${INSTALL_DIR}."
 if [[ "$ROLE" != "node" ]]; then
     PORT=$(grep -E '^PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '[:space:]' || true)
-    # Display text only: a fresh panel serves plain HTTP on its port until HTTPS is set up for a domain.
     if [[ -n "$DOMAIN" && -f data/caddy/_panel.caddy ]]; then
         say "Open the dashboard:  https://${DOMAIN}"
     else
-        say "Open the dashboard:  http://<this-server-ip>:${PORT:-4600}"  # NOSONAR
+        # The panel refuses connections that are not encrypted. SSH encrypts this one.
+        say "Open the dashboard:"
+        say "  1. On your own computer, run and keep open:"
+        say "     ssh -N -L ${PORT:-4600}:127.0.0.1:${PORT:-4600} ${SUDO_USER:-root}@${PANEL_IP:-<this-server-ip>}"
+        say "  2. Open http://localhost:${PORT:-4600} there."
+        say "To add a domain later: sudo bash ${INSTALL_DIR}/start.sh --service --domain panel.yourdomain.com"
     fi
-    say "First-login password: sudo journalctl -u webdep-core | grep -i password   (or see ${INSTALL_DIR}/.env)"
+if [[ "$PASS_MADE" == "1" ]]; then
+        say "Username:  ${ADMIN_USER}"
+        say "Password:  ${ADMIN_PASS}   (save it now, and change it in My Account)"
+    elif [[ -n "$ADMIN_USER" ]]; then
+        say "Sign in as '${ADMIN_USER}' with the password you chose."
+    elif grep -qE "^ADMIN_PASSWORD=['\"]?[\$]argon2" .env 2>/dev/null; then
+        say "Sign in as before. Your login was not changed."
+    else
+        # Readable until the first sign-in. It is not in the service's log: pairing makes it earlier.
+        say "First-login password: sudo grep ^ADMIN_ ${INSTALL_DIR}/.env"
+    fi
 fi
 say "Update later: run the same install command again."
 }

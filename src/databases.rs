@@ -1,8 +1,10 @@
 pub mod binaries;
 pub mod dumps;
+pub mod encryption;
 pub mod engines;
 pub mod resp;
 pub mod security;
+pub mod versions;
 
 pub use binaries::*;
 pub use engines::Engine;
@@ -110,14 +112,14 @@ pub fn build_postgres_url(
     host: &str,
     port: u16,
     db_name: &str,
-    external_ssl: bool,
+    encrypted: bool,
 ) -> String {
     let enc_user = encode_uri_userinfo_component(db_user);
     let enc_pass = encode_uri_userinfo_component(raw_pass);
     let enc_db = encode_uri_userinfo_component(db_name);
-    if external_ssl {
+    if encrypted {
         format!(
-            "postgresql://{}:{}@{}:{}/{}?sslmode=prefer",
+            "postgresql://{}:{}@{}:{}/{}?sslmode=require",
             enc_user, enc_pass, host, port, enc_db
         )
     } else {
@@ -225,6 +227,9 @@ struct RawDatabaseRow {
     updated_at: i64,
     started_at_db: Option<i64>,
     node_id: Option<i64>,
+    /// Public address of the server it runs on, when known.
+    node_ip: String,
+    on_this_server: bool,
 }
 
 impl Databases {
@@ -275,10 +280,61 @@ impl Databases {
         params: serde_json::Value,
         secs: u64,
     ) -> Result<serde_json::Value, String> {
-        cluster
+        let must_encrypt = matches!(op, "db.start" | "db.resume") && params["spec"]["accessMode"].as_str().is_some_and(encryption::is_open);
+        let stop = serde_json::json!({ "id": params["spec"]["id"], "port": params["spec"]["port"], "engine": params["spec"]["engine"] });
+        let res = cluster
             .call_node(node_id, op, params, std::time::Duration::from_secs(secs))
             .await
-            .map_err(|(_, msg)| msg)
+            .map_err(|(_, msg)| msg)?;
+        if must_encrypt && res["encrypted"].as_bool() != Some(true) {
+            let _ = cluster.call_node(node_id, "db.stop", stop, std::time::Duration::from_secs(60)).await;
+            return Err("that server runs an older WebDep that can't encrypt connections from outside. Update it, then start the database again".into());
+        }
+        Ok(res)
+    }
+
+    /// The certificate of a database others can reach, made when it is first needed. It stays the
+    /// same afterwards, so programs that check it keep working.
+    async fn certificate_for(&self, id: i64, access_mode: &str) -> Option<encryption::Certificate> {
+        if !encryption::is_open(access_mode) {
+            return None;
+        }
+        if let Some((cert, key)) = self.saved_certificate(id).await {
+            if let Ok(key) = self.vault.decrypt(&key) {
+                return Some(encryption::Certificate { cert, key });
+            }
+        }
+        let made = encryption::Certificate::new(id)
+            .and_then(|c| self.vault.encrypt(&c.key).map(|key| (c, key)).map_err(|e| e.to_string()));
+        let (made, key) = match made {
+            Ok(found) => found,
+            Err(e) => {
+                warn!("[DB #{id}] {e}");
+                return None;
+            }
+        };
+        sqlx::query("UPDATE databases SET tls_cert = $1, tls_key = $2 WHERE id = $3")
+            .bind(&made.cert)
+            .bind(key)
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .ok()?;
+        Some(made)
+    }
+
+    async fn saved_certificate(&self, id: i64) -> Option<(String, String)> {
+        sqlx::query_as::<_, (String, String)>("SELECT tls_cert, tls_key FROM databases WHERE id = $1 AND tls_cert <> ''")
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// What a program outside needs to check that it talks to this database. Not a secret.
+    pub async fn public_certificate(&self, id: i64) -> Option<String> {
+        self.saved_certificate(id).await.map(|(cert, _)| cert)
     }
 
     /// What a worker node needs to start this database (it picks the folder itself).
@@ -301,6 +357,7 @@ impl Databases {
             db_dir: PathBuf::new(),
             cpu: limits.cpu,
             memory_mb: limits.memory_mb,
+            tls: self.certificate_for(rec.id, &rec.access_mode).await,
         }
     }
 
@@ -313,7 +370,9 @@ impl Databases {
         if node.mesh_ip.trim().is_empty() {
             return Err(format!("Node '{}' has no mesh address yet, so its databases can't be reached from here.", node.name));
         }
-        Ok(node.mesh_ip.trim().to_string())
+        let address = node.mesh_ip.trim().to_string();
+        crate::cluster::private_link::require_mesh(&address, &node.name)?;
+        Ok(address)
     }
 
     async fn mark_running(&self, id: i64, container_id: &str) -> Result<(), String> {
@@ -360,6 +419,8 @@ impl Databases {
             updated_at: r.try_get(17)?,
             started_at_db: r.try_get(18)?,
             node_id: r.try_get(19)?,
+            node_ip: r.try_get::<Option<String>, _>(20)?.unwrap_or_default(),
+            on_this_server: r.try_get::<Option<bool>, _>(21)?.unwrap_or(true),
         })
     }
 
@@ -373,21 +434,27 @@ impl Databases {
             None
         };
 
+        // The address outsiders use: the domain, else the server it runs on. PUBLIC_IP speaks for
+        // this server only.
+        let node_ip = row.node_ip.trim();
         let host = if !row.domain.trim().is_empty() {
             row.domain.trim()
-        } else {
+        } else if node_ip.is_empty() || (row.on_this_server && self.public_ip != "127.0.0.1") {
             &self.public_ip
+        } else {
+            node_ip
         };
         let engine = Engine::from_db(&row.engine);
         let (db_password, internal_url, external_url) = if include_secrets {
             let raw_pass = self.vault.decrypt(&row.enc_pass).unwrap_or(row.enc_pass);
             let internal_url = engines::build_url(engine, &row.db_user, &raw_pass, "127.0.0.1", row.port, &row.db_name, false);
-            let external_url = engines::build_url(engine, &row.db_user, &raw_pass, host, row.port, &row.db_name, true);
+            let external_url = engines::build_url(engine, &row.db_user, &raw_pass, host, row.port, &row.db_name, encryption::is_open(&row.access_mode));
             (Some(raw_pass), internal_url, external_url)
         } else {
             (None, String::new(), String::new())
         };
-        let psql_command = engines::client_command(engine, host, row.port, &row.db_user, &row.db_name);
+        let client_host = if row.access_mode == "local" && row.domain.trim().is_empty() { "127.0.0.1" } else { host };
+        let psql_command = engines::client_command(engine, client_host, row.port, &row.db_user, &row.db_name, encryption::is_open(&row.access_mode));
 
         ManagedDatabase {
             id: row.id,
@@ -459,9 +526,10 @@ impl Databases {
         let base_sql = "SELECT d.id, d.name, d.engine, d.db_name, d.db_user, d.db_password, d.port, \
                                d.is_superuser, d.access_mode, d.allowed_ips, d.status, d.container_id, \
                                d.data_dir, d.linked_project_id, p.name, d.domain, d.created_at, d.updated_at, \
-                               d.started_at, d.node_id \
+                               d.started_at, d.node_id, n.public_ip, n.is_local \
                         FROM databases d \
-                        LEFT JOIN projects p ON p.id = d.linked_project_id";
+                        LEFT JOIN projects p ON p.id = d.linked_project_id \
+                        LEFT JOIN nodes n ON n.id = COALESCE(d.node_id, (SELECT id FROM nodes WHERE is_local ORDER BY id LIMIT 1))";
 
         let rows = if let Some(id) = filter_id {
             sqlx::query(&format!("{} WHERE d.id = $1 LIMIT 1", base_sql))
@@ -527,9 +595,11 @@ impl Databases {
         let engine = Engine::parse(input.engine.as_deref().unwrap_or(""))?;
         let (db_name, db_user, db_password) = validate_credentials(engine, &input.db_name, &input.db_user, &input.db_password)?;
         let (db_name, db_user, db_password) = (db_name.as_str(), db_user.as_str(), db_password.as_str());
-        let access_mode = input.access_mode.unwrap_or_else(|| "local".to_string());
-        let allowed_ips = input.allowed_ips.unwrap_or_default().trim().to_string();
-        let domain = input.domain.unwrap_or_default().trim().to_string();
+        let security::DatabaseAccess { mode: access_mode, allowed_ips, domain } = security::DatabaseAccess::parse(
+            input.access_mode.as_deref().unwrap_or(""),
+            input.allowed_ips.as_deref().unwrap_or(""),
+            input.domain.as_deref().unwrap_or(""),
+        )?;
         let is_superuser = input.is_superuser.unwrap_or(false);
 
         // Nodes with a port range hand out their lowest open free port; others use the
@@ -677,7 +747,12 @@ impl Databases {
         Self::sync_firewall_rules(db_rec.port, &db_rec.access_mode, &db_rec.allowed_ips).await;
 
         // Quick check: if the server is already running and accepting TCP connections, update status immediately!
-        let own_pid = read_pg_pid(&db_dir.join("data")).filter(|p| is_process_alive(*p));
+        let mut own_pid = read_pg_pid(&db_dir.join("data")).filter(|p| is_process_alive(*p));
+        if own_pid.is_some() && encryption::is_open(&db_rec.access_mode) && !encryption::is_running_encrypted(&db_dir) {
+            // Started by a version that didn't encrypt connections from outside.
+            stop_engine(&db_rec.engine, &db_dir, db_rec.port).await;
+            own_pid = None;
+        }
         if own_pid.is_some() && tokio::net::TcpStream::connect(format!("127.0.0.1:{}", db_rec.port)).await.is_ok() {
             let pid = own_pid.unwrap_or_else(std::process::id);
             let started_ts = db_rec
@@ -729,12 +804,14 @@ impl Databases {
     /// After the panel starts: starts this server's databases that should be running but aren't,
     /// such as after a reboot. Returns how many statuses may have changed.
     pub async fn resume_after_restart(&self, local_node_ids: &[i64]) -> usize {
+        encryption::reopen_doors(&self.base_dir).await;
         let list = self.query_databases(None, false).await.unwrap_or_default();
         let mine = list.into_iter().filter(|d| d.status == "running" && d.node_id.is_none_or(|n| local_node_ids.contains(&n)));
         // Several at once, so a large one that recovers slowly doesn't keep the others offline.
         let results = futures_util::stream::iter(mine).map(|rec| async move {
             let db_dir = PathBuf::from(&rec.data_dir);
-            if engine_pid(&rec.engine, &db_dir, rec.port).await.is_some() {
+            let unencrypted = encryption::is_open(&rec.access_mode) && !encryption::is_running_encrypted(&db_dir);
+            if !unencrypted && engine_pid(&rec.engine, &db_dir, rec.port).await.is_some() {
                 return false;
             }
             // Starting without data would create an empty database in its place, for example while
@@ -810,6 +887,9 @@ impl Databases {
             let status = serde_json::json!({ "id": rec.id, "port": rec.port, "engine": rec.engine });
             match self.call_remote(&cluster, nid, "db.status", status, 20).await {
                 Ok(res) if res["running"].as_bool() == Some(false) => {}
+                // It started before connections from outside were encrypted. A server too old to do
+                // that is left alone: it would only lose the database.
+                Ok(res) if encryption::is_open(&rec.access_mode) && res["encrypted"].as_bool() == Some(false) => {}
                 _ => return,
             }
             match self.bring_back(rec.id).await {
@@ -1003,6 +1083,67 @@ impl Databases {
         Ok(())
     }
 
+    /// Changes who can reach a database, and its domain. A new domain alone needs no restart; new
+    /// access rules are applied with one, which also ends connections that are no longer allowed.
+    /// If the database doesn't start with the new rules, it goes back to the old ones.
+    /// Returns whether it was restarted.
+    pub async fn set_access(&self, id: i64, access: &security::DatabaseAccess) -> Result<bool, String> {
+        let _hold = self.hold_if_free(id).ok_or("The database is busy with something else. Try again in a moment.")?;
+        let rec = self.get(id).await?.ok_or_else(|| "Database not found".to_string())?;
+        if rec.access_mode == access.mode && rec.allowed_ips == access.allowed_ips {
+            self.save_access(id, access).await?;
+            return Ok(false);
+        }
+        let was_running = rec.status == "running";
+        if was_running {
+            self.stop(id).await?;
+        }
+        let old = security::DatabaseAccess { mode: rec.access_mode.clone(), allowed_ips: rec.allowed_ips.clone(), domain: rec.domain.clone() };
+        let changed = match self.replace_access_rules(&rec, &rec.allowed_ips, access).await {
+            Ok(()) if was_running => self.start(id).await,
+            other => other,
+        };
+        if let Err(e) = changed {
+            let _ = self.save_access(id, &old).await;
+            let back = match self.replace_access_rules(&rec, &access.allowed_ips, &old).await {
+                Ok(()) if was_running => self.start(id).await,
+                other => other,
+            };
+            return Err(match back {
+                Ok(()) => format!("The access was not changed: {e}"),
+                Err(again) => format!("The access was not changed: {e}. The database is stopped and did not start again: {again}"),
+            });
+        }
+        Ok(was_running)
+    }
+
+    /// Takes away the firewall rules of a stopped database, saves the new access and, on this
+    /// server, adds the new rules. Another server adds them when it starts the database.
+    async fn replace_access_rules(&self, rec: &ManagedDatabase, old_ips: &str, access: &security::DatabaseAccess) -> Result<(), String> {
+        if let Some((cluster, nid)) = self.remote_node(rec.node_id).await {
+            let params = serde_json::json!({ "id": rec.id, "port": rec.port, "allowedIps": old_ips, "removeFirewall": true, "engine": rec.engine });
+            self.call_remote(&cluster, nid, "db.stop", params, 60).await?;
+            return self.save_access(rec.id, access).await;
+        }
+        Self::remove_firewall_rules(rec.port, old_ips).await;
+        self.save_access(rec.id, access).await?;
+        Self::sync_firewall_rules(rec.port, &access.mode, &access.allowed_ips).await;
+        Ok(())
+    }
+
+    async fn save_access(&self, id: i64, access: &security::DatabaseAccess) -> Result<(), String> {
+        sqlx::query("UPDATE databases SET access_mode = $1, allowed_ips = $2, domain = $3, updated_at = $4 WHERE id = $5")
+            .bind(&access.mode)
+            .bind(&access.allowed_ips)
+            .bind(&access.domain)
+            .bind(now())
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub async fn delete(&self, id: i64) -> Result<(), String> {
         let _hold = self.hold(id);
         let db_rec = self.get(id).await?.ok_or_else(|| "Database not found".to_string())?;
@@ -1079,6 +1220,7 @@ impl Databases {
             db_dir: db_dir.to_path_buf(),
             cpu: limits.cpu,
             memory_mb: limits.memory_mb,
+            tls: self.certificate_for(id, access_mode).await,
         };
         let logs = self.logs.clone();
         start_engine(&spec, &move |level, msg| {
@@ -1167,11 +1309,15 @@ pub struct EngineSpec {
     pub db_dir: PathBuf,
     pub cpu: i32,
     pub memory_mb: i32,
+    /// For a database others can reach. Older panels don't send it, and it then doesn't start.
+    #[serde(default)]
+    pub tls: Option<encryption::Certificate>,
 }
 
 /// Starts the database of any engine: creates its data on first start, applies its access rules and
 /// launches the server. `log` receives (level, message). Returns the container id (`pid-N`).
 pub async fn start_engine(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Send + Sync)) -> Result<String, String> {
+    encryption::check(spec)?;
     match Engine::from_db(&spec.engine) {
         Engine::Postgres => start_postgres_engine(spec, log).await,
         other => engines::start_other(other, spec, log).await,
@@ -1263,7 +1409,7 @@ async fn start_postgres_engine(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Se
     log("info", &format!("[DB #{}] Spawning isolated PostgreSQL engine process on port {}...", id, port));
     let data_str = to_clean_path_str(&data_dir);
     let log_str = to_clean_path_str(&log_file);
-    // Pin the port in postgresql.conf (passing '-o "-p N"' is mangled by Windows argument quoting)
+    // Pin the port in postgresql.conf
     {
         let conf_path = data_dir.join("postgresql.conf");
         if let Ok(existing) = tokio::fs::read_to_string(&conf_path).await {
@@ -1290,6 +1436,12 @@ async fn start_postgres_engine(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Se
     }
 
     crate::databases::security::ensure_tcp_only_pg_conf(&data_dir).await;
+    let certificate = encryption::prepare(spec)?;
+    let conf_path = data_dir.join("postgresql.conf");
+    let conf = tokio::fs::read_to_string(&conf_path).await.map_err(|e| format!("Could not read postgresql.conf: {e}"))?;
+    tokio::fs::write(&conf_path, encryption::pg_conf(&conf, certificate.as_ref()))
+        .await
+        .map_err(|e| format!("Could not write postgresql.conf: {e}"))?;
     ensure_pg_permissions(db_dir, Some(&data_dir));
     rotate_pg_log(&log_file).await;
     let mut start_cmd = make_isolated_pg_command(
@@ -1324,20 +1476,6 @@ async fn start_postgres_engine(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Se
     }
 
     let _ = tokio::time::timeout(tokio::time::Duration::from_secs(5), async {
-        // Windows: pg_ctl and the server it starts run in a job with the database's limits.
-        #[cfg(windows)]
-        {
-            if limits.cpu > 0 || limits.memory_mb > 0 {
-                if let Ok(mut child) = start_cmd.spawn() {
-                    if let Some(handle) = child.raw_handle() {
-                        if let Err(e) = crate::runtime::limits::apply_to_process(handle, limits.cpu, limits.memory_mb) {
-                            warn!("[DB #{}] Resource limits not applied: {}. The database runs without limits.", id, e);
-                        }
-                    }
-                    return child.wait().await;
-                }
-            }
-        }
         start_cmd.status().await
     })
     .await;
@@ -1361,6 +1499,9 @@ async fn start_postgres_engine(spec: &EngineSpec, log: &(dyn Fn(&str, &str) + Se
             return Err(format!("{} Log: {}", reason, tail));
         }
     };
+    if certificate.is_some() {
+        encryption::mark_running(db_dir);
+    }
     log("info", &format!("[DB #{}] PostgreSQL engine running (PID: {}) on port {}. Ready for connections.", id, pid, port));
 
     // 4. Ensure custom database exists and is owned by db_user (only for newly initialized clusters)

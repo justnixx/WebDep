@@ -5,6 +5,7 @@
 
 import { escapeHtml, getSelectedProject } from './state.js';
 import { api } from './api.js';
+import { icon } from './icons.js';
 
 function statusBadge(dep) {
   if (!dep.installed) return '<span class="badge badge-warning">Not installed</span>';
@@ -18,41 +19,33 @@ function groupHtml(g) {
     <td><code>${escapeHtml(d.wanted)}</code></td>
     <td>${statusBadge(d)}</td>
   </tr>`).join('');
-  return `<div style="margin-bottom: 18px;">
-    <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px;">
-      <strong>${escapeHtml(g.file)}</strong>
-      <span class="acct-muted">${g.packages.length} ${g.packages.length === 1 ? 'package' : 'packages'}${missing ? `, ${missing} not installed` : ''}</span>
-    </div>
-    ${g.note ? `<p class="acct-muted">${escapeHtml(g.note)}</p>` : ''}
+  const tool = g.file.endsWith('.json') ? ['nodejs', '#5fbf4a'] : ['python', '#5b9bff'];
+  return `<section class="card">
+    <div class="card-header deps-head"><span class="tone-icon" style="--tone:${tool[1]}">${icon(tool[0], { size: 21 })}</span>
+      <div><h2 class="card-heading">${escapeHtml(g.file)}</h2><p>${g.packages.length} ${g.packages.length === 1 ? 'package' : 'packages'}</p></div>
+      <span class="badge ${missing ? 'badge-warning' : 'badge-success'}">${missing ? `${missing} not installed` : 'All installed'}</span></div>
+    ${g.note ? `<p class="page-note deps-note">${escapeHtml(g.note)}</p>` : ''}
     ${g.packages.length ? `<div class="table-responsive"><table class="table">
       <colgroup><col style="width: 40%"><col style="width: 35%"><col style="width: 25%"></colgroup>
       <thead><tr><th>Package</th><th>Requested</th><th>Installed</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>` : '<p class="acct-muted">No packages listed.</p>'}
-  </div>`;
+      <tbody>${rows}</tbody></table></div>` : '<p class="page-note deps-note">No packages listed.</p>'}
+  </section>`;
 }
 
 export async function loadAppDependencies(project) {
   const body = document.getElementById('app-deps-body');
-  const badge = document.getElementById('app-deps-badge');
   if (!body || !project) return;
   body.dataset.projectId = String(project.id);
-  body.innerHTML = '<p class="acct-muted">Reading installed packages</p>';
-  if (badge) badge.textContent = '';
+  body.innerHTML = '<p class="card pad page-note">Reading installed packages</p>';
   try {
     const report = await api(`/api/projects/${project.id}/dependencies`, { noCache: true });
     if (body.dataset.projectId !== String(project.id)) return; // another app was opened meanwhile
     const groups = report.groups || [];
-    const total = groups.reduce((n, g) => n + g.packages.length, 0);
-    const missing = groups.reduce((n, g) => n + g.packages.filter((d) => !d.installed).length, 0);
-    if (badge) {
-      badge.textContent = groups.length ? (missing ? `${missing} of ${total} missing` : `${total} installed`) : '';
-      badge.className = `badge ${missing ? 'badge-warning' : 'badge-neutral'}`;
-    }
     body.innerHTML = groups.length
       ? groups.map(groupHtml).join('')
-      : '<p class="acct-muted">No package.json or requirements.txt in this app\'s folder.</p>';
+      : `<div class="card empty-state"><span class="tone-icon tone-icon-lg" style="--tone:#9aa3b2">${icon('package', { size: 28 })}</span><h3>No packages found</h3><p>This app has no package.json or requirements.txt. ${project.project_kind === 'service' ? 'When you add one, its packages are listed here.' : 'When you add one and deploy, its packages are listed here.'}</p></div>`;
   } catch (err) {
-    body.innerHTML = `<p class="acct-muted">${escapeHtml(err.message)}</p>`;
+    body.innerHTML = `<p class="card pad page-note">${escapeHtml(err.message)}</p>`;
   }
 }
 

@@ -60,7 +60,6 @@ pub const APP_SUBDIRS: &[&str] = &["db", "storage", "tmp", "home", "cache"];
 
 /// Keeps the container folder and its `run/` with the panel. Versions 3.6.18 to 3.6.20 gave them
 /// to the app user, so anything in `run/` that is not the panel's own is removed.
-#[cfg(unix)]
 fn keep_panel_dirs(root_dir: &Path, run_dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: geteuid/getegid have no preconditions.
@@ -111,7 +110,6 @@ pub fn ensure_container_in_data_dir(data_dir: &Path, p: &Project, port: u16) -> 
         let _ = std::fs::create_dir_all(root_dir.join(sub));
     }
     let _ = std::fs::create_dir_all(&run_dir);
-    #[cfg(unix)]
     if let Err(e) = keep_panel_dirs(&root_dir, &run_dir) {
         tracing::warn!("Could not take back the panel's folders in {}: {e}", root_dir.display());
     }
@@ -146,14 +144,10 @@ fn clear_readonly_recursive(path: &Path) {
         let mut perms = meta.permissions();
         if perms.readonly() {
             // On Unix `set_readonly(false)` grants write to group and others too; only restore the owner's.
-            #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 perms.set_mode(perms.mode() | 0o200);
             }
-            // Windows has no group/other bits: this only clears the file's read-only attribute.
-            #[cfg(not(unix))]
-            perms.set_readonly(false); // NOSONAR
             let _ = std::fs::set_permissions(path, perms);
         }
         if meta.is_dir() {
@@ -171,37 +165,8 @@ fn force_remove_dir_all(dir: &Path) -> Result<bool, String> {
         return Ok(false);
     };
     if meta.file_type().is_symlink() {
-        #[cfg(windows)]
-        {
-            if std::fs::remove_dir(dir).is_ok() || std::fs::remove_file(dir).is_ok() {
-                return Ok(true);
-            }
-        }
-        #[cfg(unix)]
-        {
-            if std::fs::remove_file(dir).is_ok() {
-                return Ok(true);
-            }
-        }
-    }
-
-    #[cfg(windows)]
-    {
-        for link_name in ["current", "app"] {
-            let link = dir.join(link_name);
-            let cur_str = link.to_string_lossy().trim_start_matches(r"\\?\").to_string();
-            let _ = std::process::Command::new("cmd")
-                .args(["/C", "rmdir", &cur_str])
-                .output();
-            if let Ok(lmeta) = std::fs::symlink_metadata(&link) {
-                if lmeta.is_dir() {
-                    let data_link = link.join("data");
-                    let d_str = data_link.to_string_lossy().trim_start_matches(r"\\?\").to_string();
-                    let _ = std::process::Command::new("cmd")
-                        .args(["/C", "rmdir", &d_str])
-                        .output();
-                }
-            }
+        if std::fs::remove_file(dir).is_ok() {
+            return Ok(true);
         }
     }
 
@@ -339,33 +304,12 @@ pub fn link_work_dir_to_db_dir(work_dir: &Path, target_db_dir: &Path) {
     if let Ok(meta) = std::fs::symlink_metadata(&data_subdir) {
         if meta.is_dir() && !meta.file_type().is_symlink() {
             copy_dir_files_if_missing(&data_subdir, target_db_dir);
-            #[cfg(windows)]
-            {
-                let link_str = data_subdir.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").to_string();
-                let _ = std::process::Command::new("cmd")
-                    .args(["/C", "rmdir", &link_str])
-                    .output();
-            }
             let _ = std::fs::remove_dir_all(&data_subdir);
         }
     }
 
     if !data_subdir.exists() && std::fs::symlink_metadata(&data_subdir).is_err() {
-        #[cfg(windows)]
-        {
-            let link_str = data_subdir.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").to_string();
-            let target_str = target_db_dir.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").to_string();
-            let out = std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J", &link_str, &target_str])
-                .output();
-            if out.map(|o| !o.status.success()).unwrap_or(true) {
-                let _ = std::os::windows::fs::symlink_dir(target_db_dir, &data_subdir);
-            }
-        }
-        #[cfg(unix)]
-        {
-            let _ = std::os::unix::fs::symlink(target_db_dir, &data_subdir);
-        }
+        let _ = std::os::unix::fs::symlink(target_db_dir, &data_subdir);
     }
 }
 
@@ -559,7 +503,7 @@ impl Runtime {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

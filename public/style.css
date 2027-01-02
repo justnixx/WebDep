@@ -2,9 +2,9 @@
  * WebDep Platform Master Stylesheet (Modular Cascade)
  */
 
+@import './css/fonts.css';
 @import './css/variables.css';
 @import './css/themes.css';
-@import './css/layout.css';
 @import './css/components.css';
 @import './css/pipelines.css';
 @import './css/modals.css';
@@ -17,4 +17,7 @@
 @import './css/responsive.css';
 @import './css/refresh.css';
 @import './css/accounts.css';
-@import './css/brand.css';
+@import './css/look.css';
+@import './css/shell.css';
+@import './css/home.css';
+@import './css/app_pages.css';

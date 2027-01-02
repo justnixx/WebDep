@@ -28,7 +28,7 @@ const SELECT_NODE_COLUMNS: &str = "
     n.public_ip, n.mesh_ip, n.wg_pubkey, n.wg_endpoint, n.node_version,
     n.capabilities_json, n.metrics_json, n.last_seen_at, n.created_at, n.updated_at,
     (SELECT COUNT(*) FROM projects p WHERE p.node_id = n.id) AS project_count,
-    (SELECT COUNT(*) FROM databases d WHERE d.node_id = n.id) AS database_count,
+    (SELECT COUNT(*) FROM databases d WHERE d.node_id = n.id OR (n.is_local AND d.node_id IS NULL)) AS database_count,
     n.display_name,
     (SELECT COUNT(*) FROM projects p WHERE p.node_id = n.id
         AND (p.project_type = 'game' OR p.project_type LIKE 'game:%')) AS game_count
@@ -1114,7 +1114,7 @@ impl ClusterManager {
                 return Err((
                     StatusCode::CONFLICT,
                     format!(
-                        "Web-Node #{node_id} runs an older WebDep that doesn't support '{op}'. Update it with Update Fleet in Admin Panel > Nodes, then try again."
+                        "Web-Node #{node_id} runs an older WebDep that doesn't support '{op}'. Update it in Admin > Servers, then try again."
                     ),
                 ));
             }
@@ -1485,24 +1485,26 @@ impl ClusterManager {
             .await;
     }
 
-    pub async fn sync_remote_caddy(&self, projects: &Projects, node_id: i64) {
+    /// Sends a server the configs of its sites and reloads its Caddy. The error says why that failed.
+    pub async fn sync_remote_caddy(&self, projects: &Projects, node_id: i64) -> Result<(), String> {
         let Ok(Some(target_node_id)) = self.should_proxy_to_node(Some(node_id)).await else {
-            return;
+            return Ok(());
         };
         if !self.is_node_connected(target_node_id).await {
-            return;
+            return Err("The server of this app is not connected".to_string());
         }
         let node_projects = projects.list_for_node(target_node_id).await.unwrap_or_default();
-        let _ = self
-            .call_node(
-                target_node_id,
-                "caddy.apply",
-                serde_json::json!({
-                    "projects": node_projects,
-                }),
-                Duration::from_secs(15),
-            )
-            .await;
+        self.call_node(
+            target_node_id,
+            "caddy.apply",
+            serde_json::json!({
+                "projects": node_projects,
+            }),
+            Duration::from_secs(15),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|(_, e)| e)
     }
 
     pub fn data_dir(&self) -> &std::path::Path {
@@ -1608,27 +1610,21 @@ impl ClusterManager {
         Ok(true)
     }
 
+    /// Where an app that moves is sent: only through the WireGuard network (or to this server
+    /// itself), never to a public address. Empty when the server has no address in it.
     pub fn build_p2p_target_urls(node: &ClusterNode, port_override: Option<u16>) -> Vec<String> {
         let port = port_override
             .filter(|&p| p > 0)
             .or(node.capabilities.p2p_port)
             .unwrap_or(4601);
         let mut urls = Vec::new();
-        let mesh = node.mesh_ip.trim();
-        let pub_ip = node.public_ip.trim();
-        if !pub_ip.is_empty() && (pub_ip == "127.0.0.1" || pub_ip == "::1") {
-            urls.push(format!("http://{pub_ip}:{port}"));
+        let (mesh, pub_ip) = (node.mesh_ip.trim(), node.public_ip.trim());
+        if pub_ip == "127.0.0.1" || pub_ip == "::1" {
+            urls.push(format!("http://{}:{port}", if pub_ip == "::1" { "[::1]" } else { pub_ip }));
         }
         if !mesh.is_empty() {
             urls.push(format!("http://{mesh}:{port}"));
         }
-        if !pub_ip.is_empty() && pub_ip != "127.0.0.1" && pub_ip != "::1" {
-            urls.push(format!("http://{pub_ip}:{port}"));
-        }
-        if urls.is_empty() {
-            urls.push(format!("http://127.0.0.1:{port}"));
-        }
-        urls.dedup();
         urls
     }
 }

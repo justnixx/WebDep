@@ -67,7 +67,7 @@ export async function refreshCurrentViewsAfterLifecycle() {
   renderLifecycleViewsNow();
   if (state.currentView === 'overview' && window.loadOverview) {
     await window.loadOverview();
-  } else if (state.currentView === 'deployments' && window.loadDeploymentsView) {
+  } else if (['deployments', 'history'].includes(state.currentView) && window.loadDeploymentsView) {
     await window.loadDeploymentsView();
   }
 }
@@ -184,11 +184,13 @@ export async function toggleMaintenanceMode(projectId) {
 }
 
 export async function restartProject(projectId) {
-  setActionButtonsLoading(projectId, 'restart');
   state.pendingLifecycleProjects?.add(projectId);
 
   const proj = state.projects.find((x) => x.id === projectId);
-  if (proj) applyProjectLifecycleState(proj, 'starting');
+  if (proj) applyProjectLifecycleState(proj, 'restarting');
+  // The page shows it at once, also before the first refresh.
+  renderLifecycleViewsNow();
+  setActionButtonsLoading(projectId, 'restart');
 
   try {
     const res = await api(`/api/projects/${projectId}/restart`, { method: 'POST', timeoutMs: 900000 });
@@ -209,5 +211,4 @@ window.startProject = startProject;
 window.stopProject = stopProject;
 window.toggleMaintenanceMode = toggleMaintenanceMode;
 window.restartProject = restartProject;
-window.refreshCurrentViewsAfterLifecycle = refreshCurrentViewsAfterLifecycle;
 

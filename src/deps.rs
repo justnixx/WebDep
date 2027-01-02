@@ -49,23 +49,9 @@ pub fn python_user_base(dir: &Path) -> Option<PathBuf> {
     Some(abs.join(PY_PACKAGES_DIR))
 }
 
-/// The scripts folder pip writes for a user base (`bin` on Unix, `Scripts` on Windows; on
-/// Windows pip adds a `PythonXY` level, so both spots are listed).
-pub fn python_user_bin_dirs(base: &Path) -> Vec<PathBuf> {
-    if cfg!(windows) {
-        let mut dirs = vec![base.join("Scripts")];
-        if let Ok(entries) = std::fs::read_dir(base) {
-            dirs.extend(entries.flatten().map(|e| e.path().join("Scripts")).filter(|p| p.is_dir()));
-        }
-        dirs
-    } else {
-        vec![base.join("bin")]
-    }
-}
-
-/// `PATH` with the user base's scripts folders in front of `current`.
+/// `PATH` with the user base's scripts folder in front of `current`.
 pub fn path_with_user_bin(base: &Path, current: &std::ffi::OsStr) -> std::ffi::OsString {
-    let mut parts = python_user_bin_dirs(base);
+    let mut parts = vec![base.join("bin")];
     parts.extend(std::env::split_paths(current));
     std::env::join_paths(parts).unwrap_or_else(|_| current.to_os_string())
 }
@@ -148,9 +134,6 @@ async fn pip_group(dir: &Path, manifest: &str) -> DependencyGroup {
 /// Installed Python packages (normalized name -> version), using the app's virtualenv when it has one.
 async fn pip_list(dir: &Path) -> Result<HashMap<String, String>, String> {
     let venv_python = [".venv", "venv"].iter().find_map(|v| {
-        #[cfg(windows)]
-        let py = dir.join(v).join("Scripts").join("python.exe");
-        #[cfg(not(windows))]
         let py = dir.join(v).join("bin").join("python");
         py.exists().then_some(py)
     });

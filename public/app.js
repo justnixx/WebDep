@@ -9,7 +9,6 @@ import './js/touch_labels.js';
 import { state, WEBSITE_WORKSPACE_TABS } from './js/state.js';
 import {
   animateModalClose,
-  animateMobileDrawer,
   initGlobalMotionInteractions,
 } from './js/motion_ui.js';
 import { syncThemeFromServer } from './js/themes.js';
@@ -17,12 +16,12 @@ import { initAuth } from './js/auth.js';
 
 // Domain Views & Subsystems
 import { loadOverview } from './js/overview.js';
-import { loadProjects, renderProjectsList, openAddWebsiteModal } from './js/websites.js';
+import { loadProjects, renderProjectsList } from './js/websites.js';
 import { renderServicesList, renderGamesList } from './js/services.js';
-import { navigateTo, renderCurrentView, renderWebsiteWorkspaceHeader } from './js/workspace.js';
+import { navigateTo, renderWebsiteWorkspaceHeader } from './js/workspace.js';
 import { loadDatabases, renderDatabasesList } from './js/databases.js';
 import { loadDeploymentsView, loadReleasesView, loadBackupsView, loadRollbacksView } from './js/deployments.js';
-import { loadMonitorView } from './js/settings.js';
+import { loadAppHealth, renderServerHealth } from './js/health.js';
 
 // Explorer & Logs Subsystems (Initialize listeners & exports)
 import './js/files.js';
@@ -32,9 +31,15 @@ import './js/modules.js';
 import './js/uptime.js';
 import './js/app_limits.js';
 import { startLimitAlerts } from './js/limit_alerts.js';
-import './js/sidebar.js';
+import './js/tones.js';
+import './js/steps.js';
+import './js/nav.js';
+import './js/select_menu.js';
+import './js/panel_backups.js';
 import './js/table_cards.js';
 import './js/accounts.js';
+import './js/app_settings.js';
+import './js/admin_pages.js';
 import './js/git_connections.js';
 import { addPresetIcons } from './js/app_stack.js';
 
@@ -44,9 +49,12 @@ addPresetIcons();
 // Global Polling & Live Updates (Low Resource & Page Visibility Aware)
 // ============================================================================
 let pollInFlight = false;
+const CARD_LISTS = new Set(['projects', 'services', 'games', 'databases']);
 
 async function pollTick() {
   if (pollInFlight || document.hidden || state.filesOpenPath) return;
+  // Not before sign-in, nor during the first sign-in steps.
+  if (!document.body.classList.contains('auth-verified')) return;
   pollInFlight = true;
   try {
     if (state.currentView === 'overview') {
@@ -54,12 +62,15 @@ async function pollTick() {
       return;
     }
 
-    // Keep sidebar badges (databases, projects, services & nodes) up-to-date on non-overview tabs
+    // Keep the menu's counts (databases, projects, services & nodes) up-to-date on non-overview tabs
     await Promise.all([
       loadProjects().catch(() => {}),
       loadDatabases().catch(() => {}),
       window.loadNodes ? window.loadNodes().catch(() => {}) : Promise.resolve()
     ]);
+
+    // The cards show CPU, memory and disk from the overview.
+    if (CARD_LISTS.has(state.currentView)) await loadOverview();
 
     if (state.currentView === 'nodes') {
       if (window.loadNodesView) await window.loadNodesView();
@@ -73,12 +84,15 @@ async function pollTick() {
       renderGamesList();
     } else if (state.currentView === 'projects') {
       renderProjectsList();
-    } else if (state.currentView === 'deployments') {
+    } else if (state.currentView === 'deployments' || state.currentView === 'history') {
       renderWebsiteWorkspaceHeader();
       await loadDeploymentsView();
     } else if (state.currentView === 'monitor') {
       renderWebsiteWorkspaceHeader();
-      await loadMonitorView();
+      await loadAppHealth();
+    } else if (state.currentView === 'server-health') {
+      await loadOverview();
+      renderServerHealth();
     } else if (state.currentView === 'releases') {
       renderWebsiteWorkspaceHeader();
       await loadReleasesView();
@@ -120,14 +134,7 @@ window.addEventListener('beforeunload', () => {
 });
 
 
-// Global project selector binding
-document.getElementById('global-project-select')?.addEventListener('change', (e) => {
-  const val = e.target.value;
-  state.selectedProjectId = val ? Number(val) : null;
-  renderCurrentView();
-});
-
-// Sidebar navigation items
+// Top menu and the tiles of the Admin page
 document.querySelectorAll('.nav-item').forEach((item) => {
   item.addEventListener('click', () => {
     const view = item.getAttribute('data-view');
@@ -135,23 +142,6 @@ document.querySelectorAll('.nav-item').forEach((item) => {
   });
 });
 
-document.getElementById('overview-refresh-btn')?.addEventListener('click', loadOverview);
-document.getElementById('add-website-btn')?.addEventListener('click', openAddWebsiteModal);
-
-
-// Mobile navigation drawer toggle
-const mobileToggle = document.getElementById('mobile-sidebar-toggle');
-const sidebarEl = document.querySelector('.sidebar');
-const backdropEl = document.getElementById('sidebar-backdrop');
-if (mobileToggle && sidebarEl && backdropEl) {
-  mobileToggle.addEventListener('click', () => {
-    const nextOpen = !sidebarEl.classList.contains('mobile-open');
-    animateMobileDrawer(sidebarEl, backdropEl, nextOpen);
-  });
-  backdropEl.addEventListener('click', () => {
-    animateMobileDrawer(sidebarEl, backdropEl, false);
-  });
-}
 
 
 document.querySelectorAll('[data-close-modal]').forEach((btn) => {

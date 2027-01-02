@@ -37,6 +37,22 @@ pub(crate) async fn get_app_logs_handler(
 }
 
 
+#[derive(Deserialize)]
+pub(crate) struct PanelLogsQuery {
+    #[serde(default)]
+    after: i64,
+}
+
+/// The panel's own log: the lines after `after`, oldest first.
+pub(crate) async fn panel_logs_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<PanelLogsQuery>,
+) -> Result<Json<Vec<crate::panel_log::Line>>, (StatusCode, String)> {
+    verify_power(&state, &headers, "system_manage", None).await?;
+    Ok(Json(crate::panel_log::after(q.after)))
+}
+
 // ---------------------------------------------------------------------------
 // Real-Time SSE Log Streaming & Log History
 // ---------------------------------------------------------------------------
