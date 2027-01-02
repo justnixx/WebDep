@@ -130,7 +130,7 @@ async function loadRollbacksView() {
 async function rollbackToRelease(projectId, releaseId) {
   const ok = await showConfirmDialog({
     title: `Instant Rollback to Release #${releaseId}`,
-    message: `Are you sure you want to rollback to Release #${releaseId}?\n\nWebDep will atomically switch the active release junction, preserve your environment variables, and restart the website.`,
+    message: `Are you sure you want to rollback to Release #${releaseId}?\n\nWebDep will atomically switch the active release, preserve your environment variables, and restart the website.`,
     confirmText: `Rollback to #${releaseId}`,
     danger: true,
   });

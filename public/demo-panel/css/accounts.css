@@ -193,8 +193,6 @@
 
 /* Resource limit fields */
 .limits-slot { margin-top: 4px; }
-.limits-fields { border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); padding: 8px 12px; margin-bottom: 12px; }
-.limits-fields summary { cursor: pointer; font-size: 13px; font-weight: 500; }
 .limits-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
 .limits-grid .form-group { margin-bottom: 0; }
 .limits-disk { display: flex; gap: 6px; }

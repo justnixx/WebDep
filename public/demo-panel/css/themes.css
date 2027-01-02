@@ -689,6 +689,10 @@ html[data-theme="soft-linen"] {
 }
 
 /* Ensure light themes apply clean color-scheme across native inputs/scrollbars */
+html:is([data-theme="daylight-crisp"], [data-theme="paper-espresso"], [data-theme="soft-linen"]) {
+  --full-restart: #8a6d00;
+  --full-maintenance: #b84a00;
+}
 html[data-theme="daylight-crisp"],
 html[data-theme="daylight-crisp"] input,
 html[data-theme="daylight-crisp"] textarea,

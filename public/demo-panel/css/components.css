@@ -122,6 +122,7 @@
   font-variant-numeric: tabular-nums;
 }
 .badge-success { background: var(--success-bg); color: var(--success-light); border: 1px solid var(--success-border); }
+.badge-restarting { background: var(--restart-bg); color: var(--restart); border: 1px solid color-mix(in srgb, var(--restart) 36%, transparent); }
 .badge-warning { background: var(--warning-bg); color: var(--warning-light); border: 1px solid var(--warning-border); }
 .badge-danger { background: var(--danger-bg); color: var(--danger-light); border: 1px solid var(--danger-border); }
 .badge-neutral { background: var(--ink-2); color: var(--text-muted); border: 1px solid var(--border-subtle); }

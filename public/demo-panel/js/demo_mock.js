@@ -893,7 +893,7 @@
     on('POST', `/api/projects/:id/${action}`, async ({ id }) => {
       const p = findProject(id);
       if (p.repo_url !== 'local' && !p.deployed_sha) fail(400, `'${p.name}' has not been deployed yet. Deploy it first.`);
-      await wait(700);
+      await wait(action === 'restart' ? 2200 : 700);
       setAppState(p, action === 'stop' ? 'stopped' : 'running');
       audit(`project.${action}`, { project: p, detail: { start: 'Started', restart: 'Restarted', stop: 'Stopped' }[action] });
       return { ok: true, pid: p.app_pid };
@@ -986,7 +986,7 @@
   for (const action of ['start', 'restart', 'stop']) {
     on('POST', `/api/databases/:id/${action}`, async ({ id }) => {
       const d = findDatabase(id);
-      await wait(700);
+      await wait(action === 'restart' ? 2200 : 700);
       const running = action !== 'stop';
       Object.assign(d, { status: running ? 'running' : 'stopped', pid: running ? newPid() : null, startedAt: running ? Date.now() : null, updatedAt: Date.now() });
       audit(`database.${action}`, { database: d, detail: { start: 'Started', restart: 'Restarted', stop: 'Stopped' }[action] });
@@ -1220,8 +1220,21 @@
   on('POST', '/api/system/restart', notInDemo('Restarting the panel'));
   on('GET', '/api/system/postgres', () => ({ managed: true, version: 17, targets: [], blockedTarget: null, lastResult: null, oldCopies: [] }));
   on('POST', '/api/system/postgres/upgrade', notInDemo('Moving the panel database'));
-  on('GET', '/api/system/backups', () => ({ backups: panelBackups }));
-  on('POST', '/api/system/backups', async () => { await wait(900); const b = panelBackup('manual', Date.now()); panelBackups.unshift(b); return b; });
+  const keepManual = () => Number(settings.db_manual_backup_keep ?? 20);
+  on('GET', '/api/system/backups', () => ({ backups: panelBackups, keepDaily: Number(settings.db_backup_keep ?? 7), keepManual: keepManual() }));
+  on('POST', '/api/system/backups', async () => {
+    await wait(900);
+    const b = panelBackup('manual', Date.now());
+    panelBackups.unshift(b);
+    for (const old of panelBackups.filter((x) => x.kind === 'manual').slice(keepManual())) panelBackups.splice(panelBackups.indexOf(old), 1);
+    return b;
+  });
+  on('DELETE', '/api/system/backups/:name', ({ name }) => {
+    const i = panelBackups.findIndex((b) => b.name === decodeURIComponent(name));
+    if (i < 0) fail(404, 'Backup not found');
+    panelBackups.splice(i, 1);
+    return ok();
+  });
 
   const PUBLIC = /^\/api\/(theme|auth\/(login|logout|register|registration|reset|2fa\/verify-login|passkeys\/login))/;
   const reply = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });

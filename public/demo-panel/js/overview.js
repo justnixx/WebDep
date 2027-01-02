@@ -505,12 +505,13 @@ function renderResourceBreakdown(resources) {
   setHtmlIfChanged(box, filtered.map((r) => {
     const live = r.status === 'running';
     const pausing = r.status === 'maintenance';
+    const restarting = r.status === 'restarting';
     const info = getWorkloadIconInfo(r);
     const pId = r.projectId ?? r.project_id;
     const p = (pId != null && projById.get(pId)) || {};
     const dbId = r.databaseId ?? r.database_id;
     const pid = r.pid || p.app_pid || p.status?.pid;
-    const status = live ? 'Running' : pausing ? 'Maintenance' : 'Stopped';
+    const status = restarting ? 'Restarting' : live ? 'Running' : pausing ? 'Maintenance' : 'Stopped';
     const about = [
       r.kind === 'panel' ? 'The panel itself' : '',
       r.domain ? `<a href="http://${escapeHtml(r.domain)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(r.domain)}</a>` : '',
@@ -526,7 +527,7 @@ function renderResourceBreakdown(resources) {
       <div class="usage-row" id="res-row-${escapeHtml(String(r.id))}" style="--tone:${(r.kind === 'database' ? dbTones[dbId] : tones[pId]) || 'var(--accent)'}" onclick="${open}">
         <span class="usage-mark" role="img" aria-label="${escapeHtml(info.typeName)}" title="${escapeHtml(info.typeName)}">${info.isGame ? gameMarkHtml(info.game, 30) : icon(info.name, { size: 30 })}</span>
         <div class="usage-name">
-          <button type="button" onclick="event.stopPropagation();${open}"><span class="status-dot ${live ? 'online' : pausing ? 'maintenance' : 'offline'}" role="img" aria-label="${status}" title="${status}"></span>${escapeHtml(r.name)}</button>
+          <button type="button" onclick="event.stopPropagation();${open}"><span class="status-dot ${restarting ? 'restarting' : live ? 'online' : pausing ? 'maintenance' : 'offline'}" role="img" aria-label="${status}" title="${status}"></span>${escapeHtml(r.name)}</button>
           <p>${about}</p>
         </div>
         <p class="usage-port">${r.port ? `<span>Port ${r.port}</span>` : ''}${pid ? `<span>PID ${pid}</span>` : ''}</p>

@@ -184,11 +184,13 @@ export async function toggleMaintenanceMode(projectId) {
 }
 
 export async function restartProject(projectId) {
-  setActionButtonsLoading(projectId, 'restart');
   state.pendingLifecycleProjects?.add(projectId);
 
   const proj = state.projects.find((x) => x.id === projectId);
-  if (proj) applyProjectLifecycleState(proj, 'starting');
+  if (proj) applyProjectLifecycleState(proj, 'restarting');
+  // The page shows it at once, also before the first refresh.
+  renderLifecycleViewsNow();
+  setActionButtonsLoading(projectId, 'restart');
 
   try {
     const res = await api(`/api/projects/${projectId}/restart`, { method: 'POST', timeoutMs: 900000 });

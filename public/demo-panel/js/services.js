@@ -7,7 +7,7 @@ import { icon } from './icons.js';
 import { appStack } from './app_stack.js';
 import { accessFact, appCard, cardButton, emptyCard, fact, usageNumbers } from './app_cards.js';
 import { cardTones } from './tones.js';
-import { state, escapeHtml, formatRelativeTime, setHtmlIfChanged, matchesNodeFilter, getAppNodeLabel, isGameServer } from './state.js';
+import { state, escapeHtml, formatRelativeTime, setHtmlIfChanged, matchesNodeFilter, getAppNodeLabel, isGameServer, isRestarting } from './state.js';
 import { gameForType, gameMarkHtml } from './games.js';
 import { loadProjects } from './websites.js';
 import { openWebsiteWorkspace } from './workspace.js';
@@ -161,7 +161,7 @@ function renderServiceCards(list) {
 
   const filtered = services.filter((s) => {
     if (!matchesNodeFilter(s)) return false;
-    const isOnline = s.app_status === 'running' || s.status?.running;
+    const isOnline = s.app_status === 'running' || s.status?.running || isRestarting(s);
     if (filter === 'running' && !isOnline) return false;
     if (filter === 'stopped' && isOnline) return false;
     if (!q) return true;
@@ -193,7 +193,8 @@ function renderServiceCards(list) {
   const tones = cardTones(state.projects);
   setHtmlIfChanged(container, filtered.map((p) => {
     const resItem = resByProjId.get(p.id);
-    const isOnline = p.app_status === 'running' || p.status?.running;
+    const restarting = isRestarting(p);
+    const isOnline = !restarting && (p.app_status === 'running' || p.status?.running);
     const isBuilding = p.deployStatus?.status === 'in_progress' || p.deployStatus?.status === 'building';
     const isGame = isGameServer(p);
     const game = isGame ? gameForType(p.project_type) : null;
@@ -215,8 +216,8 @@ function renderServiceCards(list) {
       lead: domains.length
         ? `${icon('globe', { size: 15 })}<a href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(domains[0])}</a>${domains.length > 1 ? `<small>and ${domains.length - 1} more</small>` : ''}`
         : `${icon('server', { size: 15 })}<span>Port ${p.port || '–'}</span>`,
-      dot: isBuilding ? 'building' : isOnline ? 'online' : 'offline',
-      status: isBuilding ? 'Building' : isOnline ? 'Online' : 'Stopped',
+      dot: restarting ? 'restarting' : isBuilding ? 'building' : isOnline ? 'online' : 'offline',
+      status: restarting ? 'Restarting' : isBuilding ? 'Building' : isOnline ? 'Online' : 'Stopped',
       facts: [
         manual
           ? fact('folder', sha ? `Uploaded files · ${shortSha(sha)}` : 'Uploaded files', 'Files are uploaded in the Files tab')
@@ -224,14 +225,16 @@ function renderServiceCards(list) {
         domains.length && p.port ? fact('', `Port ${p.port}`) : '',
         accessFact(p.access_mode, p.allowed_ips),
       ],
-      foot: isOnline ? (p.app_started_at ? `Started ${formatRelativeTime(p.app_started_at)}` : 'Running') : 'Not running',
+      foot: isOnline ? (p.app_started_at ? `Started ${formatRelativeTime(p.app_started_at)}` : 'Running') : restarting ? 'Restarting' : 'Not running',
       numbers: usageNumbers(resItem, isOnline, disk),
       actions: [
         hasPower('logs', scope) && cardButton('terminal', isGame ? 'Console' : 'Logs', `openWebsiteWorkspace(${p.id}, 'logs')`),
         hasAnyPower(['files', 'files_write'], scope) && cardButton('folder', 'Files', `openWebsiteWorkspace(${p.id}, 'files')`),
         hasAnyPower(['access_manage'], scope) && cardButton('user', 'Access', `openWebsiteWorkspace(${p.id}, 'access')`),
         hasPower('services_manage', scope) && cardButton('settings', 'Settings', `openWebsiteWorkspace(${p.id}, 'app-settings')`),
-        hasPower('process', scope) && (isOnline
+        hasPower('process', scope) && (restarting
+          ? cardButton('busy', 'Restarting', '', { off: true })
+          : isOnline
           ? cardButton('stop', 'Stop', `stopProject(${p.id})`, { tone: 'stop' })
           : cardButton('start', 'Start', `startProject(${p.id})`, { tone: 'start' })),
       ].filter(Boolean).join(''),

@@ -95,6 +95,9 @@ html {
   --full-success: var(--success);
   --full-warning: var(--warning);
   --full-danger: var(--danger);
+  /* Yellow: an app that restarts. Orange: maintenance. Darker where the page is light. */
+  --full-restart: #f5d142;
+  --full-maintenance: #f5893d;
   --full-info: var(--info);
   --full-grey: var(--text-muted);
   --keep: calc(45% + 55% * var(--colour));
@@ -112,6 +115,10 @@ body {
   --warning-light: var(--warning);
   --warning-bg: color-mix(in srgb, var(--full-warning) calc(5% + 8% * var(--colour)), transparent);
   --warning-border: color-mix(in srgb, var(--full-warning) calc(14% + 20% * var(--colour)), transparent);
+  --restart: color-mix(in oklab, var(--full-restart) var(--keep), var(--full-grey));
+  --restart-bg: color-mix(in srgb, var(--full-restart) 14%, transparent);
+  --maintenance: color-mix(in oklab, var(--full-maintenance) var(--keep), var(--full-grey));
+  --maintenance-bg: color-mix(in srgb, var(--full-maintenance) 15%, transparent);
   /* Errors stay a little stronger than the rest: they have to be noticed. */
   --danger: color-mix(in oklab, var(--full-danger) calc(62% + 38% * var(--colour)), var(--full-grey));
   --danger-light: var(--danger);

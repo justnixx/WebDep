@@ -20,6 +20,7 @@ import {
   closeModal,
   showPromptDialog,
   isProjectOnline,
+  isRestarting,
   isProjectMaintenance,
   syncOverviewResourceStatus,
   WEBSITE_WORKSPACE_TABS,
@@ -125,7 +126,7 @@ function renderProjectsList() {
   const filtered = websites.filter((p) => {
     if (!matchesNodeFilter(p)) return false;
     const resItem = resByProjId.get(p.id);
-    const isOnline = isProjectOnline(p, resItem);
+    const isOnline = isProjectOnline(p, resItem) || isRestarting(p);
     if (state.projectStatusFilter === 'running' && !isOnline) return false;
     if (state.projectStatusFilter === 'stopped' && isOnline) return false;
     return p.name.toLowerCase().includes(search) ||
@@ -151,6 +152,7 @@ function renderProjectsList() {
     const resItem = resByProjId.get(p.id);
     const isOnline = isProjectOnline(p, resItem);
     const isMaintenance = isProjectMaintenance(p, resItem);
+    const restarting = isRestarting(p);
     const scope = { projectId: p.id };
     const sha = p.deployed_sha || p.deployedSha;
     const manual = !p.repo_url || p.repo_url === 'local';
@@ -170,8 +172,8 @@ function renderProjectsList() {
       lead: domains.length
         ? `${icon('globe', { size: 15 })}<a href="https://${escapeHtml(domains[0])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(domains[0])}</a>${domains.length > 1 ? `<small>and ${domains.length - 1} more</small>` : ''}`
         : `${icon('globe', { size: 15 })}<small>No domain yet</small>`,
-      dot: isOnline ? 'online' : isMaintenance ? 'maintenance' : 'offline',
-      status: isOnline ? 'Online' : isMaintenance ? 'Maintenance' : 'Stopped',
+      dot: restarting ? 'restarting' : isOnline ? 'online' : isMaintenance ? 'maintenance' : 'offline',
+      status: restarting ? 'Restarting' : isOnline ? 'Online' : isMaintenance ? 'Maintenance' : 'Stopped',
       facts: [
         manual
           ? fact('folder', 'Uploaded files', 'Files are uploaded in the Files tab')
@@ -179,14 +181,16 @@ function renderProjectsList() {
         p.port ? fact('', `Port ${p.port}`) : '',
         accessFact(p.access_mode, p.allowed_ips),
       ],
-      foot: isOnline ? (p.app_started_at ? `Started ${formatRelativeTime(p.app_started_at)}` : 'Running') : 'Not running',
+      foot: isOnline ? (p.app_started_at ? `Started ${formatRelativeTime(p.app_started_at)}` : 'Running') : restarting ? 'Restarting' : 'Not running',
       numbers: usageNumbers(resItem, isOnline, disk),
       actions: [
         hasPower('logs', scope) && cardButton('terminal', 'Logs', `openWebsiteWorkspace(${p.id}, 'logs')`),
         hasAnyPower(['files', 'files_write'], scope) && cardButton('folder', 'Files', `openWebsiteWorkspace(${p.id}, 'files')`),
         hasAnyPower(['access_manage'], scope) && cardButton('user', 'Access', `openWebsiteWorkspace(${p.id}, 'access')`),
         hasPower('projects_manage', scope) && cardButton('settings', 'Settings', `openWebsiteWorkspace(${p.id}, 'app-settings')`),
-        hasPower('process', scope) && (isOnline
+        hasPower('process', scope) && (restarting
+          ? cardButton('busy', 'Restarting', '', { off: true })
+          : isOnline
           ? cardButton('stop', 'Stop', `stopProject(${p.id})`, { tone: 'stop' })
           : cardButton('start', 'Start', `startProject(${p.id})`, { tone: 'start' })),
       ].filter(Boolean).join(''),

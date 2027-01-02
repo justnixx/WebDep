@@ -24,9 +24,8 @@ export function positiveInt(value) {
 
 function fieldsHtml(prefix, withBackups) {
   const id = (name) => `${prefix}-limit-${name}`;
-  return `<details class="limits-fields">
-    <summary>Resource limits <span class="acct-muted">(optional)</span></summary>
-    <p class="form-hint" style="margin:6px 0 10px">Leave a field empty, or 0, for no limit. Only admins can change these later.</p>
+  return `<div class="limits-fields">
+    <p class="form-hint">Limits are optional. Leave a field empty, or 0, for no limit. Only admins can change these later.</p>
     <div class="limits-grid">
       <div class="form-group">
         <label class="form-label" for="${id('cpu')}">CPU</label>
@@ -50,7 +49,7 @@ function fieldsHtml(prefix, withBackups) {
         <span class="form-hint">Most backups it can hold at a time.</span>
       </div>` : ''}
     </div>
-  </details>`;
+  </div>`;
 }
 
 const val = (id) => document.getElementById(id)?.value ?? '';

@@ -374,8 +374,11 @@ function invalidateClientCache(prefix = '') {
 }
 window.invalidateClientCache = invalidateClientCache;
 
+/** From the click on Restart until the server answers. Only this page knows it: the server never sends it. */
+const isRestarting = (app) => (app?.app_status ?? app?.status) === 'restarting';
+
 function isProjectOnline(p, resItem = null) {
-  if (!p) return false;
+  if (!p || isRestarting(p)) return false;
   if (p.app_status) {
     return p.app_status === 'running' || p.status?.running === true;
   }
@@ -1030,6 +1033,7 @@ export {
   hasCachedApi,
   invalidateClientCache,
   isProjectOnline,
+  isRestarting,
   isProjectMaintenance,
   isDatabaseRunning,
   syncOverviewResourceStatus,
