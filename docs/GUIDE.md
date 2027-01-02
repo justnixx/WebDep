@@ -165,7 +165,7 @@ WebDep reads `.env` from its working folder, or normal environment variables.
 | `DATABASE_URL` | built-in PostgreSQL on `5431` | External database for Web-Core (nodes never read it) |
 | `PG_BIN_DIR` | detected | Folder with the PostgreSQL tools to use for new databases. Existing data always runs on the version that created it |
 | `ADMIN_USERNAME` | `admin` | Main admin username |
-| `ADMIN_PASSWORD` | generated on first start | Main admin password |
+| `ADMIN_PASSWORD` | asked by the installer, else generated on first start | Main admin password |
 | `ADMIN_RESET_2FA` | `false` | Set `true` temporarily to reset the main admin's 2FA |
 | `SESSION_TTL_S` | `604800` | Longest session, in seconds (7 days) |
 | `SESSION_IDLE_TIMEOUT_S` | `1800` | Sign out after inactivity (`0` disables) |

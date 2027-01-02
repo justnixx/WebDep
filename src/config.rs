@@ -358,6 +358,18 @@ mod tests {
         assert_eq!(absolute_data_dir(&here.to_string_lossy()), here);
     }
 
+    /// `install.sh` writes the chosen password in single quotes and escapes nothing.
+    #[test]
+    fn a_password_written_by_the_installer_is_read_unchanged() {
+        let path = std::env::temp_dir().join(format!("webdep-installer-env-{}", std::process::id()));
+        for password in ["plain-Pass1", "it's $HOME `x` \\n \"q\"#=é'", "'quoted'", "a = b # c"] {
+            std::fs::write(&path, format!("ADMIN_USERNAME=nick.s\nADMIN_PASSWORD='{password}'\n")).unwrap();
+            let map = Config::parse_dotenv_file(&path);
+            assert_eq!(map["ADMIN_USERNAME"], "nick.s");
+            assert_eq!(map["ADMIN_PASSWORD"], password);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn test_bootstrap_password_strength() {

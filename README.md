@@ -34,17 +34,22 @@ One small Rust program. No Docker needed. Runs on Linux (x86_64, ARM64).
 On a Linux server, run:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- both
+curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash
 ```
+
+A menu opens. Press Enter for **Install Both**, then answer its questions:
+
+- **Panel address:** a domain such as `panel.yourdomain.com` gives the panel HTTPS. Point its DNS A record at the server first, with ports 80 and 443 open. Press Enter to use the server's IP.
+- **Admin username and password:** choose your own. Press Enter at the password to get a generated one, shown once at the end.
 
 Then:
 
-1. Open `http://YOUR_SERVER_IP:4600`.
-2. Sign in with the admin password from `/opt/webdep/.env`.
-3. Click your round logo at the top right to open **My Account**. Change the password and turn on two-factor sign-in there.
+1. Open the address the installer shows at the end.
+2. Sign in with the username and password you chose.
+3. Click your round logo at the top right to open **My Account** and turn on two-factor sign-in there.
 
 > [!TIP]
-> The first sign-in is over plain HTTP. To keep it private, open an SSH tunnel from your computer, `ssh -N -L 4600:127.0.0.1:4600 root@YOUR_SERVER_IP`, and use `http://localhost:4600`. Add a domain with HTTPS afterwards.
+> Without a domain, the first sign-in is over plain HTTP. To keep it private, open an SSH tunnel from your computer, `ssh -N -L 4600:127.0.0.1:4600 root@YOUR_SERVER_IP`, and use `http://localhost:4600`. Add a domain with HTTPS afterwards.
 
 The installer also sets up [Caddy](https://caddyserver.com), which serves your domains with HTTPS. If another web server already uses port 80 or 443, it skips Caddy and tells you.
 
@@ -53,19 +58,21 @@ The installer also sets up [Caddy](https://caddyserver.com), which serves your d
 
 <br>
 
+The same command also updates WebDep, shows its status and uninstalls it.
+
+**Without the menu**, for scripts:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- both --domain panel.yourdomain.com
+```
+
+`--domain` is optional. The username is `admin` and the password is generated. Until the first sign-in you can read it with `sudo grep ^ADMIN_ /opt/webdep/.env`; after that the file only keeps its hash.
+
 **Dashboard only** (the server hosts no apps):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash -s -- core
 ```
-
-**Interactive menu** (install, update, status, uninstall):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/justnixx/WebDep/main/install.sh | sudo bash
-```
-
-**Panel domain:** the menu asks for it when you install. Point the domain's DNS A record at the server and ports 80 and 443 open; the panel is then at `https://<your-domain>`. Without the menu, add `--domain panel.yourdomain.com`.
 
 **From a checkout:**
 
@@ -311,7 +318,7 @@ WebDep reads `.env` from its folder.
 | `PORT` | `4600` | Panel port |
 | `HOST` | `0.0.0.0` | Address the panel listens on |
 | `DATA_DIR` | `./data` | Where everything is stored |
-| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / generated | Main admin sign-in |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | asked by the installer | Main admin sign-in |
 | `ADMIN_RESET_2FA` | `false` | Set `true` once to reset the main admin's two-factor sign-in |
 | `SESSION_TTL_S` | `604800` | Longest session, in seconds |
 | `SESSION_IDLE_TIMEOUT_S` | `1800` | Sign out after inactivity (`0` turns it off) |
