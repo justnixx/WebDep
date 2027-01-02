@@ -13,8 +13,8 @@ use crate::databases::security::{
 
 pub const DEFAULT_CONTROL_PG_PORT: u16 = 5431;
 
-/// A migration's text with `\r\n` turned into `\n`. sqlx checksums the exact text, so a Windows
-/// checkout that rewrites line endings would otherwise give a different checksum than the Linux build
+/// A migration's text with `\r\n` turned into `\n`. sqlx checksums the exact text, so a
+/// checkout that rewrites line endings would otherwise give a different checksum than the build
 /// that applied the migration ("migration N was previously applied but has been modified").
 fn lf(sql: &'static str) -> std::borrow::Cow<'static, str> {
     if sql.contains('\r') {

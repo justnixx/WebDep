@@ -291,6 +291,10 @@ pub(crate) async fn update_user_handler(
     let mut revoke_reason: Option<&str> = None;
 
     if let Some(pwd) = payload.password.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        // Whoever sets a password can sign in with it, so it must not open more than they have.
+        if !actor.is_admin && !actor.grants.covers(&target.grants) {
+            return Err(forbidden("This user has access you don't have, so only an admin can set their password."));
+        }
         validate_password(pwd)?;
         let hashed = hash_password(pwd).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
         sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")

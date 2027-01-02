@@ -150,6 +150,14 @@ impl Grants {
         scoped_has_any(&self.databases, database_id, powers)
     }
 
+    /// True when `other` gives nothing that these grants don't give too, app by app.
+    pub fn covers(&self, other: &Grants) -> bool {
+        let within = |held: Option<HashSet<String>>, wanted: &HashSet<String>| {
+            held.is_some_and(|held| held.contains(ALL_POWERS) || wanted.is_subset(&held))
+        };
+        other.rows().into_iter().all(|(scope, id, wanted)| within(self.powers_on(scope, id), wanted))
+    }
+
     fn rows(&self) -> Vec<(&'static str, Option<i64>, &HashSet<String>)> {
         let mut rows = Vec::new();
         if !self.panel.is_empty() {

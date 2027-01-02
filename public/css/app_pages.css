@@ -39,6 +39,8 @@
 .card-btn:hover:not(:disabled) { background: var(--ink-4); color: var(--text-main); }
 .card-btn.is-start { color: var(--success); }
 .card-btn.is-stop:hover:not(:disabled) { background: var(--danger-bg); color: var(--danger); }
+.card-btn.is-restart:hover:not(:disabled), .card-btn.is-restart[aria-label="Restarting"] { background: var(--restart-bg); color: var(--restart); }
+.card-btn.is-maintenance:hover:not(:disabled) { background: var(--maintenance-bg); color: var(--maintenance); }
 .card-btn:disabled { opacity: 0.6; cursor: progress; }
 
 /* ---------- Header of an open app ---------- */
@@ -57,7 +59,7 @@
 .ws-actions .card-btn svg { width: 19px; height: 19px; }
 .card-btn.is-main { background: var(--text-main); color: var(--bg-canvas); }
 .card-btn.is-main:hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 86%, var(--bg-canvas)); color: var(--bg-canvas); }
-.card-btn.is-on { background: var(--warning-bg); color: var(--warning); }
+.card-btn.is-on { background: var(--maintenance-bg); color: var(--maintenance); }
 .card-btn.is-delete:hover:not(:disabled) { background: var(--danger-bg); color: var(--danger); }
 
 .ws-tabs-bar { display: flex; gap: 2px; margin-top: 14px; border-bottom: 1px solid var(--border-subtle); overflow-x: auto; scrollbar-width: none; }

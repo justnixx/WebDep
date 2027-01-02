@@ -28,6 +28,7 @@ import {
   getSelectedDatabase,
   isGameServer,
   isProjectOnline,
+  isRestarting,
   isProjectMaintenance,
   isDatabaseRunning,
 } from './state.js';
@@ -252,12 +253,13 @@ function renderDatabaseWorkspaceHeader(banner) {
   banner.style.display = 'block';
   const resItem = (state.overview?.resources || []).find((x) => (x.databaseId === d.id || x.database_id === d.id));
   const isRunning = isDatabaseRunning(d, resItem);
+  const restarting = isRestarting(d);
   const isStarting = d.status === 'starting';
   const isStopping = d.status === 'stopping';
   const isError = d.status === 'error';
 
   const dot = document.getElementById('ws-status-dot');
-  if (dot) dot.className = `status-dot ${isRunning ? 'online' : (isStarting || isStopping) ? 'maintenance' : 'offline'}`;
+  if (dot) dot.className = `status-dot ${restarting ? 'restarting' : isRunning ? 'online' : (isStarting || isStopping) ? 'maintenance' : 'offline'}`;
 
   const title = document.getElementById('ws-project-title');
   if (title) title.textContent = d.name;
@@ -274,7 +276,10 @@ function renderDatabaseWorkspaceHeader(banner) {
 
   const badge = document.getElementById('ws-status-badge');
   if (badge) {
-    if (isRunning) {
+    if (restarting) {
+      badge.className = 'badge badge-restarting';
+      badge.textContent = 'Restarting';
+    } else if (isRunning) {
       badge.className = 'badge badge-success';
       badge.textContent = 'Online';
     } else if (isStarting) {
@@ -302,12 +307,12 @@ function renderDatabaseWorkspaceHeader(banner) {
       d.nodeId && getAppNodeLabel(d.nodeId) ? `<span>${escapeHtml(getAppNodeLabel(d.nodeId))}</span>` : '',
     ]);
     const scope = databaseScope(d);
-    const busy = isStarting || isStopping;
+    const busy = restarting || isStarting || isStopping;
     const control = window.hasAnyPower(['databases', 'databases_manage'], scope);
     document.getElementById('ws-project-actions').innerHTML = [
       window.hasAnyPower(['databases_manage', 'env'], scope) && cardButton('key', 'Show login', `showDatabaseDetails(${d.id})`, { tone: 'main' }),
-      control && (isRunning || busy) && cardButton('restart', 'Restart', `restartDatabase(${d.id})`, { off: busy }),
-      control && cardButton(busy ? 'busy' : isRunning ? 'stop' : 'start', busy ? (isStarting ? 'Starting' : 'Stopping') : isRunning ? 'Stop' : 'Start', `toggleDatabaseState(${d.id})`, { id: `ws-btn-db-toggle-${d.id}`, off: busy, tone: isRunning ? 'stop' : 'start' }),
+      control && (isRunning || busy) && cardButton(restarting ? 'busy' : 'restart', restarting ? 'Restarting' : 'Restart', `restartDatabase(${d.id})`, { off: busy, tone: 'restart' }),
+      control && !restarting && cardButton(busy ? 'busy' : isRunning ? 'stop' : 'start', busy ? (isStarting ? 'Starting' : 'Stopping') : isRunning ? 'Stop' : 'Start', `toggleDatabaseState(${d.id})`, { id: `ws-btn-db-toggle-${d.id}`, off: busy, tone: isRunning ? 'stop' : 'start' }),
       window.hasPower('app_delete', scope) && cardButton('trash', 'Delete', `deleteDatabase(${d.id}, ${jsArg(d.name)})`, { tone: 'delete' }),
     ].filter(Boolean).join('');
   }
@@ -367,10 +372,11 @@ function renderWebsiteWorkspaceHeader() {
   const resItem = (state.overview?.resources || []).find((x) => (x.projectId === p.id || x.project_id === p.id));
   const isOnline = isProjectOnline(p, resItem);
   const isMaintenance = isProjectMaintenance(p, resItem);
+  const restarting = isRestarting(p);
   const isService = p.project_kind === 'service';
 
   const dot = document.getElementById('ws-status-dot');
-  if (dot) dot.className = `status-dot ${isOnline ? 'online' : isMaintenance ? 'maintenance' : 'offline'}`;
+  if (dot) dot.className = `status-dot ${restarting ? 'restarting' : isOnline ? 'online' : isMaintenance ? 'maintenance' : 'offline'}`;
 
   const title = document.getElementById('ws-project-title');
   if (title) title.textContent = p.name;
@@ -395,7 +401,10 @@ function renderWebsiteWorkspaceHeader() {
 
   const badge = document.getElementById('ws-status-badge');
   if (badge) {
-    if (isOnline) {
+    if (restarting) {
+      badge.className = 'badge badge-restarting';
+      badge.textContent = 'Restarting';
+    } else if (isOnline) {
       badge.className = 'badge badge-success';
       badge.textContent = 'Online';
     } else if (isMaintenance) {
@@ -425,11 +434,11 @@ function renderWebsiteWorkspaceHeader() {
     const canProcess = hasPower('process');
     document.getElementById('ws-project-actions').innerHTML = [
       canDeploy && cardButton('rocket', localSource ? 'Deploy the files uploaded in the Files tab' : 'Deploy the latest commit', `deployProject(${p.id})`, { tone: 'main' }),
-      canProcess && isOnline && cardButton('restart', 'Restart', `restartProject(${p.id})`),
-      canProcess && (isOnline || isMaintenance
+      canProcess && (isOnline || restarting) && cardButton(restarting ? 'busy' : 'restart', restarting ? 'Restarting' : 'Restart', `restartProject(${p.id})`, { off: restarting, tone: 'restart' }),
+      canProcess && !restarting && (isOnline || isMaintenance
         ? cardButton('stop', 'Stop', `stopProject(${p.id})`, { tone: 'stop' })
         : cardButton('start', neverDeployed ? 'Deploy this website once before starting it' : 'Start', `startProject(${p.id})`, { off: neverDeployed, tone: 'start' })),
-      canProcess && !isService && cardButton('wrench', isMaintenance ? 'End maintenance: visitors see the maintenance page now' : 'Show visitors a maintenance page', `toggleMaintenanceMode(${p.id})`, { tone: isMaintenance ? 'on' : '' }),
+      canProcess && !isService && cardButton('wrench', isMaintenance ? 'End maintenance: visitors see the maintenance page now' : 'Show visitors a maintenance page', `toggleMaintenanceMode(${p.id})`, { off: restarting, tone: isMaintenance ? 'maintenance is-on' : 'maintenance' }),
       hasPower('app_delete') && cardButton('trash', 'Delete', `deleteProject(${p.id})`, { tone: 'delete' }),
     ].filter(Boolean).join('');
   }

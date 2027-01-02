@@ -2,6 +2,9 @@
  * Dropdowns in the panel's own look. The browser draws the list of a <select> itself and ignores
  * the theme, so the list is drawn here instead. The <select> stays the real field: it keeps its
  * value and sends the same events, and no other code has to know about this.
+ *
+ * A text field can have the same list as suggestions, see `setSuggestions`. Anything else can still
+ * be typed there: a click shows all of them, typing leaves the ones that match.
  */
 
 let menu = null;
@@ -11,14 +14,44 @@ let typed = '';
 let typedAt = 0;
 
 const usable = (el) => el instanceof HTMLSelectElement && !el.multiple && !el.disabled;
-const options = () => [...field.options].filter((o) => !o.hidden);
+const suggestions = new WeakMap();
+const suggests = (el) => el instanceof HTMLInputElement && !el.disabled && !el.readOnly && Boolean(suggestions.get(el)?.length);
+/** What was typed since the suggestions opened; empty shows all of them. */
+let filter = '';
+
+function options() {
+  if (field instanceof HTMLSelectElement) return [...field.options].filter((o) => !o.hidden);
+  const now = field.value.trim();
+  return suggestions.get(field)
+    .filter((name) => name.toLowerCase().includes(filter))
+    .map((name) => ({ value: name, textContent: name, selected: name === now, disabled: false }));
+}
+
+/** Gives a text field a list to pick from. An empty list makes it a plain field again. */
+export function setSuggestions(input, names) {
+  if (field === input) close();
+  suggestions.set(input, names);
+  input.classList.toggle('has-suggestions', names.length > 0);
+  input.autocomplete = 'off';
+  if (names.length) {
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'false');
+  } else {
+    for (const name of ['role', 'aria-autocomplete', 'aria-expanded']) input.removeAttribute(name);
+  }
+}
 
 function close() {
   if (!menu) return;
   menu.remove();
-  field.removeAttribute('aria-expanded');
+  if (suggests(field)) field.setAttribute('aria-expanded', 'false');
+  else field.removeAttribute('aria-expanded');
+  field.removeAttribute('aria-controls');
+  field.removeAttribute('aria-activedescendant');
   menu = null;
   field = null;
+  filter = '';
 }
 
 function mark(index, scroll = true) {
@@ -26,6 +59,7 @@ function mark(index, scroll = true) {
   if (!rows[index] || rows[index].disabled) return;
   active = index;
   rows.forEach((row, i) => row.classList.toggle('is-active', i === index));
+  if (suggests(field)) field.setAttribute('aria-activedescendant', rows[index].id);
   if (scroll) rows[index].scrollIntoView({ block: 'nearest' });
 }
 
@@ -43,7 +77,8 @@ function choose(index) {
 /** Below the field, or above it when there is more room. Long lists scroll inside. */
 function place() {
   const box = field.getBoundingClientRect();
-  const below = window.innerHeight - box.bottom - 14;
+  // Without the part a phone's keyboard covers.
+  const below = (window.visualViewport?.height ?? window.innerHeight) - box.bottom - 14;
   const above = box.top - 14;
   menu.style.minWidth = `${Math.max(box.width, 150)}px`;
   menu.style.maxWidth = `${Math.max(box.width, Math.min(420, window.innerWidth - 20))}px`;
@@ -53,17 +88,25 @@ function place() {
   menu.style.top = `${up ? box.top - menu.offsetHeight - 6 : box.bottom + 6}px`;
 }
 
-function open(el) {
+function open(el, typedText = '') {
   close();
   field = el;
+  filter = typedText.trim().toLowerCase();
+  active = -1;
+  if (suggests(el) && !options().length) {
+    field = null;
+    return;
+  }
   field.focus({ preventScroll: true });
   field.setAttribute('aria-expanded', 'true');
   menu = document.createElement('div');
   menu.className = 'select-menu';
+  menu.id = 'select-menu';
   menu.setAttribute('role', 'listbox');
-  menu.append(...options().map((option) => {
+  menu.append(...options().map((option, i) => {
     const row = document.createElement('button');
     row.type = 'button';
+    row.id = `select-menu-${i}`;
     row.tabIndex = -1;
     row.disabled = option.disabled;
     row.setAttribute('role', 'option');
@@ -73,8 +116,21 @@ function open(el) {
   }));
   document.body.append(menu);
   place();
-  mark(Math.max(0, options().findIndex((o) => o.selected)));
+  const selected = options().findIndex((o) => o.selected);
+  if (!suggests(el)) {
+    mark(Math.max(0, selected));
+    return;
+  }
+  el.setAttribute('aria-controls', menu.id);
+  // Nothing is marked while typing, so Enter never replaces what was typed.
+  if (!filter) mark(selected);
 }
+
+document.addEventListener('click', (e) => { if (suggests(e.target) && field !== e.target) open(e.target); });
+document.addEventListener('input', (e) => {
+  // Not for a value that was picked from the list or filled in by the page.
+  if (e.isTrusted && suggests(e.target)) open(e.target, e.target.value);
+});
 
 // Taking these events away keeps the browser from opening its own list.
 document.addEventListener('mousedown', (e) => {
@@ -82,6 +138,7 @@ document.addEventListener('mousedown', (e) => {
     e.preventDefault();
     return;
   }
+  if (field && field === e.target && suggests(field)) return;
   const el = e.target.closest?.('select');
   if (!usable(el) || e.button !== 0) {
     close();
@@ -122,6 +179,11 @@ document.addEventListener('mousemove', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLSelectElement) delete e.target.dataset.pointer;
   if (!menu) {
+    if (suggests(e.target) && e.key === 'ArrowDown') {
+      e.preventDefault();
+      open(e.target);
+      return;
+    }
     if (usable(e.target) && !e.ctrlKey && !e.metaKey && ['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
       e.preventDefault();
       e.stopPropagation();
@@ -133,6 +195,8 @@ document.addEventListener('keydown', (e) => {
     close();
     return;
   }
+  // In a text field the other keys go on writing, and Enter without a marked row is the form's.
+  if (suggests(field) && !(['Escape', 'ArrowDown', 'ArrowUp'].includes(e.key) || (e.key === 'Enter' && active >= 0))) return;
   // Escape closes only the list, not the window it is in.
   e.stopPropagation();
   const count = menu.children.length;
@@ -155,6 +219,14 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
 }, true);
 
-document.addEventListener('scroll', (e) => { if (menu && !menu.contains(e.target)) close(); }, true);
-window.addEventListener('resize', close);
+/** A phone's keyboard moves and resizes the page when a text field gets the focus: its list stays. */
+function moved() {
+  if (!menu) return;
+  if (suggests(field)) place();
+  else close();
+}
+document.addEventListener('scroll', (e) => { if (!menu?.contains(e.target)) moved(); }, true);
+window.addEventListener('resize', moved);
+window.visualViewport?.addEventListener('resize', moved);
+document.addEventListener('focusout', (e) => { if (menu && field === e.target && suggests(field)) close(); });
 window.addEventListener('blur', close);

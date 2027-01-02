@@ -15,10 +15,13 @@ use crate::db::DbPool;
 
 pub const AUDIT_RETENTION_SETTING: &str = "audit_retention_days";
 pub const BACKUP_KEEP_SETTING: &str = "db_backup_keep";
+/// How many backups made by hand are kept.
+pub const MANUAL_BACKUP_KEEP_SETTING: &str = "db_manual_backup_keep";
 pub const WEBHOOK_SETTING: &str = "notify_webhook_url";
 
 const DEFAULT_AUDIT_RETENTION_DAYS: i64 = 365;
 const DEFAULT_BACKUP_KEEP: usize = 7;
+const DEFAULT_MANUAL_BACKUP_KEEP: usize = 20;
 const DAY_MS: i64 = 86_400_000;
 
 async fn setting(db: &DbPool, key: &str) -> Option<String> {
@@ -42,6 +45,10 @@ pub fn validate_setting(key: &str, value: &str) -> Result<(), String> {
         BACKUP_KEEP_SETTING => match v.parse::<i64>() {
             Ok(n) if (0..=60).contains(&n) => Ok(()),
             _ => Err("Keep 0 to 60 daily backups (0 turns daily backups off).".into()),
+        },
+        MANUAL_BACKUP_KEEP_SETTING => match v.parse::<i64>() {
+            Ok(n) if (1..=60).contains(&n) => Ok(()),
+            _ => Err("Keep 1 to 60 backups made by hand.".into()),
         },
         WEBHOOK_SETTING if v.is_empty() || is_valid_webhook(v) => Ok(()),
         WEBHOOK_SETTING => Err("The webhook must be an http(s) URL.".into()),
@@ -178,12 +185,16 @@ pub fn prune_backups(data_dir: &Path, prefix: &str, keep: usize) {
     }
 }
 
+/// How many daily backups (0 turns them off) and backups made by hand are kept.
+pub async fn backups_to_keep(db: &DbPool) -> (usize, usize) {
+    let daily = setting(db, BACKUP_KEEP_SETTING).await.and_then(|v| v.parse().ok());
+    let manual = setting(db, MANUAL_BACKUP_KEEP_SETTING).await.and_then(|v| v.parse().ok());
+    (daily.unwrap_or(DEFAULT_BACKUP_KEEP), manual.unwrap_or(DEFAULT_MANUAL_BACKUP_KEEP))
+}
+
 /// Takes the daily backup when the newest one is a day old (or missing).
 pub async fn daily_backup_if_due(db: &DbPool, data_dir: &Path) {
-    let keep = setting(db, BACKUP_KEEP_SETTING)
-        .await
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DEFAULT_BACKUP_KEEP);
+    let (keep, _) = backups_to_keep(db).await;
     if keep == 0 || std::env::var("DATABASE_URL").is_ok_and(|v| !v.trim().is_empty()) {
         return;
     }
@@ -292,6 +303,9 @@ mod tests {
         assert!(validate_setting(AUDIT_RETENTION_SETTING, "90").is_ok());
         assert!(validate_setting(AUDIT_RETENTION_SETTING, "-1").is_err());
         assert!(validate_setting(BACKUP_KEEP_SETTING, "61").is_err());
+        assert!(validate_setting(BACKUP_KEEP_SETTING, "0").is_ok());
+        assert!(validate_setting(MANUAL_BACKUP_KEEP_SETTING, "5").is_ok());
+        assert!(validate_setting(MANUAL_BACKUP_KEEP_SETTING, "0").is_err());
         assert!(validate_setting(WEBHOOK_SETTING, "").is_ok());
         assert!(validate_setting(WEBHOOK_SETTING, "https://hooks.example.test/x").is_ok());
         assert!(validate_setting(WEBHOOK_SETTING, "-o /etc/passwd").is_err());

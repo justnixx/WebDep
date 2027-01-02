@@ -155,7 +155,7 @@ export function renderDatabasesList() {
 
   const filtered = list.filter((d) => {
     if (!matchesNodeFilter(d)) return false;
-    const isOnline = d.status === 'running';
+    const isOnline = d.status === 'running' || d.status === 'restarting';
     if (filter === 'running' && !isOnline) return false;
     if (filter === 'stopped' && isOnline) return false;
     if (!q) return true;
@@ -192,10 +192,10 @@ export function renderDatabasesList() {
   // the view itself fades in on navigation, and re-animating them looked like a second load.
   const hadCards = Boolean(container.querySelector('.project-card'));
   const tones = cardTones(list, 'database');
-  const STATUS = { running: ['online', 'Online'], starting: ['maintenance', 'Starting'], stopping: ['maintenance', 'Stopping'], error: ['offline', 'Error'] };
+  const STATUS = { running: ['online', 'Online'], starting: ['maintenance', 'Starting'], restarting: ['restarting', 'Restarting'], stopping: ['maintenance', 'Stopping'], error: ['offline', 'Error'] };
   setHtmlIfChanged(container, filtered.map((d) => {
     const isRunning = d.status === 'running';
-    const busy = d.status === 'starting' || d.status === 'stopping';
+    const busy = d.status === 'restarting' || d.status === 'starting' || d.status === 'stopping';
     const [dot, status] = STATUS[d.status] || ['offline', 'Stopped'];
     const engine = engineMeta(d);
     const resItem = resByDbId.get(d.id);
@@ -222,7 +222,7 @@ export function renderDatabasesList() {
         fact('', `Port ${d.port || engine.port}`),
         accessFact(d.accessMode || d.access_mode, d.allowedIps || d.allowed_ips),
       ],
-      foot: isRunning ? (startedAt ? `Started ${formatRelativeTime(startedAt)}` : 'Running') : 'Not running',
+      foot: isRunning ? (startedAt ? `Started ${formatRelativeTime(startedAt)}` : 'Running') : d.status === 'restarting' ? 'Restarting' : 'Not running',
       numbers: usageNumbers(resItem, isRunning, disk),
       actions: [
         hasAnyPower(['databases', 'databases_manage'], scope) && cardButton('terminal', 'Logs', `openDatabaseWorkspace(${d.id}, 'logs')`),
@@ -242,14 +242,15 @@ export function renderDatabasesList() {
 
 export function syncDatabaseCardState(id, status) {
   const isRunning = status === 'running';
-  const isStarting = status === 'starting';
+  const restarting = status === 'restarting';
+  const isStarting = status === 'starting' || restarting;
   const isStopping = status === 'stopping';
   const isError = status === 'error';
 
   const cardDot = document.getElementById(`db-card-status-dot-${id}`);
   if (cardDot) {
-    const label = isRunning ? 'Online' : isStarting ? 'Starting' : isStopping ? 'Stopping' : isError ? 'Error' : 'Stopped';
-    cardDot.className = `status-dot ${isRunning ? 'online' : (isStarting || isStopping) ? 'building' : 'offline'}`;
+    const label = isRunning ? 'Online' : restarting ? 'Restarting' : isStarting ? 'Starting' : isStopping ? 'Stopping' : isError ? 'Error' : 'Stopped';
+    cardDot.className = `status-dot ${isRunning ? 'online' : restarting ? 'restarting' : (isStarting || isStopping) ? 'building' : 'offline'}`;
     cardDot.title = label;
     cardDot.setAttribute('aria-label', label);
   }
@@ -259,7 +260,7 @@ export function syncDatabaseCardState(id, status) {
   if (toggleBtn) {
     toggleBtn.disabled = isStarting || isStopping;
     if (isStarting || isStopping) setButtonBusy(toggleBtn, '');
-    toggleBtn.title = isRunning ? 'Stop' : isStarting ? 'Starting' : isStopping ? 'Stopping' : 'Start';
+    toggleBtn.title = isRunning ? 'Stop' : restarting ? 'Restarting' : isStarting ? 'Starting' : isStopping ? 'Stopping' : 'Start';
   }
 
   if (state.selectedEntityKind === 'database' && Number(state.selectedDatabaseId) === Number(id)) {
@@ -375,9 +376,9 @@ export async function restartDatabase(id) {
   if (!currentDb) return;
 
   state.pendingLifecycleDatabases?.add(numId);
-  currentDb.status = 'starting';
-  syncOverviewResourceStatus('database', numId, 'starting');
-  syncDatabaseCardState(numId, 'starting');
+  currentDb.status = 'restarting';
+  syncOverviewResourceStatus('database', numId, 'restarting');
+  syncDatabaseCardState(numId, 'restarting');
   renderSingleDatabasePipeline(numId, 'spawning', 'running', 'Restarting engine');
 
   try {

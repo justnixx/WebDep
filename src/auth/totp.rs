@@ -264,7 +264,6 @@ pub fn sync_real_utc_offset() {
     use std::sync::atomic::Ordering;
     let real_opt = query_ntp_unix_secs("time.google.com")
         .or_else(|| query_ntp_unix_secs("time.cloudflare.com"))
-        .or_else(|| query_ntp_unix_secs("time.windows.com"))
         .or_else(|| query_http_date_unix_secs("1.1.1.1"))
         .or_else(|| query_http_date_unix_secs("www.google.com"));
 

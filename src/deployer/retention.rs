@@ -22,7 +22,7 @@ fn unlink_reparse_or_symlink(path: &Path) -> bool {
     true
 }
 
-/// Safely remove a pruned release directory without following any `data` junction/symlink
+/// Safely remove a pruned release directory without following any `data` symlink
 /// pointing into persistent container storage.
 pub(crate) fn safe_remove_release_dir(rel_dir: &Path) -> bool {
     if fs::symlink_metadata(rel_dir).is_err() {

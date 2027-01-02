@@ -68,7 +68,9 @@
 .status-dot.online { background: var(--success); }
 .status-dot.offline { background: var(--danger); }
 .status-dot.maintenance, .status-dot.building { background: var(--warning); }
-.status-dot.building { animation: dotBlink 1.2s ease-in-out infinite; }
+/* Restarting */
+.status-dot.restarting { background: var(--restart); }
+:is(.status-dot.building, .status-dot.restarting) { animation: dotBlink 1.2s ease-in-out infinite; }
 @keyframes dotBlink { 50% { opacity: 0.35; } }
 
 /* ---------- Phone bar and "More" ---------- */

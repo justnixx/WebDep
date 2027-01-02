@@ -43,7 +43,7 @@
   without one assign ports automatically.
 - **Daily backups**: the control database is backed up once a day to
   `data/backups/control-db/daily-<time>.dump` (seven kept by default). **Admin › Panel Backups**
-  lists and downloads them, and makes one at any time.
+  lists, downloads and deletes them, makes one at any time, and sets how many to keep.
 - **Audit history** is kept for 365 days by default (0 keeps everything). The Audit page loads
   200 entries at a time, filters by user or text on the server, and exports to CSV.
 - **Notifications**: set the `notify_webhook_url` setting (Discord, Slack, or anything that

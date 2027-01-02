@@ -1152,7 +1152,7 @@ pub fn pack_project_shift_to_zip(
                     continue;
                 }
                 let path = entry.path();
-                // Resolve top-level `current` symlink/junction so active release files + node_modules transfer cleanly
+                // Resolve top-level `current` symlink so active release files + node_modules transfer cleanly
                 if name_str == "current" && path.is_dir() {
                     let resolved_cur = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
                     writer.write_dir("current", 0o755, 0)?;

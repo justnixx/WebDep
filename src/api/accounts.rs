@@ -751,6 +751,83 @@ mod tests {
         }
     }
 
+    /// Setting a password is a way to sign in as that person.
+    #[tokio::test]
+    async fn a_password_is_only_set_for_someone_without_more_access() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        let (_, app) = call(&router, Method::POST, "/api/projects", admin_s, json!({"name": "Vault", "slug": "takeover-vault", "repo_url": ""})).await;
+        let app_id = app["project"]["id"].as_i64().or(app["id"].as_i64()).unwrap();
+        let mut ids = Vec::new();
+        for (name, panel, powers) in [("ed", vec!["users_edit"], vec!["logs"]), ("same", vec![], vec!["logs"]), ("more", vec![], vec!["logs", "env"]), ("panel", vec!["users_create"], vec![])] {
+            let grants = if powers.is_empty() { json!([]) } else { json!([{"scope": "project", "id": app_id, "powers": powers}]) };
+            let (st, u) = call(&router, Method::POST, "/api/users", admin_s, json!({
+                "username": format!("takeover-{name}"), "email": format!("takeover-{name}@x.io"), "password": "FirstPass123",
+                "mustChangePassword": false, "panelPowers": panel, "grants": grants})).await;
+            assert_eq!(st, StatusCode::OK, "{u}");
+            ids.push(u["id"].as_i64().unwrap());
+        }
+        let ed = state.auth.create_session(ids[0]).await.unwrap();
+        let ed_s = Some((ed.id.as_str(), ed.csrf_token.as_str()));
+        for (id, by, want) in [(ids[1], ed_s, StatusCode::OK), (ids[2], ed_s, StatusCode::FORBIDDEN), (ids[3], ed_s, StatusCode::FORBIDDEN), (ids[2], admin_s, StatusCode::OK)] {
+            let (st, body) = call(&router, Method::PUT, &format!("/api/users/{id}"), by, json!({"password": "SecondPass123"})).await;
+            assert_eq!(st, want, "{body}");
+        }
+        // Editing anything else is still fine.
+        let (st, _) = call(&router, Method::PUT, &format!("/api/users/{}", ids[2]), ed_s, json!({"displayName": "More"})).await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn panel_backups_are_deleted_by_admins_and_kept_by_number() {
+        let state = crate::api::common::tests_state_helper().await;
+        let router = crate::api::create_router(state.clone());
+        let admin = state.auth.create_session(1).await.unwrap();
+        let admin_s = Some((admin.id.as_str(), admin.csrf_token.as_str()));
+        let (_, u) = call(&router, Method::POST, "/api/users", admin_s,
+            json!({"username": "reader", "email": "reader@x.io", "password": "ReaderPass12", "mustChangePassword": false})).await;
+        let user = state.auth.create_session(u["id"].as_i64().unwrap()).await.unwrap();
+        let user_s = Some((user.id.as_str(), user.csrf_token.as_str()));
+
+        let dir = crate::maintenance::backup_dir(state.cluster.data_dir());
+        std::fs::create_dir_all(&dir).unwrap();
+        // Names of its own: other tests may use the same folder.
+        let (gone, kept) = (dir.join("manual-4102444800.dump"), dir.join("manual-4102444801.dump"));
+        let foreign = dir.join("notes-4102444800.txt");
+        for file in [&gone, &kept, &foreign] {
+            std::fs::write(file, "x").unwrap();
+        }
+
+        let url = "/api/system/backups/manual-4102444800.dump";
+        let (st, _) = call(&router, Method::DELETE, url, user_s, json!({})).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert!(gone.exists());
+        let (st, _) = call(&router, Method::DELETE, url, admin_s, json!({})).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(!gone.exists() && kept.exists(), "only the chosen one");
+        let (st, _) = call(&router, Method::DELETE, url, admin_s, json!({})).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        for name in ["notes-4102444800.txt", "..%2Fmanual-4102444801.dump"] {
+            let (st, _) = call(&router, Method::DELETE, &format!("/api/system/backups/{name}"), admin_s, json!({})).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{name}");
+        }
+        assert!(kept.exists() && foreign.exists());
+        let _ = std::fs::remove_file(kept);
+        let _ = std::fs::remove_file(foreign);
+
+        // How many are kept: shown with the list, changed in the settings.
+        let (_, list) = call(&router, Method::GET, "/api/system/backups", admin_s, json!({})).await;
+        assert_eq!((&list["keepDaily"], &list["keepManual"]), (&json!(7), &json!(20)));
+        let (st, _) = call(&router, Method::PUT, "/api/settings", admin_s, json!({"db_backup_keep": "3", "db_manual_backup_keep": "5"})).await;
+        assert_eq!(st, StatusCode::OK);
+        let (_, list) = call(&router, Method::GET, "/api/system/backups", admin_s, json!({})).await;
+        assert_eq!((&list["keepDaily"], &list["keepManual"]), (&json!(3), &json!(5)));
+        let (st, _) = call(&router, Method::PUT, "/api/settings", admin_s, json!({"db_manual_backup_keep": "0"})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
     #[tokio::test]
     async fn a_new_password_lifts_the_pause_after_wrong_ones() {
         let state = crate::api::common::tests_state_helper().await;

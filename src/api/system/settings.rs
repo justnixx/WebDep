@@ -361,6 +361,7 @@ pub(crate) async fn update_settings_handler(
     for key in [
         crate::maintenance::AUDIT_RETENTION_SETTING,
         crate::maintenance::BACKUP_KEEP_SETTING,
+        crate::maintenance::MANUAL_BACKUP_KEEP_SETTING,
         crate::maintenance::WEBHOOK_SETTING,
     ] {
         if let Some(v) = payload.get(key) {
@@ -448,7 +449,12 @@ pub(crate) async fn list_db_backups_handler(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     verify_admin(&state, &headers).await?;
-    Ok(Json(serde_json::json!({ "backups": crate::maintenance::list_backups(state.cluster.data_dir()) })))
+    let (keep_daily, keep_manual) = crate::maintenance::backups_to_keep(&state.db).await;
+    Ok(Json(serde_json::json!({
+        "backups": crate::maintenance::list_backups(state.cluster.data_dir()),
+        "keepDaily": keep_daily,
+        "keepManual": keep_manual,
+    })))
 }
 
 pub(crate) async fn create_db_backup_handler(
@@ -459,7 +465,8 @@ pub(crate) async fn create_db_backup_handler(
     let file = crate::maintenance::backup_now(state.cluster.data_dir(), "manual")
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    crate::maintenance::prune_backups(state.cluster.data_dir(), "manual-", 20);
+    let (_, keep) = crate::maintenance::backups_to_keep(&state.db).await;
+    crate::maintenance::prune_backups(state.cluster.data_dir(), "manual-", keep);
     log_audit(&state, &actor.username, "backup.create", Some(&file.name), Some("Backed up the control database")).await;
     Ok(Json(file))
 }
@@ -586,6 +593,25 @@ pub(crate) async fn download_db_backup_handler(
         headers.insert(axum::http::header::CONTENT_DISPOSITION, v);
     }
     Ok(res)
+}
+
+/// Deletes one backup of the panel's data, for good.
+pub(crate) async fn delete_db_backup_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = verify_admin(&state, &headers).await?;
+    if !crate::maintenance::is_backup_name(&name) {
+        return Err((StatusCode::BAD_REQUEST, "Unknown backup".into()));
+    }
+    let path = crate::maintenance::backup_dir(state.cluster.data_dir()).join(&name);
+    tokio::fs::remove_file(&path).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => (StatusCode::NOT_FOUND, "Backup not found".to_string()),
+        _ => crate::api::common::internal_err(&e),
+    })?;
+    log_audit(&state, &actor.username, "backup.delete", Some(&name), Some("Deleted a control database backup")).await;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 pub(crate) async fn test_webhook_handler(

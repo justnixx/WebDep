@@ -6,6 +6,7 @@
 
 import { api, toast } from './api.js';
 import { credentialForCreate } from './git_connections.js';
+import { setSuggestions } from './select_menu.js';
 
 const byId = (id) => document.getElementById(id);
 
@@ -108,17 +109,6 @@ function setBranchNote(branchEl, text) {
   note.textContent = text;
 }
 
-function setBranchChoices(branchEl, branches) {
-  let list = byId(`${branchEl.id}-list`);
-  if (!list) {
-    list = document.createElement('datalist');
-    list.id = `${branchEl.id}-list`;
-    branchEl.insertAdjacentElement('afterend', list);
-    branchEl.setAttribute('list', list.id);
-  }
-  list.replaceChildren(...branches.map((name) => new Option(name, name)));
-}
-
 /** Prepares the branch field when a dialog opens. A saved app's branch counts as typed. */
 export function resetBranchField(prefix, savedBranch = null) {
   const branchEl = byId(`${prefix}-branch`);
@@ -126,7 +116,7 @@ export function resetBranchField(prefix, savedBranch = null) {
   branchEl.value = savedBranch || 'main';
   branchEl.dataset.touched = savedBranch ? '1' : '';
   lookups.set(prefix, (lookups.get(prefix) || 0) + 1);
-  setBranchChoices(branchEl, []);
+  setSuggestions(branchEl, []);
   setBranchNote(branchEl, '');
 }
 
@@ -139,7 +129,7 @@ export async function lookUpBranches(prefix) {
   lookups.set(prefix, turn);
   setBranchNote(branchEl, '');
   if (!/^https?:\/\/[^/]+\/[^/]+\/[^/]+/i.test(repoUrl)) {
-    setBranchChoices(branchEl, []);
+    setSuggestions(branchEl, []);
     return;
   }
   let found;
@@ -150,11 +140,11 @@ export async function lookUpBranches(prefix) {
     });
   } catch (_) {
     // Private repository without a token, or a typing mistake: creating the app explains it.
-    if (lookups.get(prefix) === turn) setBranchChoices(branchEl, []);
+    if (lookups.get(prefix) === turn) setSuggestions(branchEl, []);
     return;
   }
   if (lookups.get(prefix) !== turn) return;
-  setBranchChoices(branchEl, found.branches);
+  setSuggestions(branchEl, found.branches);
   if (branchEl.dataset.touched !== '1') {
     if (found.default) branchEl.value = found.default;
   } else if (found.branches.length && !found.branches.includes(branchEl.value.trim())) {

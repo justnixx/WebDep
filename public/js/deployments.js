@@ -154,7 +154,8 @@ async function loadDatabaseOverviewSection(db) {
   void loadAppUsageCards({ kind: 'database', id: db.id, name: db.name });
 
   const isRunning = db.status === 'running';
-  const isStarting = db.status === 'starting';
+  const restarting = db.status === 'restarting';
+  const isStarting = db.status === 'starting' || restarting;
   const isStopping = db.status === 'stopping';
   const isError = db.status === 'error';
 
@@ -168,7 +169,7 @@ async function loadDatabaseOverviewSection(db) {
   } else if (isStarting) {
     stage = 'spawning';
     stageStatus = 'running';
-    if (badge) { badge.textContent = 'Starting engine'; badge.className = 'badge badge-warning'; }
+    if (badge) { badge.textContent = restarting ? 'Restarting engine' : 'Starting engine'; badge.className = `badge badge-${restarting ? 'restarting' : 'warning'}`; }
   } else if (isStopping) {
     stage = 'spawning';
     stageStatus = 'running';

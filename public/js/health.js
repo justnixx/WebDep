@@ -3,7 +3,7 @@
  * Both read the overview the panel already keeps, so they show the same numbers as the home page.
  */
 
-import { state, setHtmlIfChanged, escapeHtml, formatDuration, formatRelativeTime, getAppNodeLabel, getSelectedDatabase, getSelectedProject, isGameServer, isProjectOnline, isProjectMaintenance, nodeLabel } from './state.js';
+import { state, setHtmlIfChanged, escapeHtml, formatDuration, formatRelativeTime, getAppNodeLabel, getSelectedDatabase, getSelectedProject, isGameServer, isProjectOnline, isRestarting, isProjectMaintenance, nodeLabel } from './state.js';
 import { api } from './api.js';
 import { icon } from './icons.js';
 import { engineMeta } from './db_engines.js';
@@ -36,7 +36,7 @@ function appState(p) {
   const startedAt = Number(p.app_started_at || 0);
   return {
     r,
-    badge: online ? '<span class="badge badge-success">Online</span>' : maintenance ? '<span class="badge badge-warning">Maintenance</span>' : '<span class="badge badge-danger">Stopped</span>',
+    badge: isRestarting(p) ? '<span class="badge badge-restarting">Restarting</span>' : online ? '<span class="badge badge-success">Online</span>' : maintenance ? '<span class="badge badge-warning">Maintenance</span>' : '<span class="badge badge-danger">Stopped</span>',
     online,
     since: online && startedAt ? formatDuration(Math.max(0, (Date.now() - startedAt) / 1000)) : '–',
     disk: r?.diskFormatted || p.diskFormatted || '–',
@@ -45,7 +45,7 @@ function appState(p) {
   };
 }
 
-const DB_STATES = { running: ['success', 'Online'], starting: ['warning', 'Starting'], stopping: ['warning', 'Stopping'], error: ['danger', 'Error'] };
+const DB_STATES = { running: ['success', 'Online'], starting: ['warning', 'Starting'], restarting: ['restarting', 'Restarting'], stopping: ['warning', 'Stopping'], error: ['danger', 'Error'] };
 
 function databaseRow(d, server) {
   const r = (state.overview?.resources || []).find((x) => Number(x.databaseId ?? x.database_id) === Number(d.id));
@@ -119,7 +119,7 @@ export function renderAppHealth() {
     const since = online && d.startedAt ? formatDuration(Math.max(0, (Date.now() - d.startedAt) / 1000)) : '–';
     list = checks({ online, since, known, answers: 'Accepts connections', last: d.status === 'error' ? check(false, 'Last start', 'Failed. See the logs') : '' });
     facts = [
-      ['Status', online ? '<span class="badge badge-success">Online</span>' : `<span class="badge badge-danger">${d.status === 'error' ? 'Error' : 'Stopped'}</span>`],
+      ['Status', isRestarting(d) ? '<span class="badge badge-restarting">Restarting</span>' : online ? '<span class="badge badge-success">Online</span>' : `<span class="badge badge-danger">${d.status === 'error' ? 'Error' : 'Stopped'}</span>`],
       ['Engine', engineMeta(d).label],
       ['Process', online && databasePid(d, r) ? `PID ${databasePid(d, r)}` : '–'],
       ['CPU and memory', online && r ? `${(r.cpuPct || 0).toFixed(1)}%, ${escapeHtml(r.memoryFormatted || '0 MB')}` : '–'],
